@@ -10,7 +10,6 @@ using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Snoop.Data;
 using Snoop.Infrastructure;
-using Snoop.Next.Localization;
 
 public class WindowInfo
 {
@@ -20,18 +19,16 @@ public class WindowInfo
     private static readonly Regex windowClassNameRegex = new(@"^HwndWrapper\[.*;.*;.*\]$", RegexOptions.Compiled);
 
     private ProcessInfo? owningProcessInfo;
+    private readonly long processCreationTime;
 
     private static readonly int snoopProcessId = Process.GetCurrentProcess().Id;
 
-    private WindowInfo(IntPtr hwnd)
+    private WindowInfo(IntPtr hwnd, int processId, long processCreationTime, Process? owningProcess)
     {
         this.HWnd = hwnd;
-    }
-
-    private WindowInfo(IntPtr hwnd, Process? owningProcess)
-        : this(hwnd)
-    {
-        if (owningProcess is not null)
+        this.OwningProcessId = processId;
+        this.processCreationTime = processCreationTime;
+        if (owningProcess is not null && owningProcess.Id == processId)
         {
             this.owningProcessInfo = new(owningProcess);
         }
@@ -39,17 +36,29 @@ public class WindowInfo
 
     public static WindowInfo GetWindowInfo(IntPtr hwnd, Process? owningProcess = null)
     {
-        if (windowInfoCache.TryGetValue(hwnd, out var windowInfo))
+        if (NativeMethods.GetWindowThreadProcessId(hwnd, out var processId) == 0 || processId <= 0)
         {
-            return windowInfo;
+            return new WindowInfo(hwnd, 0, 0, null);
         }
 
-        windowInfo = new(hwnd, owningProcess);
-        while (windowInfoCache.TryAdd(hwnd, windowInfo) == false)
+        using var process = NativeMethods.OpenProcess(NativeMethods.ProcessAccessFlags.QueryLimitedInformation, false, processId);
+        var creationTime = NativeMethods.GetProcessCreationFileTime(process);
+        if (!IsOwnedByProcess(hwnd, processId))
         {
+            return new WindowInfo(hwnd, 0, 0, null);
         }
 
-        return windowInfo;
+        if (creationTime == 0)
+        {
+            return new WindowInfo(hwnd, processId, 0, owningProcess);
+        }
+
+        return windowInfoCache.AddOrUpdate(
+            hwnd,
+            _ => new WindowInfo(hwnd, processId, creationTime, owningProcess),
+            (_, cached) => cached.OwningProcessId == processId && cached.processCreationTime == creationTime
+                ? cached
+                : new WindowInfo(hwnd, processId, creationTime, owningProcess));
     }
 
     public static void ClearCachedWindowHandleInfo()
@@ -77,7 +86,7 @@ public class WindowInfo
                     return this.isValidProcess.Value;
                 }
 
-                if (this.OwningProcessId == -1)
+                if (this.OwningProcessId <= 0)
                 {
                     this.isValidProcess = false;
                     return this.isValidProcess.Value;
@@ -132,21 +141,9 @@ public class WindowInfo
         }
     }
 
-    private int? owningProcessId;
+    public int OwningProcessId { get; }
 
-    public int OwningProcessId
-    {
-        get
-        {
-            if (this.owningProcessId is null)
-            {
-                NativeMethods.GetWindowThreadProcessId(this.HWnd, out var processId);
-                this.owningProcessId = processId;
-            }
-
-            return this.owningProcessId.Value;
-        }
-    }
+    internal long ProcessCreationTime => this.processCreationTime;
 
     public ProcessInfo? OwningProcessInfo
     {
@@ -190,18 +187,48 @@ public class WindowInfo
 
     internal AttachResult Attach(Func<ProcessInfo, IntPtr, AttachResult> action)
     {
-        return this.OwningProcessInfo is { } process
-            ? action(process, this.HWnd)
-            : TargetUnavailable();
+        using var verifiedProcess = OpenVerifiedProcess(this.HWnd, this.OwningProcessId, this.processCreationTime);
+        if (verifiedProcess is null)
+        {
+            return ProcessInfo.TargetUnavailable();
+        }
+
+        try
+        {
+            using var process = Process.GetProcessById(this.OwningProcessId);
+            return action(new ProcessInfo(process), this.HWnd);
+        }
+        catch (ArgumentException)
+        {
+            return ProcessInfo.TargetUnavailable();
+        }
     }
 
     internal Task<AttachResult> AttachAsync(SnoopStartTarget startTarget, Guid launcherReturnToken)
-        => this.OwningProcessInfo is { } process
-            ? process.AttachAsync(this.HWnd, startTarget, launcherReturnToken)
-            : Task.FromResult(TargetUnavailable());
+        => ProcessInfo.AttachAsync(this.OwningProcessId, this.HWnd, this.processCreationTime, startTarget, launcherReturnToken);
 
-    private static AttachResult TargetUnavailable()
-        => new(new InvalidOperationException(LocalizationManager.Default["Chooser.TargetUnavailable"]));
+    internal static bool IsOwnedByProcess(IntPtr hwnd, int expectedProcessId)
+        => NativeMethods.GetWindowThreadProcessId(hwnd, out var processId) != 0 && processId == expectedProcessId;
+
+    internal static NativeMethods.ProcessHandle? OpenVerifiedProcess(IntPtr hwnd, int processId, long expectedCreationTime)
+    {
+        if (expectedCreationTime == 0 || !IsOwnedByProcess(hwnd, processId))
+        {
+            return null;
+        }
+
+        var process = NativeMethods.OpenProcess(
+            NativeMethods.ProcessAccessFlags.QueryLimitedInformation | NativeMethods.ProcessAccessFlags.Synchronize, false, processId);
+        if (NativeMethods.GetProcessCreationFileTime(process) != expectedCreationTime
+            || NativeMethods.WaitForSingleObject(process, 0) != NativeMethods.WaitResult.WAIT_TIMEOUT
+            || !IsOwnedByProcess(hwnd, processId))
+        {
+            process.Dispose();
+            return null;
+        }
+
+        return process;
+    }
 
     #region UI Binding sources
 

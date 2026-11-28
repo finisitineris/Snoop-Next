@@ -332,6 +332,11 @@ public partial class AppChooser
 
                     foreach (var windowInfo in windowInfoCollection)
                     {
+                        if (windowInfo.OwningProcessId != processId)
+                        {
+                            continue;
+                        }
+
                         if (processToWindowInfo.ContainsKey(processId)
                             || windowInfo.IsValidProcess == false)
                         {

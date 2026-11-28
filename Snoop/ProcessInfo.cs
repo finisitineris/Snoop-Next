@@ -71,8 +71,13 @@ public class ProcessInfo
 
     public AttachResult Magnify(IntPtr targetHwnd) => this.Attach(targetHwnd, SnoopStartTarget.Zoomer);
 
-    internal Task<AttachResult> AttachAsync(IntPtr targetHwnd, SnoopStartTarget startTarget, Guid launcherReturnToken)
+    internal static Task<AttachResult> AttachAsync(int processId, IntPtr targetHwnd, long processCreationTime, SnoopStartTarget startTarget, Guid launcherReturnToken)
     {
+        if (processCreationTime == 0)
+        {
+            return Task.FromResult(TargetUnavailable());
+        }
+
         try
         {
             // Capture mutable host settings and system language before leaving the dispatcher.
@@ -84,9 +89,8 @@ public class ProcessInfo
                 settings.LauncherProcessId = launcher.Id;
             }
 
-            var processId = this.Process.Id;
             var completion = new TaskCompletionSource<AttachResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var worker = new Thread(() => completion.SetResult(AttachOnWorker(processId, targetHwnd, settings)))
+            var worker = new Thread(() => completion.SetResult(AttachOnWorker(processId, targetHwnd, processCreationTime, settings)))
             {
                 Name = "Snoop_AttachWorker",
                 IsBackground = true
@@ -101,14 +105,15 @@ public class ProcessInfo
         }
     }
 
-    private static AttachResult AttachOnWorker(int processId, IntPtr targetHwnd, TransientSettingsData settings)
+    private static AttachResult AttachOnWorker(int processId, IntPtr targetHwnd, long processCreationTime, TransientSettingsData settings)
     {
         try
         {
-            NativeMethods.GetWindowThreadProcessId(targetHwnd, out var owningProcessId);
-            if (owningProcessId != processId)
+            // Keep the verified process object alive until the helper returns, so its PID cannot be reused.
+            using var verifiedProcess = WindowInfo.OpenVerifiedProcess(targetHwnd, processId, processCreationTime);
+            if (verifiedProcess is null)
             {
-                return new AttachResult(new InvalidOperationException(LocalizationManager.Default["Chooser.TargetUnavailable"]));
+                return TargetUnavailable();
             }
 
             using var process = Process.GetProcessById(processId);
@@ -120,6 +125,9 @@ public class ProcessInfo
             return new AttachResult(ex);
         }
     }
+
+    internal static AttachResult TargetUnavailable()
+        => new(new InvalidOperationException(LocalizationManager.Default["Chooser.TargetUnavailable"]));
 
     private AttachResult Attach(IntPtr targetHwnd, SnoopStartTarget startTarget)
     {
