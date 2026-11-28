@@ -287,6 +287,10 @@
                         <Trigger Property="HasItems" Value="False">
                             <Setter TargetName="EmptyList" Property="Visibility" Value="Visible" />
                         </Trigger>
+                        <DataTrigger Binding="{Binding HasTargetExitNotice}" Value="True">
+                            <Setter TargetName="Placeholder" Property="Text" Value="{local:Loc Chooser.TargetExited}" />
+                            <Setter Property="AutomationProperties.ItemStatus" Value="{local:Loc Chooser.TargetExited}" />
+                        </DataTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>

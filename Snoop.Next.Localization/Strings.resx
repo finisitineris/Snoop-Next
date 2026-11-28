@@ -91,5 +91,6 @@
   <data name="Chooser.AttachElevationCanceled" xml:space="preserve"><value>Windows canceled the elevation request. Retry to choose a target and review the Windows prompt if it appears.</value></data>
   <data name="Chooser.FailureDetails" xml:space="preserve"><value>Technical details</value></data>
   <data name="Chooser.TargetUnavailable" xml:space="preserve"><value>The selected target process is no longer available.</value></data>
+  <data name="Chooser.TargetExited" xml:space="preserve"><value>Target process has exited.</value></data>
   <data name="Chooser.Retry" xml:space="preserve"><value>Retry</value></data>
 </root>

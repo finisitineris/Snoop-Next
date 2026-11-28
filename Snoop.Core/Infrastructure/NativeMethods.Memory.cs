@@ -77,6 +77,9 @@ public static partial class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern WaitResult WaitForSingleObject(IntPtr handle, uint timeoutInMilliseconds = 0xFFFFFFFF);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern WaitResult WaitForSingleObject(ProcessHandle handle, uint timeoutInMilliseconds);
+
     public enum WaitResult
     {
         WAIT_ABANDONED = 0x80,
