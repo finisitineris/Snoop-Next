@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
@@ -21,15 +22,16 @@ internal static class LauncherSearchSmoke
     internal const string FixtureArgument = "--launcher-search-window";
     private const string FixtureTitle = "Ledger sample window";
 
-    internal static int RunFixture()
+    internal static int RunFixture(string? exitSignalName)
     {
+        using var exitSignal = exitSignalName is null ? null : EventWaitHandle.OpenExisting(exitSignalName);
         var window = new Window { Title = FixtureTitle, Width = 240, Height = 100, ShowActivated = false };
         var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
         timeout.Tick += (_, _) => window.Close();
         timeout.Start();
         window.ShowDialog();
         timeout.Stop();
-        return 0;
+        return exitSignal is null || exitSignal.WaitOne(TimeSpan.FromSeconds(30)) ? 0 : 1;
     }
 
     internal static void Verify(AppChooser chooser, ComboBox list)

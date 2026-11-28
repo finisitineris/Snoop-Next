@@ -428,7 +428,7 @@ public partial class AppChooser
         this.targetObservationUpdate?.Abort();
         this.targetExitTimer.Tick -= this.HandleTargetExitTick;
         this.StopObservingTarget();
-        this.pendingExitedTarget = null;
+        this.pendingUnavailableTarget = null;
         this.launcherReturnWait?.Unregister(null);
         this.launcherReturnEvent?.Dispose();
         SystemEvents.UserPreferenceChanged -= this.HandleSystemPreferenceChanged;
@@ -473,7 +473,7 @@ public partial class AppChooser
         if (ReferenceEquals(this.WindowInfos.CurrentItem, window))
         {
             this.ObserveCurrentTarget();
-            this.CheckSelectedTargetExit();
+            this.ReconcileSelectedTarget();
             if (!ReferenceEquals(this.WindowInfos.CurrentItem, window))
             {
                 return;
@@ -569,7 +569,7 @@ public partial class AppChooser
             return;
         }
 
-        var exitedTarget = this.CheckSelectedTargetExit();
+        var exitedTarget = this.ReconcileSelectedTarget();
         if (result.Success || ReferenceEquals(exitedTarget, window))
         {
             this.TryReturnToTargetPicker();
