@@ -64,7 +64,7 @@ public partial class AppChooser
             return;
         }
 
-        if (!WindowInfo.IsOwnedByProcess(window.HWnd, processId))
+        if (!NativeMethods.IsWindowOwnedByProcess(window.HWnd, processId))
         {
             this.CheckUnavailableTarget(window, processId, windowUnavailable: true);
             return;
@@ -77,7 +77,7 @@ public partial class AppChooser
 
         var process = NativeMethods.OpenProcess(
             NativeMethods.ProcessAccessFlags.QueryLimitedInformation | NativeMethods.ProcessAccessFlags.Synchronize, false, processId);
-        var windowUnavailable = !WindowInfo.IsOwnedByProcess(window.HWnd, processId);
+        var windowUnavailable = !NativeMethods.IsWindowOwnedByProcess(window.HWnd, processId);
         if (process.IsInvalid || windowUnavailable)
         {
             var processExited = !process.IsInvalid

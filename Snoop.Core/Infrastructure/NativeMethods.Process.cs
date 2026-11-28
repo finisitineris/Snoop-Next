@@ -181,6 +181,28 @@ public static partial class NativeMethods
             ? ((long)creation.dwHighDateTime << 32) | (uint)creation.dwLowDateTime
             : 0;
 
+    public static bool IsWindowOwnedByProcess(IntPtr window, int expectedProcessId)
+        => GetWindowThreadProcessId(window, out var processId) != 0 && processId == expectedProcessId;
+
+    public static ProcessHandle? OpenVerifiedWindowProcess(IntPtr window, int processId, long expectedCreationTime)
+    {
+        if (expectedCreationTime <= 0 || processId <= 0 || !IsWindowOwnedByProcess(window, processId))
+        {
+            return null;
+        }
+
+        var process = OpenProcess(ProcessAccessFlags.QueryLimitedInformation | ProcessAccessFlags.Synchronize, false, processId);
+        if (GetProcessCreationFileTime(process) != expectedCreationTime
+            || WaitForSingleObject(process, 0) != WaitResult.WAIT_TIMEOUT
+            || !IsWindowOwnedByProcess(window, processId))
+        {
+            process.Dispose();
+            return null;
+        }
+
+        return process;
+    }
+
     [DebuggerDisplay("{" + nameof(szModule) + "}")]
     [StructLayout(LayoutKind.Sequential)]
     public struct MODULEENTRY32

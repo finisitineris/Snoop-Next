@@ -25,21 +25,32 @@ public static class Program
 
     private static int Run(InjectorLauncherCommandLineOptions commandLineOptions)
     {
-        if (commandLineOptions.Debug)
-        {
-            Debugger.Launch();
-        }
-
-        if (commandLineOptions.AttachConsoleToParent)
-        {
-            ConsoleHelper.AttachConsoleToParentProcessOrAllocateNewOne();
-        }
-
-        Injector.LogMessage($"Starting the injection process for PID '{commandLineOptions.TargetPID}' and HWND '{commandLineOptions.TargetHwnd}'...", false);
-
         try
         {
-            var processWrapper = ProcessWrapper.From(commandLineOptions.TargetPID, new IntPtr(commandLineOptions.TargetHwnd));
+            var targetWindow = new IntPtr(commandLineOptions.TargetHwnd);
+            var expectedCreationTime = commandLineOptions.TargetCreationTime;
+            // Retain the verified handle through architecture redirection and helper completion.
+            using var verifiedProcess = expectedCreationTime is { } creationTime
+                ? NativeMethods.OpenVerifiedWindowProcess(targetWindow, commandLineOptions.TargetPID, creationTime)
+                : null;
+            if (expectedCreationTime.HasValue && verifiedProcess is null)
+            {
+                LogHelper.WriteLine("The target process instance could not be verified.");
+                return InjectorLauncherCommandLineOptions.TargetInstanceUnavailableExitCode;
+            }
+
+            if (commandLineOptions.Debug)
+            {
+                Debugger.Launch();
+            }
+
+            if (commandLineOptions.AttachConsoleToParent)
+            {
+                ConsoleHelper.AttachConsoleToParentProcessOrAllocateNewOne();
+            }
+
+            Injector.LogMessage($"Starting the injection process for PID '{commandLineOptions.TargetPID}' and HWND '{commandLineOptions.TargetHwnd}'...", false);
+            var processWrapper = ProcessWrapper.From(commandLineOptions.TargetPID, targetWindow);
 
             if (processWrapper is null)
             {

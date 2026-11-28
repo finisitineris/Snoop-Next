@@ -43,7 +43,7 @@ public class WindowInfo
 
         using var process = NativeMethods.OpenProcess(NativeMethods.ProcessAccessFlags.QueryLimitedInformation, false, processId);
         var creationTime = NativeMethods.GetProcessCreationFileTime(process);
-        if (!IsOwnedByProcess(hwnd, processId))
+        if (!NativeMethods.IsWindowOwnedByProcess(hwnd, processId))
         {
             return new WindowInfo(hwnd, 0, 0, null);
         }
@@ -187,7 +187,7 @@ public class WindowInfo
 
     internal AttachResult Attach(Func<ProcessInfo, IntPtr, AttachResult> action)
     {
-        using var verifiedProcess = OpenVerifiedProcess(this.HWnd, this.OwningProcessId, this.processCreationTime);
+        using var verifiedProcess = NativeMethods.OpenVerifiedWindowProcess(this.HWnd, this.OwningProcessId, this.processCreationTime);
         if (verifiedProcess is null)
         {
             return ProcessInfo.TargetUnavailable();
@@ -196,7 +196,7 @@ public class WindowInfo
         try
         {
             using var process = Process.GetProcessById(this.OwningProcessId);
-            return action(new ProcessInfo(process), this.HWnd);
+            return action(new ProcessInfo(process, this.processCreationTime), this.HWnd);
         }
         catch (ArgumentException)
         {
@@ -206,29 +206,6 @@ public class WindowInfo
 
     internal Task<AttachResult> AttachAsync(SnoopStartTarget startTarget, Guid launcherReturnToken)
         => ProcessInfo.AttachAsync(this.OwningProcessId, this.HWnd, this.processCreationTime, startTarget, launcherReturnToken);
-
-    internal static bool IsOwnedByProcess(IntPtr hwnd, int expectedProcessId)
-        => NativeMethods.GetWindowThreadProcessId(hwnd, out var processId) != 0 && processId == expectedProcessId;
-
-    internal static NativeMethods.ProcessHandle? OpenVerifiedProcess(IntPtr hwnd, int processId, long expectedCreationTime)
-    {
-        if (expectedCreationTime == 0 || !IsOwnedByProcess(hwnd, processId))
-        {
-            return null;
-        }
-
-        var process = NativeMethods.OpenProcess(
-            NativeMethods.ProcessAccessFlags.QueryLimitedInformation | NativeMethods.ProcessAccessFlags.Synchronize, false, processId);
-        if (NativeMethods.GetProcessCreationFileTime(process) != expectedCreationTime
-            || NativeMethods.WaitForSingleObject(process, 0) != NativeMethods.WaitResult.WAIT_TIMEOUT
-            || !IsOwnedByProcess(hwnd, processId))
-        {
-            process.Dispose();
-            return null;
-        }
-
-        return process;
-    }
 
     #region UI Binding sources
 

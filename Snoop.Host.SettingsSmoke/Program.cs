@@ -44,6 +44,17 @@ internal static class Program
             File.WriteAllText(file, "<Settings />");
             File.WriteAllText(inspectorFile, "<Settings />");
             Environment.SetEnvironmentVariable(settingsRootVariable, path);
+            if (args.Length > 0 && args[0] == LauncherHelperInstanceSmoke.Argument)
+            {
+                if (args.Length != 2 && (args.Length != 3 || args[2] != LauncherHelperInstanceSmoke.RejectionOnlyArgument))
+                {
+                    Console.Error.WriteLine("Specify --helper-instance-smoke <absolute-x64-helper-path> [--rejection-only].");
+                    return 1;
+                }
+
+                return LauncherHelperInstanceSmoke.Run(args[1], path, rejectionOnly: args.Length == 3);
+            }
+
             if (args.Length == 1 && args[0] == "--launcher-search-smoke")
             {
                 return RunLauncherSearchSmoke();
