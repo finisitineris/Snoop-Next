@@ -143,6 +143,7 @@
   <data name="Mcp.Audit.GetVisualTree" xml:space="preserve"><value>Read visual tree</value></data>
   <data name="Mcp.Audit.InspectElement" xml:space="preserve"><value>Inspect element</value></data>
   <data name="Mcp.Audit.GetProperties" xml:space="preserve"><value>Read properties</value></data>
+  <data name="Mcp.Audit.SetProperty" xml:space="preserve"><value>Write property</value></data>
   <data name="Mcp.Audit.Succeeded" xml:space="preserve"><value>Succeeded</value></data>
   <data name="Mcp.Audit.Denied" xml:space="preserve"><value>Denied</value></data>
   <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>Invalid input</value></data>

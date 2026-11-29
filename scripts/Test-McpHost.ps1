@@ -130,15 +130,15 @@ function Assert-McpHostExited($Instance, [string[]]$PrivateValues = @()) {
     }
 }
 
-function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
+function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords, [int]$ExpectedRequestDenials = -1) {
     $records = @{}
-    $hasDenial = $false
+    $requestDenials = 0
     $reader = [System.IO.StringReader]::new($Instance.Output.ToString())
     try {
         while ($null -ne ($line = $reader.ReadLine())) {
             $fields = $line -csplit '\t'
             if ($fields.Count -ne 6 -or $fields[0] -cne 'AUDIT2' -or
-                $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement', 'GetProperties') -or
+                $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement', 'GetProperties', 'SetProperty') -or
                 $fields[3] -cnotin @('Succeeded', 'Denied', 'InvalidValue', 'StaleCursor', 'RateLimited', 'InspectorError', 'Cancelled',
                     'Approved', 'ConsentBusy', 'TargetExited', 'TimedOut', 'TargetNotAttached', 'StaleHandle') -or
                 $fields[4] -cnotmatch '\A[0-9a-f]{32}\z' -or $fields[5] -cnotmatch '\A(?:[0-9a-f]{32}|-)\z') {
@@ -152,9 +152,9 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
             }
             if ($fields[2] -ceq 'Request' -and $fields[3] -ceq 'Denied') {
                 if ($fields[5] -cne '-') { throw 'A rejected HTTP request was incorrectly attributed to a client.' }
-                $hasDenial = $true
+                $requestDenials++
             }
-            if ($fields[2] -cin @('ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement', 'GetProperties')) {
+            if ($fields[2] -cne 'Request') {
                 if ($records.ContainsKey($fields[4])) { throw 'MCP Host audited a tool call more than once.' }
                 $records.Add($fields[4], @($fields[3], $fields[5], $fields[2]))
             }
@@ -163,7 +163,10 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
         $reader.Dispose()
     }
 
-    if (-not $hasDenial) { throw 'MCP Host did not audit an unauthenticated request.' }
+    if ($requestDenials -eq 0) { throw 'MCP Host did not audit an unauthenticated request.' }
+    if ($ExpectedRequestDenials -ge 0 -and ($requestDenials -ne $ExpectedRequestDenials -or $records.Count -ne $ExpectedRecords.Count)) {
+        throw 'MCP Host did not emit exactly one audit entry for each request.'
+    }
     foreach ($expected in $ExpectedRecords.GetEnumerator()) {
         $actual = $records[$expected.Key]
         $action = if ($expected.Value.Count -eq 3) { $expected.Value[2] } else { 'ListProcesses' }
@@ -488,6 +491,55 @@ function Test-PropertyRead([hashtable]$Headers, [string]$ClientId, [hashtable]$E
     }
 }
 
+function Test-ReadOnlyPropertyWrite($Instance, [string]$ClientId, [string]$Token) {
+    $call = @{ RpcMethod = 'tools/call'; ToolName = 'set_property' }
+    $headers = @{ Authorization = "Bearer $Token" }
+    $arguments = @{
+        attachmentId = [Guid]::NewGuid().ToString('D')
+        elementHandle = 'audit-write-handle-' + [Guid]::NewGuid().ToString('N')
+        property = 'audit-write-name-' + [Guid]::NewGuid().ToString('N')
+        value = @{ type = 'string'; value = 'audit-write-value-' + [Guid]::NewGuid().ToString('N') }
+        mode = 'preserve_binding'
+        requestId = [Guid]::NewGuid().ToString('N')
+    }
+    $privateValues = @($Token, $arguments.attachmentId, $arguments.elementHandle, $arguments.property,
+        $arguments.value.value, $arguments.requestId)
+    Invoke-McpRequest 'Unauthenticated property write' 401 @call -ToolArguments $arguments
+
+    $overwrite = $arguments.Clone()
+    $overwrite.mode = 'overwrite_local'
+    $malformed = @{ property = $arguments.property; value = $arguments.value.value; requestId = $arguments.requestId }
+    $cases = @(
+        @{ Scenario = 'Unattached property write'; Arguments = $arguments }
+        @{ Scenario = 'Repeated property write'; Arguments = $arguments }
+        @{ Scenario = 'Overwrite-local property write'; Arguments = $overwrite }
+        @{ Scenario = 'Malformed property write'; Arguments = $malformed }
+    )
+    $expectedAudit = @{}
+    foreach ($case in $cases) {
+        $reply = Invoke-McpRequest $case.Scenario 200 @call -Headers $headers -ToolArguments $case.Arguments
+        $denialId = Assert-ToolError $reply $case.Scenario 'PERMISSION_DENIED'
+        if ($reply['result']['structuredContent']['error']['retryable'] -ne $false -or
+            $expectedAudit.ContainsKey($denialId) -or $denialId -ceq $arguments.requestId) {
+            throw "$($case.Scenario) must return a non-retryable denial with a new Host request ID."
+        }
+        $serializedReply = $reply | ConvertTo-Json -Compress -Depth 12
+        foreach ($value in $privateValues) {
+            if ($serializedReply.Contains($value, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "$($case.Scenario) echoed private request metadata."
+            }
+        }
+        $expectedAudit.Add($denialId, @('Denied', $ClientId, 'SetProperty'))
+    }
+
+    Assert-McpClientCommand $Instance "REMOVE1`t$ClientId" $ClientId 'Removed'
+    Invoke-McpRequest 'Revoked credential property write' 401 @call -Headers $headers -ToolArguments $arguments
+    $Instance.Process.StandardInput.Close()
+    Assert-McpHostExited $Instance $privateValues
+    if ($Instance.Process.ExitCode -ne 0) { throw 'Read-only MCP Host did not stop cleanly.' }
+    Assert-McpAudit $Instance $expectedAudit -ExpectedRequestDenials 2
+}
+
 function Read-AttachPrompt($Instance, [string]$ClientId, [int]$ProcessId, [datetime]$StartUtc) {
     $fields = (Read-McpControlFrame $Instance) -csplit '\t'
     $culture = [System.Globalization.CultureInfo]::InvariantCulture
@@ -742,9 +794,11 @@ try {
     $treeTool = @($tools | Where-Object { $_['name'] -ceq 'get_visual_tree' })
     $inspectTool = @($tools | Where-Object { $_['name'] -ceq 'inspect_element' })
     $propertyTool = @($tools | Where-Object { $_['name'] -ceq 'get_properties' })
-    if ($toolList['id'] -ne 1 -or $tools.Count -ne 5 -or $listTool.Count -ne 1 -or
-        $attachTool.Count -ne 1 -or $treeTool.Count -ne 1 -or $inspectTool.Count -ne 1 -or $propertyTool.Count -ne 1) {
-        throw 'The MCP Host must register list_processes, request_attach, get_visual_tree, inspect_element and get_properties.'
+    $setPropertyTool = @($tools | Where-Object { $_['name'] -ceq 'set_property' })
+    if ($toolList['id'] -ne 1 -or $tools.Count -ne 6 -or $listTool.Count -ne 1 -or
+        $attachTool.Count -ne 1 -or $treeTool.Count -ne 1 -or $inspectTool.Count -ne 1 -or
+        $propertyTool.Count -ne 1 -or $setPropertyTool.Count -ne 1) {
+        throw 'The MCP Host must register list_processes, request_attach, get_visual_tree, inspect_element, get_properties and set_property.'
     }
     $tool = $listTool[0]
     $annotations = $tool['annotations']
@@ -820,7 +874,17 @@ try {
         $propertyFields['pageSize']['minimum'] -ne 1 -or $propertyFields['pageSize']['maximum'] -ne 32) {
         throw 'The property read tool did not advertise its read-only scope and bounded input.'
     }
-    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes discovery, explicit attach approval, visual trees, element inspection and property reads'
+    $setAnnotations = $setPropertyTool[0]['annotations']
+    $setInput = $setPropertyTool[0]['inputSchema']
+    $setFields = @('attachmentId', 'elementHandle', 'property', 'value', 'mode', 'requestId')
+    Assert-ObjectFields $setInput['properties'] $setFields 'The property write tool input schema'
+    if ($setAnnotations['readOnlyHint'] -ne $false -or $setAnnotations['destructiveHint'] -ne $true -or
+        $setAnnotations['openWorldHint'] -ne $false -or $setInput['type'] -cne 'object' -or
+        $setInput['additionalProperties'] -ne $false -or @($setInput['required']).Count -ne $setFields.Count -or
+        @($setFields | Where-Object { $setInput['required'] -cnotcontains $_ }).Count -ne 0) {
+        throw 'The property write tool did not advertise the expected annotations and required input.'
+    }
+    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes the inspection and property tool catalog'
 
     $successId = ''
     $invalidId = ''
@@ -998,6 +1062,14 @@ try {
     Write-Host 'PASS inspect_element requires a live attachment, rejects invalid input, and correlates redacted audit'
     Write-Host 'PASS get_properties requires a live attachment, rejects invalid input, and correlates redacted audit'
     Write-Host 'PASS MCP Host invalidates every prior credential after restart'
+    $instance.Process.Dispose()
+    $instance = $null
+
+    $instance = Start-McpHost $port 'CONTROL1'
+    Assert-StartupStatus $instance 'READY'
+    Assert-McpClientCommand $instance "ADD1`t$clientId`t$token" $clientId 'Added'
+    Test-ReadOnlyPropertyWrite $instance $clientId $token
+    Write-Host 'PASS set_property denies writes in read-only mode with fresh correlated audit and rejects unauthenticated or revoked credentials'
 } finally {
     if ($null -ne $secondFixture) { Remove-SmokeProcess $secondFixture }
     if ($null -ne $firstFixture) { Remove-SmokeProcess $firstFixture }

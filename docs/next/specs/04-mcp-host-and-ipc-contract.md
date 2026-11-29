@@ -13,7 +13,8 @@
 
 当前 Host 使用锁定的 `ModelContextProtocol.AspNetCore 2.4.0`，覆盖 2026-07-28 的无状态
 `server/discover`、只读 `list_processes`、经用户批准的 `request_attach`，以及附加后的只读 `get_visual_tree` 和
-`inspect_element`、`get_properties`。面板默认停止并预览
+`inspect_element`、`get_properties`。当前 Host 固定使用只读策略，`set_property` 调用会被拒绝并记录审计。
+面板默认停止并预览
 `http://127.0.0.1:39001/mcp`。用户手动启动时可以更改端口。
 Windows 安装包和便携包包含 x86、x64、ARM64 Host，启用 MCP 需要对应架构的 ASP.NET Core Runtime 10。
 服务启动时没有可用的客户端凭据。用户每次点击「配对客户端并复制配置」，启动器生成独立客户端 ID 和 32 字节随机令牌，
@@ -74,7 +75,7 @@ MCP 会话字段与客户端自报元数据不参与授权。面板同时记录�
 | `get_properties` | Read | `attachmentId`, `elementHandle`, `filter?`, `pageSize?` | 允许读取的属性值、值源、可写性与绑定状态 | 仅布局、可见性与交互状态属性 |
 | `get_binding_diagnostics` | Read | `attachmentId`, `elementHandle?`, `limit?` | Binding 错误和来源 | 同步到 UI 诊断中心 |
 | `capture_element` | ReadSensitive | `attachmentId`, `elementHandle?`, `maxWidth?` | image metadata + image content | 截图可能含敏感内容；单独开关与频率限制 |
-| `set_property` | Write | `attachmentId`, `elementHandle`, `property`, `value`, `mode`, `requestId` | 改前/后值、来源、undoToken? | 每次执行前校验授权与目标实例，避免破坏绑定 |
+| `set_property` | Write | `attachmentId`, `elementHandle`, `property`, `value`, `mode`, `requestId` | 当前返回 `PERMISSION_DENIED` | 只读策略在访问目标前拒绝写入 |
 | `invoke_element` | Write | `attachmentId`, `elementHandle`, `action`, `requestId` | 操作结果 | UI Automation 允许动作白名单；方法调用等高风险另开能力 |
 | `detach_target` | WriteControl | `attachmentId`, `requestId` | 断开状态 | 用户可撤销，AI 控制操作需单独许可 |
 
@@ -256,7 +257,11 @@ Probe 只读取允许列表中适用于节点的 WPF 依赖属性。允许的属
 {"attachmentId":"ee0309aa-80d1-4ad1-a1d8-658e4219ef21","elementHandle":"opaque-handle","property":"Content","value":{"type":"string","value":"完成"},"mode":"preserve_binding","requestId":"9ff0f030-2fd8-4c04-878d-eb4019d0d405"}
 ```
 
-返回 `before`, `after`, `valueSource`, `bindingPreserved`, `canUndo`, `undoToken?`。只有经明确确认 `overwrite_local` 时才可覆盖绑定/清除来源，且应对无损回滚单独标记。
+当前默认只读策略在处理参数、查找附加或联系 Probe 前返回 `PERMISSION_DENIED`，`attachmentId` 和 `data` 为 `null`，`retryable` 为 `false`。
+Host 生成新的关联 ID 供调用方查找审计。审计记录写入操作、拒绝结果、已配对客户端和该 ID。此路径保持目标属性和绑定不变。
+
+后续获准执行的写入将返回 `before`、`after`、`valueSource`、`bindingPreserved`、`canUndo` 和可选的 `undoToken`。
+覆盖绑定或清除来源需要明确确认 `overwrite_local`，可无损回滚的情况应单独标记。
 
 ## 8. 生产级测试要求
 

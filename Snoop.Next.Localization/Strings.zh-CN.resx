@@ -143,6 +143,7 @@
   <data name="Mcp.Audit.GetVisualTree" xml:space="preserve"><value>读取视觉树</value></data>
   <data name="Mcp.Audit.InspectElement" xml:space="preserve"><value>检查元素</value></data>
   <data name="Mcp.Audit.GetProperties" xml:space="preserve"><value>读取属性</value></data>
+  <data name="Mcp.Audit.SetProperty" xml:space="preserve"><value>写入属性</value></data>
   <data name="Mcp.Audit.Succeeded" xml:space="preserve"><value>成功</value></data>
   <data name="Mcp.Audit.Denied" xml:space="preserve"><value>已拒绝</value></data>
   <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>参数无效</value></data>
