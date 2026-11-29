@@ -16,6 +16,10 @@ internal sealed partial class McpHostController
 
     public McpWritePromptRequest? PendingWrite { get; private set; }
 
+    public McpWriteGrant? ActiveWriteGrant { get; private set; }
+
+    public bool CanRevokeWriteGrant => this.HasClientControl && this.ActiveWriteGrant is not null;
+
     public async Task SetAllowWriteRequestsAsync(bool allow)
     {
         this.dispatcher.VerifyAccess();
@@ -33,6 +37,7 @@ internal sealed partial class McpHostController
         {
             this.WriteRequestsAllowed = false;
             this.SetPendingWrite(null);
+            this.SetActiveWriteGrant(null);
         }
 
         this.BeginClientOperation(current);
@@ -52,6 +57,38 @@ internal sealed partial class McpHostController
                 this.enablingWriteMode = null;
             }
 
+            this.EndClientOperation(current);
+        }
+    }
+
+    public async Task<bool> RevokeWriteGrantAsync(Guid grantId)
+    {
+        this.dispatcher.VerifyAccess();
+        if (!this.CanRevokeWriteGrant || this.ActiveWriteGrant?.GrantId != grantId
+            || this.host is not { } current || this.auditReader is not { } reader)
+        {
+            return false;
+        }
+
+        this.BeginClientOperation(current);
+        try
+        {
+            var commandId = Guid.NewGuid();
+            var command = McpWriteControl.FormatGrantRevoke(commandId, grantId);
+            if (!await this.SendClientCommandAsync(current, reader, commandId, command, McpClientResult.WriteGrantRevoked))
+            {
+                return false;
+            }
+
+            if (this.ActiveWriteGrant?.GrantId == grantId)
+            {
+                this.SetActiveWriteGrant(null);
+            }
+
+            return true;
+        }
+        finally
+        {
             this.EndClientOperation(current);
         }
     }
@@ -85,6 +122,36 @@ internal sealed partial class McpHostController
         {
             this.PendingWrite = request;
             this.WriteConsentChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void SetActiveWriteGrant(McpWriteGrant? grant)
+    {
+        if (this.ActiveWriteGrant?.GrantId != grant?.GrantId)
+        {
+            this.ActiveWriteGrant = grant;
+            this.Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void HandleWriteGrantActivated(McpAuditReader reader, McpWriteGrant grant)
+    {
+        if (ReferenceEquals(this.auditReader, reader) && this.host is { } current
+            && this.State == McpHostState.Running && this.Error == McpHostError.None
+            && (this.WriteRequestsAllowed || ReferenceEquals(this.enablingWriteMode, current))
+            && this.activeAttach is { } active && active.AttachmentId == grant.AttachmentId
+            && active.Request.ClientId == grant.ClientId && this.clients.Contains(grant.ClientId)
+            && grant.ExpiresUtc > DateTime.UtcNow)
+        {
+            this.SetActiveWriteGrant(grant);
+        }
+    }
+
+    private void HandleWriteGrantCleared(McpAuditReader reader, Guid grantId)
+    {
+        if (ReferenceEquals(this.auditReader, reader) && this.ActiveWriteGrant?.GrantId == grantId)
+        {
+            this.SetActiveWriteGrant(null);
         }
     }
 

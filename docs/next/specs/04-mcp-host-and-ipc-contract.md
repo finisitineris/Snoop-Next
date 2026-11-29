@@ -75,7 +75,7 @@ MCP 会话字段与客户端自报元数据不参与授权。面板同时记录�
 | `get_properties` | Read | `attachmentId`, `elementHandle`, `filter?`, `pageSize?` | 允许读取的属性值、值源、可写性与绑定状态 | 仅布局、可见性与交互状态属性 |
 | `get_binding_diagnostics` | Read | `attachmentId`, `elementHandle?`, `limit?` | Binding 错误和来源 | 同步到 UI 诊断中心 |
 | `capture_element` | ReadSensitive | `attachmentId`, `elementHandle?`, `maxWidth?` | image metadata + image content | 截图可能含敏感内容；单独开关与频率限制 |
-| `set_property` | Write | `attachmentId`, `elementHandle`, `property`, `value`, `mode`, `requestId` | 改前/后值、值源、绑定保留和撤销能力 | 默认只读。符合条件的按钮文本可由用户仅本次允许 |
+| `set_property` | Write | `attachmentId`, `elementHandle`, `property`, `value`, `mode`, `requestId` | 改前/后值、值源、绑定保留和撤销能力 | 默认只读。符合条件的按钮文本可由用户选择仅本次允许或本次会话允许 |
 | `invoke_element` | Write | `attachmentId`, `elementHandle`, `action`, `requestId` | 操作结果 | UI Automation 允许动作白名单；方法调用等高风险另开能力 |
 | `detach_target` | WriteControl | `attachmentId`, `requestId` | 断开状态 | 用户可撤销，AI 控制操作需单独许可 |
 
@@ -172,21 +172,21 @@ Connected & tool read
 Connected & tool write
     → mode readonly ? Reject : PermissionPolicy
 PermissionPolicy
-    → session grant matches (client + attachment + tool + constraints) ? RevalidateAndExecute
+    → active grant matches (client registration + attachment + element + write constraints) ? RevalidateAndExecute
     → no grant: PendingConsent (single pending per target/client policy)
 PendingConsent
     → Deny / AllowOnce / AllowSession / Dismiss / Disconnect / HostStop / Timeout
 AllowOnce
     → request parameter hash verified → consume once → RevalidateAndExecute
 AllowSession
-    → scoped grant with expiry and UI revoke → RevalidateAndExecute
+    → RevalidateAndExecute → activate scoped grant after successful write
 RevalidateAndExecute
     → re-check client, attachmentId, target process start, tool, permission, requestId
     → Probe executes once and reports result → Audit
 ```
 
 - **单次授权绑定完整请求**：客户端、目标 attachment、具体对象、属性/动作、参数摘要/Hash。用户点击 AllowOnce 后输入改变 → 原授权不得重用于新参数。
-- **会话授权边界**：`AuthenticatedClientId + AttachmentId + AllowedToolSet`，加入有效期、可选参数限制和明确的撤销入口。更换目标/重新连接/Host 停止/客户端断连立即撤销；默认不跨应用重用。
+- **会话授权边界**：同一已配对客户端、本次附加的窗口与进程实例、同一按钮的 `Content`。只允许符合 `preserve_binding` 的本地字符串写入。Host 同时保留一份授权，从首笔成功写入起有效十分钟，后续写入不会延长有效期。启动器显示授权范围和到期时间，可单独撤销并保留客户端配对。目标或附加会话失效、客户端撤销或重新配对、进入只读模式、Host 停止时均清除授权。清除授权会阻止新的免审批写入，并取消依赖该许可的在途请求。清除前已发到 Probe 的修改仍可能完成。
 - **并发**：同一目标的一项待确认授权不能被覆盖；重复请求返回 `CONSENT_BUSY`；审批 Modal 必须给出请求 ID。
 - **Replay**：写操作使用 `requestId` + request fingerprint + attachmentId 幂等缓存；同一请求不得执行两次，重试返回已有结果或可辨别未完成状态。
 - **TOCTOU**：提交审批之后到实际写入期间可能退出，须执行前重新确认目标存活/句柄有效；若失败不写新目标、不复用同 PID。
@@ -267,11 +267,11 @@ Probe 只读取允许列表中适用于节点的 WPF 依赖属性。允许的属
 审计仅记录操作、结果、认证客户端和 Host 关联 ID。拟写入值只通过启动器私有控制通道传送。
 
 当前可执行的写入范围为标准 WPF `Button.Content` 的本地字符串，使用 `preserve_binding`。原值和请求值最多各 256 个 UTF-16 代码单元。
-启动器显示原值和请求值，用户选择“仅本次允许”后，Host 再核对会话，Probe 再核对元素范围、值来源和原值。原值变化时返回 `TARGET_CHANGED`。
+启动器显示原值和请求值，用户选择“仅本次允许”或“本次会话允许”后，Host 再核对会话，Probe 再核对元素范围、值来源和原值。原值发生变化时返回 `TARGET_CHANGED`。
 执行结果返回 `before`、`after`、`valueSource`、`bindingPreserved` 和 `canUndo`。修改进入本地检查器的现有属性编辑历史，可通过检查器撤销。
 
 审批消费后，Host 在当前配对与附加会话中保留最多 128 条结果。相同 `requestId` 和参数回放原结果，提交不同参数复用该 ID 返回 `INVALID_VALUE`。
-回放使用新的审计关联 ID。传输中断导致结果无法确认时，回放保留该结果且不会重发修改。独立的写入请求需要重新审批。
+回放使用新的审计关联 ID。传输中断导致结果无法确认时，回放保留该结果且不会重发修改。有效授权范围内，使用新 `requestId` 的请求会重新读取原值、校验快照并单独审计，无需再次提示。范围外的请求按常规会话与审批规则处理。
 
 ## 8. 生产级测试要求
 

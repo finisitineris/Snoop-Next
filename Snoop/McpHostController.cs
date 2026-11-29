@@ -275,6 +275,7 @@ internal sealed partial class McpHostController : IDisposable
             if (this.activeAttach?.Request.ClientId == clientId)
             {
                 this.activeAttach = null;
+                this.SetActiveWriteGrant(null);
             }
 
             if (this.approvedAttach?.Request.ClientId == clientId)
@@ -507,6 +508,7 @@ internal sealed partial class McpHostController : IDisposable
         this.enablingWriteMode = null;
         this.WriteRequestsAllowed = false;
         this.SetPendingWrite(null);
+        this.SetActiveWriteGrant(null);
     }
 
     private void SetPendingAttach(McpAttachRequest? request)
@@ -569,6 +571,8 @@ internal sealed partial class McpHostController : IDisposable
             previous.AttachmentReady -= this.HandleAttachmentReady;
             previous.WriteRequested -= this.HandleWriteRequested;
             previous.WriteCancelled -= this.HandleWriteCancelled;
+            previous.WriteGrantActivated -= this.HandleWriteGrantActivated;
+            previous.WriteGrantCleared -= this.HandleWriteGrantCleared;
         }
 
         this.auditReader = reader;
@@ -581,6 +585,8 @@ internal sealed partial class McpHostController : IDisposable
             reader.AttachmentReady += this.HandleAttachmentReady;
             reader.WriteRequested += this.HandleWriteRequested;
             reader.WriteCancelled += this.HandleWriteCancelled;
+            reader.WriteGrantActivated += this.HandleWriteGrantActivated;
+            reader.WriteGrantCleared += this.HandleWriteGrantCleared;
         }
 
         if (!this.disposed)

@@ -15,8 +15,13 @@ internal static class Program
         Console.Error.WriteLine("Entered the WPF fixture.");
         var window = new Window { Title = args[0], Width = 240, Height = 100, ShowActivated = false };
         var save = new Button { Name = "SaveButton", Content = "Save" };
+        var cancel = new Button { Name = "CancelButton", Content = "Cancel" };
         AutomationProperties.SetAutomationId(save, "SaveButton");
-        window.Content = save;
+        AutomationProperties.SetAutomationId(cancel, "CancelButton");
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+        buttons.Children.Add(save);
+        buttons.Children.Add(cancel);
+        window.Content = buttons;
         window.SetBinding(UIElement.OpacityProperty, new Binding
         {
             Source = 0.75,

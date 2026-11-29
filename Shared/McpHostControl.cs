@@ -10,6 +10,7 @@ internal enum McpClientResult
     Rejected,
     ReadOnly,
     WriteRequestsAllowed,
+    WriteGrantRevoked,
 }
 
 internal static class McpHostControl

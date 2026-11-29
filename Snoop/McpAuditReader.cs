@@ -35,6 +35,10 @@ internal sealed class McpAuditReader
 
     public event Action<McpAuditReader, Guid>? WriteCancelled;
 
+    public event Action<McpAuditReader, McpWriteGrant>? WriteGrantActivated;
+
+    public event Action<McpAuditReader, Guid>? WriteGrantCleared;
+
     public IReadOnlyList<McpAuditEntry> Snapshot()
     {
         lock (this.gate)
@@ -97,6 +101,14 @@ internal sealed class McpAuditReader
                     else if (McpWriteControl.TryParseCancel(line, out var writeId))
                     {
                         _ = this.dispatcher.BeginInvoke(new Action(() => this.WriteCancelled?.Invoke(this, writeId)));
+                    }
+                    else if (McpWriteGrant.Parse(line) is { } grant)
+                    {
+                        _ = this.dispatcher.BeginInvoke(new Action(() => this.WriteGrantActivated?.Invoke(this, grant)));
+                    }
+                    else if (McpWriteControl.TryParseGrantCleared(line, out var grantId))
+                    {
+                        _ = this.dispatcher.BeginInvoke(new Action(() => this.WriteGrantCleared?.Invoke(this, grantId)));
                     }
                     else
                     {

@@ -550,6 +550,9 @@ function Test-ReadOnlyPropertyWrite($Instance, [string]$ClientId, [string]$Token
 
     $modeId = [Guid]::NewGuid().ToString('N')
     Assert-McpClientCommand $Instance "WRITE_MODE1`t$modeId`t0" $modeId 'ReadOnly'
+    $commandId = [Guid]::NewGuid().ToString('N')
+    $grantId = [Guid]::NewGuid().ToString('N')
+    Assert-McpClientCommand $Instance "WRITE_GRANT_REVOKE1`t$commandId`t$grantId" $commandId 'WriteGrantRevoked'
     $reply = Invoke-McpRequest 'Property write after returning to read-only' 200 @call -Headers $headers -ToolArguments $malformed
     $denialId = Assert-ToolError $reply 'Property write after returning to read-only' 'PERMISSION_DENIED'
     $expectedAudit.Add($denialId, @('Denied', $ClientId, 'SetProperty'))

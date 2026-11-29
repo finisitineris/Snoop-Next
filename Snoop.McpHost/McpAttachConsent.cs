@@ -168,6 +168,7 @@ internal sealed partial class McpAttachConsent
             {
                 retired = session;
                 this.activeSession = null;
+                this.TryClearWriteGrant();
             }
         }
 
@@ -184,6 +185,7 @@ internal sealed partial class McpAttachConsent
             this.pendingWrite?.Lifetime.Cancel();
             retired = this.activeSession;
             this.activeSession = null;
+            this.TryClearWriteGrant();
         }
 
         retired?.Dispose();
@@ -256,6 +258,7 @@ internal sealed partial class McpAttachConsent
 
                 retired = this.activeSession;
                 this.activeSession = session;
+                this.TryClearWriteGrant();
                 current.Committed = true;
             }
 
@@ -315,6 +318,7 @@ internal sealed partial class McpAttachConsent
                 if (ReferenceEquals(this.activeSession, session))
                 {
                     this.activeSession = null;
+                    this.TryClearWriteGrant();
                 }
 
                 if (this.pendingWrite is { } write && ReferenceEquals(write.Session, session))

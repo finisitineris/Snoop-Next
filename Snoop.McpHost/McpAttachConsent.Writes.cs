@@ -43,6 +43,7 @@ internal sealed partial class McpAttachConsent
                 this.writeRequestsEnabled = enabled;
                 if (!enabled)
                 {
+                    this.TryClearWriteGrant();
                     this.pendingWrite?.Lifetime.Cancel();
                 }
             }
@@ -83,7 +84,10 @@ internal sealed partial class McpAttachConsent
                 return replay.Request == request ? replay.Reply : WriteFailure(BridgeErrorCodes.InvalidValue);
             }
 
-            current = new PendingWrite(requestId, session, lifetime);
+            current = new PendingWrite(requestId, session, lifetime)
+            {
+                AutomaticGrant = this.FindAutomaticWriteGrant(session, request),
+            };
             this.pendingWrite = current;
         }
 
@@ -106,8 +110,7 @@ internal sealed partial class McpAttachConsent
             }
 
             string? expectedBefore = null;
-            if (element.Type == "System.Windows.Controls.Button" && request.Property == "Content"
-                && request.Mode == "preserve_binding" && request.ValueType == "string" && request.StringValue is { } newContent)
+            if (element.Type == "System.Windows.Controls.Button" && IsButtonContentWrite(request) && request.StringValue is { } newContent)
             {
                 var preflight = new ButtonContentRequest(requestId.ToString("N"), request.AttachmentId,
                     DateTimeOffset.UtcNow.AddSeconds(5), request.ElementHandle, newContent);
@@ -138,18 +141,26 @@ internal sealed partial class McpAttachConsent
                     return WriteFailure(BridgeErrorCodes.RateLimited);
                 }
 
-                var target = current.Session.TargetProcess;
-                var prompt = new McpWritePromptRequest(requestId, clientId, request.AttachmentId,
-                    target.ProcessId, target.CreationTime, element.ElementHandle, element.Type, element.Name,
-                    request.Property, request.ValueType, request.ValuePreview, request.Mode,
-                    expectedBefore is null ? null : SetPropertyTool.FormatStringPreview(expectedBefore));
-                if (!this.output.TryWrite(prompt.ToWireLine()))
-                {
-                    return WriteFailure(BridgeErrorCodes.InspectorError);
-                }
-
                 current.ExpectedBefore = expectedBefore;
-                current.PromptStartedAt = Stopwatch.GetTimestamp();
+                if (current.AutomaticGrant is not null && expectedBefore is not null)
+                {
+                    current.Decision.SetResult(McpWriteDecision.ApprovedOnce);
+                }
+                else
+                {
+                    current.AutomaticGrant = null;
+                    var target = current.Session.TargetProcess;
+                    var prompt = new McpWritePromptRequest(requestId, clientId, request.AttachmentId,
+                        target.ProcessId, target.CreationTime, element.ElementHandle, element.Type, element.Name,
+                        request.Property, request.ValueType, request.ValuePreview, request.Mode,
+                        expectedBefore is null ? null : SetPropertyTool.FormatStringPreview(expectedBefore));
+                    if (!this.output.TryWrite(prompt.ToWireLine()))
+                    {
+                        return WriteFailure(BridgeErrorCodes.InspectorError);
+                    }
+
+                    current.PromptStartedAt = Stopwatch.GetTimestamp();
+                }
             }
 
             var decision = await current.Decision.Task.WaitAsync(ConsentTimeout, lifetime.Token);
@@ -161,14 +172,30 @@ internal sealed partial class McpAttachConsent
                     return WriteFailure(expired);
                 }
 
-                if (decision != McpWriteDecision.ApprovedOnce || current.ExpectedBefore is not { } before
+                if (!IsWriteApproval(decision) || current.ExpectedBefore is not { } before
                     || request.StringValue is not { } value)
                 {
                     return WriteFailure(GetWriteDecisionError(decision));
                 }
 
+                var applyTimeout = TimeSpan.FromSeconds(5);
+                if (current.AutomaticGrant is { } grant)
+                {
+                    var remaining = grant.Remaining;
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        this.TryClearWriteGrant();
+                        return WriteFailure(BridgeErrorCodes.Cancelled);
+                    }
+
+                    if (remaining < applyTimeout)
+                    {
+                        applyTimeout = remaining;
+                    }
+                }
+
                 var apply = new ButtonContentRequest(requestId.ToString("N"), request.AttachmentId,
-                    DateTimeOffset.UtcNow.AddSeconds(5), request.ElementHandle, value, before);
+                    DateTimeOffset.UtcNow.Add(applyTimeout), request.ElementHandle, value, before);
                 // Consume this approval before dispatch. A lost reply cannot permit a second mutation.
                 current.ApplyStarted = true;
                 current.Session.RememberWriteReply(request, WriteFailure(BridgeErrorCodes.InspectorError));
@@ -184,8 +211,19 @@ internal sealed partial class McpAttachConsent
             lock (this.gate)
             {
                 current.Session.RememberWriteReply(request, reply);
-                return ReferenceEquals(this.FindProbeUnderGate(principal, request.AttachmentId), current.Session)
-                    ? reply : WriteFailure(BridgeErrorCodes.InspectorError);
+                if (!ReferenceEquals(this.FindProbeUnderGate(principal, request.AttachmentId), current.Session))
+                {
+                    return WriteFailure(BridgeErrorCodes.InspectorError);
+                }
+
+                if (decision == McpWriteDecision.ApprovedSession && reply.Data is ButtonContentChange
+                    && current.SessionGrantRevocationVersion == this.writeGrantRevocationVersion
+                    && this.writeRequestsEnabled && !lifetime.IsCancellationRequested)
+                {
+                    this.ActivateWriteGrant(current.Session, clientId, request.ElementHandle);
+                }
+
+                return reply;
             }
         }
         catch (Exception exception) when (exception is IOException or TimeoutException or OperationCanceledException
@@ -220,13 +258,24 @@ internal sealed partial class McpAttachConsent
                 && Stopwatch.GetElapsedTime(startedAt) < ConsentTimeout
                 && this.GetPendingWriteError(current, CancellationToken.None) is null)
             {
-                current.Decision.TrySetResult(decision == McpWriteDecision.ApprovedOnce && current.ExpectedBefore is null
+                var accepted = current.Decision.TrySetResult(IsWriteApproval(decision) && current.ExpectedBefore is null
                     ? McpWriteDecision.Denied : decision);
+                if (accepted && decision == McpWriteDecision.ApprovedSession && current.ExpectedBefore is not null)
+                {
+                    current.SessionGrantRevocationVersion = this.writeGrantRevocationVersion;
+                }
             }
         }
     }
 
     private static McpProbeReadResult WriteFailure(string errorCode) => new(Data: null, errorCode);
+
+    private static bool IsButtonContentWrite(McpPropertyWriteRequest request)
+        => request.Property == "Content" && request.Mode == "preserve_binding" && request.ValueType == "string"
+            && request.StringValue is not null;
+
+    private static bool IsWriteApproval(McpWriteDecision decision)
+        => decision is McpWriteDecision.ApprovedOnce or McpWriteDecision.ApprovedSession;
 
     private static string GetWriteDecisionError(McpWriteDecision decision)
         => decision switch
@@ -258,6 +307,11 @@ internal sealed partial class McpAttachConsent
             return BridgeErrorCodes.TargetExited;
         }
 
+        if (write.AutomaticGrant is { } grant && !ReferenceEquals(this.GetActiveWriteGrant(), grant))
+        {
+            return BridgeErrorCodes.Cancelled;
+        }
+
         return write.Lifetime.IsCancellationRequested || !this.writeRequestsEnabled ? BridgeErrorCodes.Cancelled : null;
     }
 
@@ -279,6 +333,10 @@ internal sealed partial class McpAttachConsent
         public long? PromptStartedAt { get; set; }
 
         public string? ExpectedBefore { get; set; }
+
+        public WriteGrant? AutomaticGrant { get; set; }
+
+        public long? SessionGrantRevocationVersion { get; set; }
 
         public bool ApplyStarted { get; set; }
 
