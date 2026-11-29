@@ -29,7 +29,8 @@ Use `Snoop.exe` to open the graphical launcher. The package also includes `Snoop
 The launcher starts with MCP stopped. To start it, install [ASP.NET Core Runtime 10](https://dotnet.microsoft.com/download/dotnet/10.0)
 for the native Windows architecture, open **MCP** in the launcher and select **Start**. The default endpoint is
 `http://127.0.0.1:39001/mcp`. **Copy connection configuration** includes a bearer credential that expires when
-the service stops. The current endpoint supports service discovery.
+the service stops. The read-only `list_processes` tool lists visible WPF process candidates for the current
+Windows user and session.
 
 ## Supported .NET versions
 

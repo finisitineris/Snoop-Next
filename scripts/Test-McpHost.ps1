@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [string]$HostPath
+    [string]$HostPath,
+    [string]$WpfFixturePath
 )
 
 Set-StrictMode -Version Latest
@@ -14,6 +15,13 @@ if (-not (Test-Path -LiteralPath $HostPath -PathType Leaf)) {
 }
 $hostExecutable = (Resolve-Path -LiteralPath $HostPath).ProviderPath
 $protocolVersion = '2026-07-28'
+$mcpJsonDateKind = (Get-Command ConvertFrom-Json).Parameters.ContainsKey('DateKind')
+if ($WpfFixturePath) {
+    if (-not (Test-Path -LiteralPath $WpfFixturePath -PathType Leaf)) {
+        throw "WPF fixture executable is missing: $WpfFixturePath"
+    }
+    $WpfFixturePath = (Resolve-Path -LiteralPath $WpfFixturePath).ProviderPath
+}
 
 function New-LoopbackListener([int]$ListenPort) {
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $ListenPort)
@@ -52,7 +60,7 @@ function Start-McpHost([int]$ListenPort, [string]$StartupToken, [int]$ExtraConfi
         }
         return @{ Process = $process; Stderr = $stderr }
     } catch {
-        if ($started) { Remove-McpHost $process } else { $process.Dispose() }
+        if ($started) { Remove-SmokeProcess $process } else { $process.Dispose() }
         throw
     }
 }
@@ -75,7 +83,7 @@ function Assert-McpHostExited($Instance, [string]$TokenToCheck = '') {
     }
 }
 
-function Remove-McpHost([System.Diagnostics.Process]$Process) {
+function Remove-SmokeProcess([System.Diagnostics.Process]$Process) {
     if ($null -eq $Process) { return }
     try {
         if (-not $Process.HasExited) {
@@ -87,6 +95,12 @@ function Remove-McpHost([System.Diagnostics.Process]$Process) {
     }
 }
 
+function Read-McpJson([string]$Json) {
+    $parameters = @{ InputObject = $Json; AsHashtable = $true }
+    if ($mcpJsonDateKind) { $parameters.DateKind = 'String' }
+    return ConvertFrom-Json @parameters
+}
+
 function Invoke-McpRequest {
     param(
         [string]$Scenario,
@@ -95,6 +109,8 @@ function Invoke-McpRequest {
         [string]$UriPath = '/mcp',
         [System.Net.Http.HttpMethod]$HttpMethod = [System.Net.Http.HttpMethod]::Post,
         [hashtable]$Headers = @{},
+        [string]$ToolName,
+        [hashtable]$ToolArguments = @{},
         [switch]$ReadRpcError
     )
 
@@ -109,18 +125,24 @@ function Invoke-McpRequest {
         $request.Headers.Add('MCP-Protocol-Version', $protocolVersion)
         if ($HttpMethod -eq [System.Net.Http.HttpMethod]::Post) {
             $request.Headers.Add('Mcp-Method', $RpcMethod)
+            $rpcParams = @{
+                _meta = @{
+                    'io.modelcontextprotocol/protocolVersion' = $protocolVersion
+                    'io.modelcontextprotocol/clientInfo' = @{ name = 'Snoop.McpHost.Smoke'; version = '1.0' }
+                    'io.modelcontextprotocol/clientCapabilities' = @{}
+                }
+            }
+            if ($ToolName) {
+                $request.Headers.Add('Mcp-Name', $ToolName)
+                $rpcParams.name = $ToolName
+                $rpcParams.arguments = $ToolArguments
+            }
             $message = @{
                 jsonrpc = '2.0'
                 id = 1
                 method = $RpcMethod
-                params = @{
-                    _meta = @{
-                        'io.modelcontextprotocol/protocolVersion' = $protocolVersion
-                        'io.modelcontextprotocol/clientInfo' = @{ name = 'Snoop.McpHost.Smoke'; version = '1.0' }
-                        'io.modelcontextprotocol/clientCapabilities' = @{}
-                    }
-                }
-            } | ConvertTo-Json -Compress -Depth 6
+                params = $rpcParams
+            } | ConvertTo-Json -Compress -Depth 8
             $request.Content = [System.Net.Http.StringContent]::new($message, [System.Text.Encoding]::UTF8, 'application/json')
         }
 
@@ -137,13 +159,13 @@ function Invoke-McpRequest {
 
             $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
             switch ($response.Content.Headers.ContentType.MediaType) {
-                'application/json' { return ConvertFrom-Json -InputObject $body -AsHashtable }
+                'application/json' { return Read-McpJson $body }
                 'text/event-stream' {
                     foreach ($event in ($body -split '\r?\n\r?\n')) {
                         $data = ($event -split '\r?\n' | Where-Object { $_.StartsWith('data:') } |
                             ForEach-Object { $_.Substring(5).TrimStart(' ') }) -join "`n"
                         if ($data) {
-                            $reply = ConvertFrom-Json -InputObject $data -AsHashtable
+                            $reply = Read-McpJson $data
                             if ($reply['id'] -eq 1) { return $reply }
                         }
                     }
@@ -164,6 +186,100 @@ function Get-McpListeners([int]$ListenPort) {
         Where-Object { $_.Port -eq $ListenPort }
 }
 
+function Assert-ObjectFields([object]$Value, [string[]]$Fields, [string]$Scenario) {
+    if ($Value -isnot [System.Collections.IDictionary] -or $Value.Count -ne $Fields.Count) {
+        throw "$Scenario returned an unexpected object shape."
+    }
+    foreach ($field in $Fields) {
+        if ($Value.Keys -cnotcontains $field) { throw "$Scenario omitted the $field field." }
+    }
+}
+
+function Read-McpUtc([object]$Value, [string]$Scenario) {
+    if ($Value -isnot [string] -or $Value -cnotmatch '(Z|\+00:00)$') {
+        throw "$Scenario did not return a UTC timestamp."
+    }
+    return [DateTimeOffset]::Parse($Value, [System.Globalization.CultureInfo]::InvariantCulture).UtcDateTime
+}
+
+function Invoke-ListProcesses([string]$Scenario, [hashtable]$ToolArguments, [string]$ExpectedError) {
+    $parameters = @{
+        Scenario = $Scenario
+        ExpectedStatus = 200
+        RpcMethod = 'tools/call'
+        Headers = $authorization
+        ToolName = 'list_processes'
+        ToolArguments = $ToolArguments
+    }
+    $reply = Invoke-McpRequest @parameters
+    if ($reply['jsonrpc'] -cne '2.0' -or $reply['id'] -ne 1 -or $reply['error']) {
+        throw "$Scenario did not produce a successful JSON-RPC response."
+    }
+    $result = $reply['result']
+    $envelope = $result['structuredContent']
+    Assert-ObjectFields $envelope @('schemaVersion', 'requestId', 'attachmentId', 'ok', 'data', 'error') $Scenario
+    if ($envelope['schemaVersion'] -cne '1.0' -or $envelope['requestId'] -isnot [string] -or
+        [string]::IsNullOrWhiteSpace($envelope['requestId']) -or $envelope['ok'] -isnot [bool] -or
+        $null -ne $envelope['attachmentId']) {
+        throw "$Scenario returned invalid response metadata."
+    }
+
+    if ($ExpectedError) {
+        Assert-ObjectFields $envelope['error'] @('code', 'message', 'retryable') $Scenario
+        if ($result['isError'] -ne $true -or $envelope['ok'] -or $null -ne $envelope['data'] -or
+            $envelope['error']['code'] -cne $ExpectedError -or
+            [string]::IsNullOrWhiteSpace($envelope['error']['message']) -or $envelope['error']['retryable'] -isnot [bool]) {
+            throw "$Scenario did not return the expected $ExpectedError tool error."
+        }
+        return
+    }
+
+    if ($result['isError'] -eq $true -or -not $envelope['ok'] -or $null -ne $envelope['error']) {
+        throw "$Scenario did not return a successful discovery result."
+    }
+    $data = $envelope['data']
+    Assert-ObjectFields $data @('items', 'nextCursor', 'capturedUtc', 'partial') $Scenario
+    [void](Read-McpUtc $data['capturedUtc'] $Scenario)
+    if ($data['items'] -isnot [array] -or $data['partial'] -isnot [bool] -or
+        ($null -ne $data['nextCursor'] -and ($data['nextCursor'] -isnot [string] -or [string]::IsNullOrWhiteSpace($data['nextCursor'])))) {
+        throw "$Scenario returned invalid page metadata."
+    }
+    foreach ($item in $data['items']) {
+        Assert-ObjectFields $item @('pid', 'name', 'processStartUtc', 'architecture') $Scenario
+        if (($item['pid'] -isnot [long] -and $item['pid'] -isnot [int]) -or $item['pid'] -le 0 -or
+            $item['name'] -isnot [string] -or [string]::IsNullOrWhiteSpace($item['name']) -or
+            $item['architecture'] -cnotin @('x86', 'x64', 'arm64', 'unknown')) {
+            throw "$Scenario returned invalid process metadata."
+        }
+        [void](Read-McpUtc $item['processStartUtc'] $Scenario)
+    }
+    return $data
+}
+
+function Start-WpfFixture([string]$Title) {
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new($WpfFixturePath)
+    $startInfo.ArgumentList.Add($Title)
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    if ($null -eq $process) { throw 'The WPF fixture could not be started.' }
+    try {
+        $wait = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($wait.ElapsedMilliseconds -lt 15000) {
+            $process.Refresh()
+            if ($process.HasExited) { throw "The WPF fixture exited with code $($process.ExitCode)." }
+            if ($process.MainWindowHandle -ne [IntPtr]::Zero -and $process.MainWindowTitle -ceq $Title) {
+                return $process
+            }
+            Start-Sleep -Milliseconds 50
+        }
+        throw 'The WPF fixture did not open its window within 15 seconds.'
+    } catch {
+        Remove-SmokeProcess $process
+        throw
+    }
+}
+
 $handler = [System.Net.Http.HttpClientHandler]::new()
 $handler.UseProxy = $false
 $handler.AllowAutoRedirect = $false
@@ -172,6 +288,8 @@ $client.Timeout = [TimeSpan]::FromSeconds(10)
 $reservation = $null
 $extraReservation = $null
 $instance = $null
+$firstFixture = $null
+$secondFixture = $null
 
 try {
     $reservation = New-LoopbackListener 0
@@ -223,6 +341,7 @@ try {
     Invoke-McpRequest 'Wrong credential' 401 -Headers @{ Authorization = "Bearer $('0' * 64)" }
     Invoke-McpRequest 'Malformed credential' 401 -Headers @{ Authorization = "Basic $token" }
     Invoke-McpRequest 'Duplicate credentials' 401 -Headers @{ Authorization = @("Bearer $token", "Bearer $token") }
+    Invoke-McpRequest 'Unauthenticated process listing' 401 -RpcMethod 'tools/call' -ToolName 'list_processes'
     Invoke-McpRequest 'Wrong HTTP authority' 403 -Headers ($authorization + @{ Host = "localhost:$port" })
     Invoke-McpRequest 'Browser origin' 403 -Headers ($authorization + @{ Origin = 'https://example.invalid' })
     Invoke-McpRequest 'Same-origin browser request' 403 -Headers ($authorization + @{ Origin = "http://127.0.0.1:$port" })
@@ -236,14 +355,78 @@ try {
     if ($discovery['jsonrpc'] -cne '2.0' -or $discovery['id'] -ne 1 -or
         $discovery['result']['supportedVersions'] -cnotcontains $protocolVersion -or
         -not $discovery['result']['_meta']['io.modelcontextprotocol/serverInfo']['name'] -or
-        $null -ne $discovery['result']['capabilities']['tools']) {
-        throw 'Discovery did not expose the expected protocol, host identity and capability set.'
+        $discovery['result']['capabilities']['tools'] -isnot [System.Collections.IDictionary]) {
+        throw 'Discovery did not expose the expected protocol, host identity and tools capability.'
     }
-    $toolList = Invoke-McpRequest 'Unavailable tool catalog' 404 -RpcMethod 'tools/list' -Headers $authorization -ReadRpcError
-    if ($toolList['id'] -ne 1 -or $toolList['error']['code'] -ne -32601) {
-        throw 'The lifecycle-only MCP Host must reject tools/list.'
+    $toolList = Invoke-McpRequest 'Read-only tool catalog' 200 -RpcMethod 'tools/list' -Headers $authorization
+    $tools = @($toolList['result']['tools'])
+    if ($toolList['id'] -ne 1 -or $tools.Count -ne 1 -or $tools[0]['name'] -cne 'list_processes') {
+        throw 'The MCP Host must register exactly the list_processes tool.'
     }
-    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes no tools'
+    $tool = $tools[0]
+    $annotations = $tool['annotations']
+    if ($annotations['readOnlyHint'] -ne $true -or $annotations['destructiveHint'] -ne $false -or
+        $annotations['openWorldHint'] -ne $false) {
+        throw 'The discovery tool did not advertise its read-only, local annotations.'
+    }
+    $input = $tool['inputSchema']
+    $properties = $input['properties']
+    Assert-ObjectFields $properties @('query', 'pageSize', 'cursor') 'The discovery tool input schema'
+    if ($input['type'] -cne 'object' -or $input['additionalProperties'] -ne $false -or $input['required'] -or
+        $properties['query']['type'] -cne 'string' -or $properties['query']['maxLength'] -ne 128 -or
+        $properties['cursor']['type'] -cne 'string' -or $properties['pageSize']['type'] -cne 'integer' -or
+        $properties['pageSize']['minimum'] -ne 1 -or $properties['pageSize']['maximum'] -ne 100) {
+        throw 'The discovery tool did not advertise the expected input constraints.'
+    }
+    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes list_processes'
+
+    $empty = Invoke-ListProcesses 'No executable name matches' @{ query = [Guid]::NewGuid().ToString('N') }
+    if ($empty['items'].Count -ne 0 -or $null -ne $empty['nextCursor'] -or $empty['partial']) {
+        throw 'A query with no matches must return a complete empty page.'
+    }
+    Invoke-ListProcesses 'Page size below the lower bound' @{ pageSize = 0 } 'INVALID_VALUE'
+    Invoke-ListProcesses 'Page size above the upper bound' @{ pageSize = 101 } 'INVALID_VALUE'
+    Invoke-ListProcesses 'Query above the length bound' @{ query = 'x' * 129 } 'INVALID_VALUE'
+    Invoke-ListProcesses 'Unknown discovery cursor' @{ cursor = [Guid]::NewGuid().ToString('N') } 'STALE_HANDLE'
+    Write-Host 'PASS list_processes enforces input bounds and returns structured results'
+
+    if ($WpfFixturePath) {
+        $titleMarker = 'Snoop-owned-window-' + [Guid]::NewGuid().ToString('N')
+        $firstFixture = Start-WpfFixture "$titleMarker first"
+        $secondFixture = Start-WpfFixture "$titleMarker second"
+        $fixtureName = [System.IO.Path]::GetFileNameWithoutExtension($WpfFixturePath)
+        $nameQuery = $fixtureName.ToUpperInvariant()
+
+        $firstPage = Invoke-ListProcesses 'First page of real WPF targets' @{ query = $nameQuery; pageSize = 1 }
+        if ($firstPage['items'].Count -ne 1 -or -not $firstPage['nextCursor'] -or -not $firstPage['partial']) {
+            throw 'A page size of one must return one owned process and a continuation.'
+        }
+        $cursor = $firstPage['nextCursor']
+        Invoke-ListProcesses 'Cursor paired with a different query' @{ query = $titleMarker; cursor = $cursor } 'STALE_HANDLE'
+        $secondPage = Invoke-ListProcesses 'Continuation of real WPF targets' @{
+            pageSize = 2
+            cursor = $cursor
+        }
+        if ($secondPage['items'].Count -ne 1 -or $null -ne $secondPage['nextCursor'] -or $secondPage['partial']) {
+            throw 'The final page must contain the remaining owned process and no continuation.'
+        }
+        Invoke-ListProcesses 'Already consumed discovery cursor' @{ query = $nameQuery; cursor = $cursor } 'STALE_HANDLE'
+
+        $items = @($firstPage['items'] + $secondPage['items'])
+        foreach ($fixture in @($firstFixture, $secondFixture)) {
+            $own = @($items | Where-Object { $_['pid'] -eq $fixture.Id })
+            if ($own.Count -ne 1 -or $own[0]['name'] -ine $fixtureName -or $own[0]['architecture'] -ceq 'unknown') {
+                throw 'Each owned WPF process must appear exactly once with its executable name and known architecture.'
+            }
+            $actualStart = Read-McpUtc $own[0]['processStartUtc'] 'Owned WPF process start time'
+            if ($actualStart.ToFileTimeUtc() -ne $fixture.StartTime.ToUniversalTime().ToFileTimeUtc()) {
+                throw 'The process summary did not preserve the owned process creation FILETIME.'
+            }
+        }
+        $titleQuery = Invoke-ListProcesses 'Window title is excluded from executable search' @{ query = $titleMarker }
+        if ($titleQuery['items'].Count -ne 0) { throw 'Window titles must not be discoverable through the process query.' }
+        Write-Host 'PASS list_processes pages over owned WPF windows without exposing titles, paths, or arguments'
+    }
 
     $instance.Process.StandardInput.Close()
     Assert-McpHostExited $instance $token
@@ -253,7 +436,9 @@ try {
     if (@(Get-McpListeners $port).Count -ne 0) { throw 'MCP Host retained its listener after exiting.' }
     Write-Host 'PASS MCP Host exits and releases the port when its launcher closes stdin'
 } finally {
-    if ($null -ne $instance) { Remove-McpHost $instance.Process }
+    if ($null -ne $secondFixture) { Remove-SmokeProcess $secondFixture }
+    if ($null -ne $firstFixture) { Remove-SmokeProcess $firstFixture }
+    if ($null -ne $instance) { Remove-SmokeProcess $instance.Process }
     if ($null -ne $reservation) { $reservation.Stop() }
     if ($null -ne $extraReservation) { $extraReservation.Stop() }
     $client.Dispose()

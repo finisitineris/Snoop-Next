@@ -27,6 +27,7 @@ on:
       - 'Snoop/McpHostController.cs'
       - 'Snoop/McpDashboard.*'
       - 'Shared/McpHostControl.cs'
+      - 'Shared/WpfWindowClass.cs'
       - 'scripts/Test-McpHost.ps1'
       - 'Directory.build.props'
       - 'Directory.build.targets'
@@ -222,14 +223,15 @@ jobs:
           $smoke = (Resolve-Path 'bin/Release/net462/Snoop.Host.SettingsSmoke.exe').Path
           & $smoke --workbench-history-restart-smoke
           if ($LASTEXITCODE -ne 0) { throw 'Snoop workbench restart smoke failed' }
-      - name: Verify MCP host transport and launcher lifecycle
+      - name: Verify MCP discovery, transport and launcher lifecycle
         timeout-minutes: 5
         shell: pwsh
         run: |
           $output = Join-Path $PWD.Path 'bin/Release/net462/McpHost/x64'
           dotnet publish Snoop.McpHost/Snoop.McpHost.csproj -c Release --nologo -r win-x64 --self-contained false -o $output
           if ($LASTEXITCODE -ne 0) { throw 'MCP host compilation failed' }
-          ./scripts/Test-McpHost.ps1 -HostPath (Join-Path $output 'Snoop.McpHost.exe')
+          $fixture = 'bin/Release/net462/fixtures/net10.0-windows/Snoop.Host.SettingsSmoke.Fixture.exe'
+          ./scripts/Test-McpHost.ps1 -HostPath (Join-Path $output 'Snoop.McpHost.exe') -WpfFixturePath $fixture
           $smoke = (Resolve-Path 'bin/Release/net462/Snoop.Host.SettingsSmoke.exe').Path
           & $smoke --mcp-dashboard-smoke
           if ($LASTEXITCODE -ne 0) { throw 'MCP dashboard smoke failed' }

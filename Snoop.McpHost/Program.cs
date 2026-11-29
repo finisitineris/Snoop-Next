@@ -80,7 +80,7 @@ internal static class Program
                     AutoReplenishment = true,
                 }));
         });
-        builder.Services.AddMcpServer(options =>
+        var mcp = builder.Services.AddMcpServer(options =>
         {
             options.ServerInfo = new Implementation
             {
@@ -88,6 +88,12 @@ internal static class Program
                 Version = typeof(Program).Assembly.GetName().Version?.ToString() ?? "1.0",
             };
         }).WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless);
+        if (OperatingSystem.IsWindows())
+        {
+            var listProcesses = new ListProcessesTool();
+            mcp.WithListToolsHandler(ListProcessesTool.ListAsync)
+                .WithCallToolHandler(listProcesses.CallAsync);
+        }
 
         await using var app = builder.Build();
         var authority = McpHostControl.GetAuthority(port);
