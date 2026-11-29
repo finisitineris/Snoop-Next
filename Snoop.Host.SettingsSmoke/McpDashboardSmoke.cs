@@ -1,0 +1,163 @@
+namespace Snoop.Host.SettingsSmoke;
+
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Snoop;
+using Snoop.Next.Localization;
+
+internal static class McpDashboardSmoke
+{
+    internal const string Argument = "--mcp-dashboard-smoke";
+
+    internal static int Run()
+    {
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var localization = LocalizationManager.Default;
+        var originalLanguage = localization.LanguageTag;
+        var chooser = new AppChooser();
+        var occupiedPort = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
+        try
+        {
+            localization.SetLanguage("zh-CN");
+            Settings.Default.GlobalHotKey = null;
+            chooser.Show();
+            var dashboardButton = Find<Button>(chooser, "McpDashboardButton");
+            var defaultListener = IsListening(39001);
+            var dashboard = OpenDashboard(chooser, dashboardButton);
+            var status = Find<TextBlock>(dashboard, "McpHostStatus");
+            var endpoint = Find<TextBlock>(dashboard, "McpHostEndpoint");
+            var port = Find<TextBox>(dashboard, "McpHostPort");
+            var start = Find<Button>(dashboard, "McpHostStartButton");
+            var stop = Find<Button>(dashboard, "McpHostStopButton");
+            var copy = Find<Button>(dashboard, "McpHostCopyButton");
+            WaitFor(() => status.Text == localization["Mcp.StateStopped"], "initial stopped state in Chinese");
+            Require(port.Text == "39001" && endpoint.Text == "http://127.0.0.1:39001/mcp", "default loopback endpoint");
+            Require(start.IsEnabled && !stop.IsEnabled && !copy.IsEnabled && IsListening(39001) == defaultListener,
+                "opening the dashboard must keep the listener state unchanged");
+            Require(ReferenceEquals(dashboard, OpenDashboard(chooser, dashboardButton)),
+                "the launcher must reuse its existing dashboard window");
+
+            localization.SetLanguage("en-US");
+            WaitFor(() => status.Text == localization["Mcp.StateStopped"]
+                          && Equals(start.Content, localization["Mcp.Start"]), "live English state and action labels");
+            port.Text = "65536";
+            Require(!start.IsEnabled, "out-of-range port must disable Start");
+
+            occupiedPort.Start();
+            var testPort = ((IPEndPoint)occupiedPort.LocalEndpoint).Port;
+            var testEndpoint = $"http://127.0.0.1:{testPort}/mcp";
+            port.Text = testPort.ToString(CultureInfo.InvariantCulture);
+            Require(start.IsEnabled && endpoint.Text == testEndpoint, "valid port must update the endpoint preview");
+            Click(start);
+            Require(status.Text == localization["Mcp.StateStarting"] && !start.IsEnabled && !port.IsEnabled,
+                "start must display its pending state and disable duplicate requests");
+            WaitFor(() => status.Text == localization["Mcp.StateFailed"], "state after a loopback port conflict");
+            var error = Find<TextBlock>(dashboard, "McpHostErrorMessage");
+            Require(error.IsVisible && error.Text == localization["Mcp.ErrorPortInUse"], "specific localized bind failure");
+            Require(start.IsEnabled && Equals(start.Content, localization["Mcp.Retry"])
+                                    && !stop.IsEnabled && !copy.IsEnabled, "available retry after conflict");
+
+            occupiedPort.Stop();
+            Click(start);
+            WaitFor(() => status.Text == localization["Mcp.StateRunning"], "running state after retry");
+            Require(IsListening(testPort) && stop.IsEnabled && copy.IsEnabled && !port.IsEnabled,
+                "retry must run the service and expose stop and explicit configuration copy");
+            dashboard.Close();
+            Require(IsListening(testPort), "closing the panel must leave the launcher-owned service running");
+
+            dashboard = OpenDashboard(chooser, dashboardButton);
+            status = Find<TextBlock>(dashboard, "McpHostStatus");
+            endpoint = Find<TextBlock>(dashboard, "McpHostEndpoint");
+            stop = Find<Button>(dashboard, "McpHostStopButton");
+            copy = Find<Button>(dashboard, "McpHostCopyButton");
+            Require(status.Text == localization["Mcp.StateRunning"] && endpoint.Text == testEndpoint
+                    && stop.IsEnabled && copy.IsEnabled, "reopening must restore the running service state");
+            Click(stop);
+            Require(status.Text == localization["Mcp.StateStopping"] && !stop.IsEnabled && !copy.IsEnabled,
+                "stop must display its pending state and disable configuration copy");
+            WaitFor(() => status.Text == localization["Mcp.StateStopped"], "stopped state after explicit Stop");
+            Require(!IsListening(testPort) && !stop.IsEnabled && !copy.IsEnabled, "stop must release the loopback listener");
+
+            Click(Find<Button>(dashboard, "McpHostStartButton"));
+            WaitFor(() => status.Text == localization["Mcp.StateRunning"], "running state before closing the launcher");
+            chooser.Close();
+            WaitFor(() => !IsListening(testPort), "listener cleanup after closing the launcher");
+            Console.WriteLine("PASS: MCP dashboard starts stopped, recovers from a loopback port conflict, and releases its listener on stop or launcher close");
+            return 0;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine("FAIL: MCP dashboard lifecycle: " + exception);
+            return 1;
+        }
+        finally
+        {
+            occupiedPort.Stop();
+            if (chooser.IsVisible)
+            {
+                chooser.Close();
+            }
+
+            localization.SetLanguage(originalLanguage);
+            app.Shutdown();
+        }
+    }
+
+    private static Window OpenDashboard(AppChooser chooser, Button dashboardButton)
+    {
+        Click(dashboardButton);
+        return chooser.OwnedWindows.Cast<Window>().Single();
+    }
+
+    private static void Click(Button button)
+        => button.Dispatcher.Invoke(() => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, button)));
+
+    private static T Find<T>(FrameworkElement root, string name)
+        where T : FrameworkElement
+        => root.FindName(name) as T ?? throw new InvalidOperationException($"Missing MCP dashboard control {name}.");
+
+    private static bool IsListening(int port)
+        => IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
+                             .Any(endpoint => endpoint.Address.Equals(IPAddress.Loopback) && endpoint.Port == port);
+
+    private static void WaitFor(Func<bool> condition, string expected)
+    {
+        if (condition())
+        {
+            return;
+        }
+
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var stopwatch = Stopwatch.StartNew();
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(25) };
+        timer.Tick += (_, _) => frame.Continue = !condition() && stopwatch.Elapsed < TimeSpan.FromSeconds(20);
+        timer.Start();
+        try
+        {
+            Dispatcher.PushFrame(frame);
+        }
+        finally
+        {
+            timer.Stop();
+        }
+
+        Require(condition(), expected);
+    }
+
+    private static void Require(bool condition, string expected)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException("Expected " + expected + ".");
+        }
+    }
+}

@@ -32,6 +32,11 @@
     <file src="..\bin\$Configuration$\Snoop.Next.Localization.dll" target="tools\" />
     <file src="..\bin\$Configuration$\zh-CN\Snoop.Next.Localization.resources.dll" target="tools\zh-CN\" />
 
+    <file src="..\bin\$Configuration$\McpHost\x86\Snoop.McpHost.exe*" target="tools\McpHost\x86\" />
+    <file src="..\bin\$Configuration$\McpHost\x64\Snoop.McpHost.exe*" target="tools\McpHost\x64\" />
+    <file src="..\bin\$Configuration$\McpHost\arm64\Snoop.McpHost.exe*" target="tools\McpHost\arm64\" />
+    <file src="..\.build\McpHostNotices\*.txt" target="tools\McpHost\" />
+
     <file src="..\bin\$Configuration$\Snoop.exe" target="tools\" />
     <file src="..\bin\$Configuration$\Snoop.exe.config" target="tools\" />
     <file src="..\bin\$Configuration$\Snoop.pdb" target="tools\" />

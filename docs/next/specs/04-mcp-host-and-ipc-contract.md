@@ -1,6 +1,6 @@
 # Snoop Next — MCP Host / IPC / 权限契约 v1.0
 
-**重要**：这是将 HTML v1.1 的可观察行为提升为正式工程契约的设计，不表示本次交付已经启动真实 MCP Server。
+第一阶段已实现独立 Host 和启动器启停。目标读取、IPC、审计和授权边界沿用下列工程契约。
 
 ## 1. Transport 与部署决定
 
@@ -10,6 +10,13 @@
 - 所有 HTTP 请求必须校验 `Origin`（若发送且不在允许范围 → HTTP 403），使用独立认证机制（如首次配对的本机受限令牌或经过验证的客户端身份/本机命名管道凭据），限制请求体/并发/速率。不要将本地回环绑定误认为“无需身份验证”。
 - 可在未来提供 `stdio` 启动模式以供某些 MCP 客户端自动拉起，此模式仍经过同一权限引擎；不能通过 `stdout` 输出普通日志。
 - Host 不加载目标进程的 `Visual`、`DependencyObject` 或 Snoop UI 控件程序集；IPC 用基本 JSON DTO。
+
+当前 Host 使用锁定的 `ModelContextProtocol.AspNetCore 2.4.0`，覆盖 2026-07-28 的无状态
+`server/discover`。面板默认停止并预览 `http://127.0.0.1:39001/mcp`。用户手动启动时可以更改端口。
+Windows 安装包和便携包包含 x86、x64、ARM64 Host，启用 MCP 需要对应架构的 ASP.NET Core Runtime 10。
+启动器通过进程专用的匿名标准输入管道传递本次启动生成的凭据。用户主动复制连接配置后，本机客户端可携带
+`Authorization: Bearer …` 访问。Host 拒绝带 Origin 的请求和非预期的 Host，且在控制管道关闭后停止。
+启动器停用服务后，本次凭据失效。
 
 官方参考：
 - <https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/transports/streamable-http.mdx>

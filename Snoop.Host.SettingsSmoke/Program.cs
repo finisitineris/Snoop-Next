@@ -66,6 +66,16 @@ internal static class Program
                 return RunLauncherSearchSmoke();
             }
 
+            if (args.Length == 1 && args[0] == "--launcher-appearance-smoke")
+            {
+                return RunLauncherAppearanceSmoke();
+            }
+
+            if (args.Length == 1 && args[0] == McpDashboardSmoke.Argument)
+            {
+                return McpDashboardSmoke.Run();
+            }
+
             if (args.Length == 1 && args[0] == WorkbenchInitialSelectionSmoke.Argument)
             {
                 return WorkbenchInitialSelectionSmoke.Run();
@@ -143,6 +153,25 @@ internal static class Program
         finally
         {
             chooser.Close();
+            app.Shutdown();
+        }
+    }
+
+    private static int RunLauncherAppearanceSmoke()
+    {
+        var app = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+        try
+        {
+            LauncherAppearanceSmoke.Verify(inspector: null);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
+            return 1;
+        }
+        finally
+        {
             app.Shutdown();
         }
     }

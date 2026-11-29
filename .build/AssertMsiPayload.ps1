@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [string] $MsiPath
+    [string] $MsiPath,
+    [string] $PortableZipPath
 )
 
 Set-StrictMode -Version Latest
@@ -77,6 +78,18 @@ $hostLocalization = @(
     'Snoop.Next.Localization.dll'
     'zh-CN/Snoop.Next.Localization.resources.dll'
 )
+$mcpHostArchitectures = [ordered] @{
+    x86 = 0x014C
+    x64 = 0x8664
+    arm64 = 0xAA64
+}
+$mcpHostPaths = @(
+    foreach ($architecture in $mcpHostArchitectures.Keys) {
+        "McpHost/$architecture/Snoop.McpHost.exe"
+    }
+    'McpHost/McpSdk-License.txt'
+    'McpHost/McpSdk-ThirdPartyNotices.txt'
+)
 $requiredPaths = @(
     'Snoop.exe'
     'Snoop.exe.config'
@@ -101,7 +114,7 @@ $requiredPaths = @(
     'Snoop.InjectorLauncher.ARM64.dll.config'
     'Snoop.InjectorLauncher.ARM64.deps.json'
     'Snoop.InjectorLauncher.ARM64.runtimeconfig.json'
-) + $hostLocalization
+) + $hostLocalization + $mcpHostPaths
 
 Write-Host "MSI File table paths under INSTALLDIR in $($msi.Name):"
 $actualPaths | Sort-Object | ForEach-Object { Write-Host "  $_" }
@@ -111,9 +124,62 @@ $problems = @(
     $actualPaths |
         Where-Object { $_ -match '(^|/)Snoop\.Next\.Localization(\.resources)?\.dll$' -and $_ -notin $hostLocalization } |
         ForEach-Object { "Unexpected localization placement: $_" }
+    $actualPaths |
+        Where-Object { $_ -match '(^|/)Snoop\.McpHost\.exe$' -and $_ -notin $mcpHostPaths } |
+        ForEach-Object { "Unexpected MCP Host placement: $_" }
 )
 if ($problems.Count -gt 0) {
     $problems | ForEach-Object { Write-Host "  $_" }
     throw "MSI payload verification failed with $($problems.Count) mismatches."
 }
 Write-Host "Verified $($requiredPaths.Count) required MSI install paths across $($actualPaths.Count) File table entries under INSTALLDIR."
+
+if ($PortableZipPath) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archiveFile = Get-Item -LiteralPath $PortableZipPath
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($archiveFile.FullName)
+    try {
+        $mcpEntries = @{}
+        foreach ($entry in $archive.Entries) {
+            $entryPath = $entry.FullName.Replace('\', '/')
+            if ($entryPath -match '(^|/)Snoop\.McpHost\.exe$' -and $entryPath -notin $mcpHostPaths) {
+                throw "Unexpected MCP Host placement in $($archiveFile.Name): $entryPath"
+            }
+            if ($entryPath -in $mcpHostPaths) {
+                $mcpEntries.Add($entryPath, $entry)
+            }
+        }
+        foreach ($expectedPath in $mcpHostPaths) {
+            if (!$mcpEntries.ContainsKey($expectedPath)) {
+                throw "Missing from $($archiveFile.Name): $expectedPath"
+            }
+        }
+
+        foreach ($architecture in $mcpHostArchitectures.Keys) {
+            $entryPath = "McpHost/$architecture/Snoop.McpHost.exe"
+            $reader = [System.IO.BinaryReader]::new($mcpEntries[$entryPath].Open())
+            try {
+                # Read the PE header sequentially because ZIP entry streams need not support seeking.
+                $dosHeader = $reader.ReadBytes(64)
+                if ($dosHeader.Length -ne 64 -or [BitConverter]::ToUInt16($dosHeader, 0) -ne 0x5A4D) {
+                    throw "Invalid DOS header in $entryPath."
+                }
+                $peOffset = [BitConverter]::ToInt32($dosHeader, 60)
+                if ($peOffset -lt 64 -or $peOffset -gt 65536) {
+                    throw "Invalid PE header offset in $entryPath."
+                }
+                $null = $reader.ReadBytes($peOffset - 64)
+                if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $mcpHostArchitectures[$architecture]) {
+                    throw "Expected a $architecture PE executable at $entryPath."
+                }
+            }
+            finally {
+                $reader.Dispose()
+            }
+        }
+    }
+    finally {
+        $archive.Dispose()
+    }
+    Write-Host "Verified $($mcpHostPaths.Count) required portable MCP Host paths and all three PE architectures in $($archiveFile.Name)."
+}

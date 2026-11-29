@@ -150,6 +150,10 @@
                     </StackPanel>
                 </Button>
                 <snoop:WindowFinder x:Name="MagnifyWindowFinder" WindowFinderType="Magnify" ToolTip="{local:Loc Chooser.PickMagnify}" />
+                <Button x:Name="McpDashboardButton" Style="{StaticResource LauncherButton}" Padding="2,0"
+                        Click="HandleOpenMcpDashboard"
+                        Content="{local:Loc Mcp.ToolbarLabel}" AutomationProperties.Name="{local:Loc Mcp.Title}"
+                        ToolTip="{local:Loc Mcp.Title}" />
             </WrapPanel>
             <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
                 <Border x:Name="WindowActionsDivider" Style="{StaticResource LauncherDivider}" />

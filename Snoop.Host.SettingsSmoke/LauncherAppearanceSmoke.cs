@@ -19,7 +19,7 @@ using Snoop.Windows;
 
 internal static class LauncherAppearanceSmoke
 {
-    public static void Verify(SnoopUI inspector)
+    public static void Verify(SnoopUI? inspector)
     {
         // Lay out the real launcher content off-screen. Showing the window would install
         // the global keyboard hook.
@@ -62,14 +62,15 @@ internal static class LauncherAppearanceSmoke
                     foreach (var name in new[]
                     {
                         "windowsComboBox", "InspectTargetButton", "MagnifyTargetButton",
-                        "InspectWindowFinder", "MagnifyWindowFinder", "CloseButton"
+                        "InspectWindowFinder", "MagnifyWindowFinder", "McpDashboardButton", "CloseButton"
                     })
                     {
                         var element = Find<FrameworkElement>(name);
                         var box = element.TransformToAncestor(content).TransformBounds(new Rect(element.RenderSize));
                         if (box.Width <= 0 || box.Height <= 0 || !bounds.Contains(box))
                         {
-                            throw new InvalidOperationException($"Launcher control {name} was clipped in {tag}/{mode} at {box}.");
+                            var actions = Find<WrapPanel>("TargetActions");
+                            throw new InvalidOperationException($"Launcher control {name} was clipped in {tag}/{mode} at {box} within {bounds}. Actions width was {actions.ActualWidth}.");
                         }
                     }
 
@@ -94,7 +95,7 @@ internal static class LauncherAppearanceSmoke
                 reopened.Close();
             }
 
-            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SNOOP_UI_PREVIEW_DIR")))
+            if (inspector is not null && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SNOOP_UI_PREVIEW_DIR")))
             {
                 LocalizationManager.Default.SetLanguage("zh-CN");
                 InspectorLocalization.Default.SetLanguage("zh-CN");
@@ -111,7 +112,11 @@ internal static class LauncherAppearanceSmoke
         {
             LocalizationManager.Default.SetLanguage(language);
             InspectorLocalization.Default.SetLanguage(inspectorLanguage);
-            ThemeManager.Current.ApplyTheme(palette, inspector);
+            if (inspector is not null)
+            {
+                ThemeManager.Current.ApplyTheme(palette, inspector);
+            }
+
             chooser.Close();
         }
 
@@ -127,6 +132,7 @@ internal static class LauncherAppearanceSmoke
         VerifyButton("RefreshTargetsButton", "Chooser.Refresh");
         VerifyButton("InspectTargetButton", "Chooser.Inspect");
         VerifyButton("MagnifyTargetButton", "Chooser.Magnify");
+        VerifyButton("McpDashboardButton", "Mcp.Title");
         VerifyButton("SettingsButton", "Chooser.Settings");
         VerifyButton("MinimizeButton", "Chooser.Minimize");
         VerifyButton("CloseButton", "Chooser.Close");
@@ -171,7 +177,7 @@ internal static class LauncherAppearanceSmoke
         var names = new[]
         {
             "windowsComboBox", "RefreshTargetsButton", "InspectTargetButton", "InspectWindowFinder", "MagnifyTargetButton",
-            "MagnifyWindowFinder", "SettingsButton", "MinimizeButton", "CloseButton"
+            "MagnifyWindowFinder", "McpDashboardButton", "SettingsButton", "MinimizeButton", "CloseButton"
         };
         var boxes = names.Select(name =>
         {
