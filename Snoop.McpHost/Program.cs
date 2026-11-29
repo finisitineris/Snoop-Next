@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using System.Threading.RateLimiting;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
@@ -32,10 +33,12 @@ internal static class Program
             return ReportStartupFailure(McpHostControl.StartFailed);
         }
 
+        // The .NET Framework launcher may write an encoding preamble to redirected stdin.
+        using var control = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         string? credential;
         try
         {
-            credential = await Task.Run(Console.ReadLine).WaitAsync(TimeSpan.FromSeconds(10));
+            credential = await Task.Run(control.ReadLine).WaitAsync(TimeSpan.FromSeconds(10));
         }
         catch (Exception exception) when (exception is IOException or TimeoutException)
         {
@@ -48,7 +51,7 @@ internal static class Program
         }
 
         // The launcher owns the only writer. EOF also stops the host when the launcher exits unexpectedly.
-        var controlClosed = Task.Run(WaitForControlPipeToClose);
+        var controlClosed = Task.Run(() => WaitForControlPipeToClose(control));
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
             ContentRootPath = AppContext.BaseDirectory,
@@ -130,15 +133,15 @@ internal static class Program
         return 1;
     }
 
-    private static void WaitForControlPipeToClose()
+    private static void WaitForControlPipeToClose(TextReader control)
     {
         try
         {
-            while (Console.In.Read() != -1)
+            while (control.Read() != -1)
             {
             }
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException)
         {
             // A broken control pipe is equivalent to the launcher closing it.
         }

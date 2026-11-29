@@ -61,7 +61,8 @@ internal static class McpDashboardSmoke
                 "start must display its pending state and disable duplicate requests");
             WaitFor(() => status.Text == localization["Mcp.StateFailed"], "state after a loopback port conflict");
             var error = Find<TextBlock>(dashboard, "McpHostErrorMessage");
-            Require(error.IsVisible && error.Text == localization["Mcp.ErrorPortInUse"], "specific localized bind failure");
+            Require(error.IsVisible && error.Text == localization["Mcp.ErrorPortInUse"],
+                $"localized bind failure. Actual status: '{status.Text}', error: '{error.Text}'");
             Require(start.IsEnabled && Equals(start.Content, localization["Mcp.Retry"])
                                     && !stop.IsEnabled && !copy.IsEnabled, "available retry after conflict");
 

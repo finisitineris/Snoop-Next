@@ -255,12 +255,20 @@ class Build : NukeBuild
                 publishDirectory.CreateOrCleanDirectory();
 
                 // Use the installed ASP.NET Core runtime and bundle only the sidecar and its dependencies.
-                DotNet($"publish \"{projectFile}\" --configuration {Configuration} --runtime win-{architecture} " +
-                       $"--self-contained false --output \"{publishDirectory}\" " +
-                       "-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false " +
-                       "-p:DebugType=embedded -p:IsTransformWebConfigDisabled=true -p:StaticWebAssetsEnabled=false " +
-                       $"-p:AssemblyVersion={AssemblySemVer} -p:FileVersion={AssemblySemFileVer} " +
-                       $"-p:InformationalVersion=\"{InformationalVersion}\"");
+                DotNetPublish(s => s
+                    .SetProject(projectFile)
+                    .SetConfiguration(Configuration)
+                    .SetRuntime($"win-{architecture}")
+                    .SetSelfContained(false)
+                    .SetOutput(publishDirectory)
+                    .AddProperty("PublishSingleFile", "true")
+                    .AddProperty("IncludeNativeLibrariesForSelfExtract", "false")
+                    .AddProperty("DebugType", "embedded")
+                    .AddProperty("IsTransformWebConfigDisabled", "true")
+                    .AddProperty("StaticWebAssetsEnabled", "false")
+                    .AddProperty("AssemblyVersion", AssemblySemVer)
+                    .AddProperty("FileVersion", AssemblySemFileVer)
+                    .AddProperty("InformationalVersion", InformationalVersion));
             }
         });
 

@@ -22,7 +22,8 @@ function New-LoopbackListener([int]$ListenPort) {
     return $listener
 }
 
-function Start-McpHost([int]$ListenPort, [string]$StartupToken, [int]$ExtraConfiguredPort = 0, [switch]$KeepInputOpen) {
+function Start-McpHost([int]$ListenPort, [string]$StartupToken, [int]$ExtraConfiguredPort = 0,
+                      [switch]$KeepInputOpen, [switch]$IncludeInputPreamble) {
     $process = [System.Diagnostics.Process]::new()
     $process.StartInfo.FileName = $hostExecutable
     $process.StartInfo.ArgumentList.Add($ListenPort.ToString([System.Globalization.CultureInfo]::InvariantCulture))
@@ -31,6 +32,9 @@ function Start-McpHost([int]$ListenPort, [string]$StartupToken, [int]$ExtraConfi
     $process.StartInfo.RedirectStandardInput = $true
     $process.StartInfo.RedirectStandardOutput = $true
     $process.StartInfo.RedirectStandardError = $true
+    if ($IncludeInputPreamble) {
+        $process.StartInfo.StandardInputEncoding = [System.Text.UTF8Encoding]::new($true)
+    }
     if ($ExtraConfiguredPort -ne 0) {
         $process.StartInfo.Environment['Kestrel__Endpoints__Inherited__Url'] = "http://127.0.0.1:$ExtraConfiguredPort"
     }
@@ -56,7 +60,10 @@ function Start-McpHost([int]$ListenPort, [string]$StartupToken, [int]$ExtraConfi
 function Assert-StartupStatus($Instance, [string]$Expected) {
     $line = $Instance.Process.StandardOutput.ReadLineAsync()
     if (-not $line.Wait(15000)) { throw "MCP Host did not report $Expected within 15 seconds." }
-    if ($line.Result -cne $Expected) { throw "MCP Host did not report the expected startup status $Expected." }
+    if ($line.Result -cne $Expected) {
+        $actual = if ($line.Result -cin @('READY', 'PORT_IN_USE', 'START_FAILED')) { $line.Result } else { 'missing or unrecognized' }
+        throw "Expected startup status $Expected, received $actual."
+    }
 }
 
 function Assert-McpHostExited($Instance, [string]$TokenToCheck = '') {
@@ -191,7 +198,8 @@ try {
 
     $token = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
     $reservation = New-LoopbackListener $port
-    $instance = Start-McpHost $port $token
+    # .NET Framework redirects stdin using the launcher's console encoding, which can emit a BOM.
+    $instance = Start-McpHost $port $token -IncludeInputPreamble
     Assert-StartupStatus $instance 'PORT_IN_USE'
     Assert-McpHostExited $instance $token
     $instance.Process.Dispose()
@@ -201,7 +209,7 @@ try {
 
     $extraReservation.Stop()
     $extraReservation = $null
-    $instance = Start-McpHost $port $token $extraPort
+    $instance = Start-McpHost $port $token $extraPort -IncludeInputPreamble
     Assert-StartupStatus $instance 'READY'
     $listeners = @(Get-McpListeners $port)
     if ($listeners.Count -ne 1 -or -not $listeners[0].Address.Equals([System.Net.IPAddress]::Loopback)) {
