@@ -16,6 +16,8 @@ on:
       - 'Snoop.McpHost/**'
       - 'Snoop.Bridge.Contracts/**'
       - 'Snoop.Bridge.Contracts.Tests/**'
+      - 'Snoop.Bridge.Probe/**'
+      - 'Snoop.Bridge.Probe.Tests/**'
       - 'docs/next/specs/contracts/**'
       - 'docs/next/specs/04-mcp-host-and-ipc-contract.md'
       - 'docs/next/specs/05-implementation-backlog-and-qa.md'
@@ -72,7 +74,7 @@ permissions:
 
 jobs:
   bridge-contracts:
-    name: bridge-contracts-net462-and-net10
+    name: bridge-contracts-and-wpf-probe
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -80,6 +82,7 @@ jobs:
           fetch-depth: 0 # GitVersion.MsBuild requires full history
       - uses: actions/setup-dotnet@v6
         with:
+          dotnet-version: '6.0.400'
           global-json-file: global.json
       - name: Compile the netstandard2.0 contract library
         shell: pwsh
@@ -93,6 +96,15 @@ jobs:
           foreach ($framework in @('net462', 'net10.0')) {
             dotnet test $project -c Release --nologo -f $framework
             if ($LASTEXITCODE -ne 0) { throw "$framework bridge contracts tests failed" }
+          }
+      - name: Test visual-tree Probe on .NET Framework 4.6.2, .NET 6 and .NET 10
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $project = 'Snoop.Bridge.Probe.Tests/Snoop.Bridge.Probe.Tests.csproj'
+          foreach ($framework in @('net462', 'net6.0-windows', 'net10.0-windows')) {
+            dotnet test $project -c Release --nologo -f $framework
+            if ($LASTEXITCODE -ne 0) { throw "$framework bridge Probe tests failed" }
           }
 
   resource-and-runtime:
