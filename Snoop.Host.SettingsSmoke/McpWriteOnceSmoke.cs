@@ -157,8 +157,13 @@ internal static partial class McpDashboardSmoke
     }
 
     private static void WaitForFixtureButtonContent(Process target, IntPtr fixtureWindow, string buttonName, string value)
-        => WaitForPackagedAutomation(() => FindAutomationControl(ReadOwnedAutomationWindow(target, fixtureWindow),
-            buttonName)?.Current.Name == value, "the fixture " + buttonName + " to display " + value);
+    {
+        // The owned Inspector can expose a tree item with the same automation ID as the fixture button.
+        var button = new AndCondition(new PropertyCondition(AutomationElement.AutomationIdProperty, buttonName),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button));
+        WaitForPackagedAutomation(() => ReadOwnedAutomationWindow(target, fixtureWindow).FindFirst(TreeScope.Descendants, button)
+            ?.Current.Name == value, "the fixture " + buttonName + " to display " + value);
+    }
 
     private static void InvokeOwnedInspectorUndo(Process target, IntPtr inspectorWindow)
         => WaitForPackagedAutomation(() =>

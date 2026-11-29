@@ -39,11 +39,13 @@ internal static partial class McpDashboardSmoke
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var localization = LocalizationManager.Default;
         var originalLanguage = localization.LanguageTag;
+        var originalLanguagePreference = Settings.Default.LanguageTag;
         var chooser = new AppChooser();
         var reservation = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
         try
         {
             VerifyProbeStartupRequiresBootstrap();
+            Settings.Default.LanguageTag = "en-US";
             localization.SetLanguage("en-US");
             Settings.Default.GlobalHotKey = null;
             chooser.Show();
@@ -92,6 +94,7 @@ internal static partial class McpDashboardSmoke
                 chooser.Close();
             }
 
+            Settings.Default.LanguageTag = originalLanguagePreference;
             localization.SetLanguage(originalLanguage);
             app.Shutdown();
         }
