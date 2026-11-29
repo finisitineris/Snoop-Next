@@ -31,7 +31,7 @@ public sealed class VisualTreeResponseCodecTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(envelope.GetPropertyCount(), Is.EqualTo(6));
+            Assert.That(envelope.EnumerateObject().Count(), Is.EqualTo(6));
             Assert.That(envelope.GetProperty("schemaVersion").GetString(), Is.EqualTo("1.0"));
             Assert.That(envelope.GetProperty("ok").GetBoolean(), Is.True);
             Assert.That(envelope.GetProperty("error").ValueKind, Is.EqualTo(JsonValueKind.Null));

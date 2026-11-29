@@ -13,6 +13,8 @@ internal enum McpAttachOutcome
     TimedOut,
     Unavailable,
     ClientDisconnected,
+    Launched,
+    Attached,
 }
 
 internal sealed class McpAttachRequest
@@ -21,6 +23,9 @@ internal sealed class McpAttachRequest
     private const string RequestPrefix = "ATTACH1";
     private const string CancelPrefix = "ATTACH_CANCEL1";
     private const string DecisionPrefix = "ATTACH_RESULT1";
+    private const string StartPrefix = "ATTACH_START1";
+    private const string LaunchedPrefix = "ATTACH_LAUNCHED1";
+    private const string ReadyPrefix = "ATTACH_READY1";
     private static readonly long MaximumFileTime = DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc).ToFileTimeUtc();
 
     public McpAttachRequest(Guid requestId, Guid clientId, int processId, long processCreationTime)
@@ -64,28 +69,64 @@ internal sealed class McpAttachRequest
     public static string FormatCancel(Guid requestId) => CancelPrefix + "\t" + requestId.ToString("N");
 
     public static bool TryParseCancel(string line, out Guid requestId)
+        => TryParseRequestId(line, CancelPrefix, out requestId);
+
+    public static string FormatReady(Guid requestId) => ReadyPrefix + "\t" + requestId.ToString("N");
+
+    public static bool TryParseReady(string line, out Guid requestId)
+        => TryParseRequestId(line, ReadyPrefix, out requestId);
+
+    public static string FormatLaunch(Guid requestId, Guid attachmentId)
+        => string.Join("\t", StartPrefix, requestId.ToString("N"), attachmentId.ToString("N"));
+
+    public static bool TryParseLaunch(string line, out Guid requestId, out Guid attachmentId)
     {
         requestId = Guid.Empty;
-        return line.Length == CancelPrefix.Length + 33 && line.StartsWith(CancelPrefix + "\t", StringComparison.Ordinal)
-               && McpHostControl.TryParseId(line.Substring(CancelPrefix.Length + 1), out requestId);
-    }
-
-    public static string FormatDecision(Guid requestId, McpAttachOutcome outcome)
-        => string.Join("\t", DecisionPrefix, requestId.ToString("N"), outcome.ToString());
-
-    public static bool TryParseDecision(string line, out Guid requestId, out McpAttachOutcome outcome)
-    {
-        requestId = Guid.Empty;
-        outcome = McpAttachOutcome.Unavailable;
-        if (line.Length > 64 || !line.StartsWith(DecisionPrefix + "\t", StringComparison.Ordinal))
+        attachmentId = Guid.Empty;
+        if (line.Length != StartPrefix.Length + 66 || !line.StartsWith(StartPrefix + "\t", StringComparison.Ordinal))
         {
             return false;
         }
 
         var fields = line.Split('\t');
         return fields.Length == 3 && McpHostControl.TryParseId(fields[1], out requestId)
-               && Enum.TryParse(fields[2], out outcome) && outcome.ToString() == fields[2]
-               && outcome is McpAttachOutcome.Approved or McpAttachOutcome.Denied or McpAttachOutcome.Busy
-                   or McpAttachOutcome.TargetExited or McpAttachOutcome.Cancelled or McpAttachOutcome.Unavailable;
+               && McpHostControl.TryParseId(fields[2], out attachmentId);
+    }
+
+    public static string FormatLaunched(Guid requestId, McpAttachOutcome outcome)
+        => string.Join("\t", LaunchedPrefix, requestId.ToString("N"), outcome.ToString());
+
+    public static bool TryParseLaunched(string line, out Guid requestId, out McpAttachOutcome outcome)
+        => TryParseOutcome(line, LaunchedPrefix, out requestId, out outcome)
+           && outcome is McpAttachOutcome.Launched or McpAttachOutcome.Busy or McpAttachOutcome.TargetExited
+               or McpAttachOutcome.Cancelled or McpAttachOutcome.Unavailable;
+
+    private static bool TryParseRequestId(string line, string prefix, out Guid requestId)
+    {
+        requestId = Guid.Empty;
+        return line.Length == prefix.Length + 33 && line.StartsWith(prefix + "\t", StringComparison.Ordinal)
+               && McpHostControl.TryParseId(line.Substring(prefix.Length + 1), out requestId);
+    }
+
+    public static string FormatDecision(Guid requestId, McpAttachOutcome outcome)
+        => string.Join("\t", DecisionPrefix, requestId.ToString("N"), outcome.ToString());
+
+    public static bool TryParseDecision(string line, out Guid requestId, out McpAttachOutcome outcome)
+        => TryParseOutcome(line, DecisionPrefix, out requestId, out outcome)
+           && outcome is McpAttachOutcome.Approved or McpAttachOutcome.Denied or McpAttachOutcome.Busy
+               or McpAttachOutcome.TargetExited or McpAttachOutcome.Cancelled or McpAttachOutcome.Unavailable;
+
+    private static bool TryParseOutcome(string line, string prefix, out Guid requestId, out McpAttachOutcome outcome)
+    {
+        requestId = Guid.Empty;
+        outcome = McpAttachOutcome.Unavailable;
+        if (line.Length > 64 || !line.StartsWith(prefix + "\t", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var fields = line.Split('\t');
+        return fields.Length == 3 && McpHostControl.TryParseId(fields[1], out requestId)
+               && Enum.TryParse(fields[2], out outcome) && outcome.ToString() == fields[2];
     }
 }

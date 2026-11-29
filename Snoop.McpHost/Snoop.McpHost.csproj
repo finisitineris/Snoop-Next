@@ -1,11 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <IsPackable>false</IsPackable>
     <IsPublishable>true</IsPublishable>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <ProjectReference Include="../Snoop.Bridge.Transport/Snoop.Bridge.Transport.csproj" />
     <Compile Include="../Shared/McpHostControl.cs" Link="McpHostControl.cs" />
     <Compile Include="../Shared/McpAttachRequest.cs" Link="McpAttachRequest.cs" />
     <Compile Include="../Shared/McpAuditEntry.cs" Link="McpAuditEntry.cs" />

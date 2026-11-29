@@ -34,6 +34,13 @@ public sealed class TransientSettingsData
 
     public int LauncherProcessId { get; set; }
 
+    // The target verifies the Host process on a private bootstrap pipe before receiving a key.
+    public Guid McpAttachmentId { get; set; }
+
+    public int McpHostProcessId { get; set; }
+
+    public long McpHostCreationTime { get; set; }
+
     public static string GetLauncherReturnEventName(Guid token)
         => $@"Local\Snoop.Next.ReturnToPicker.{token:N}";
 
@@ -56,10 +63,12 @@ public sealed class TransientSettingsData
         LogHelper.WriteLine($"Writing transient settings file to \"{settingsFile}\"");
 
         using var stream = new FileStream(settingsFile, FileMode.Create);
-        serializer.Serialize(stream, this);
+        this.WriteTo(stream);
 
         return settingsFile;
     }
+
+    public void WriteTo(Stream stream) => serializer.Serialize(stream, this);
 
     public static TransientSettingsData LoadCurrentIfRequired(string settingsFile)
     {
@@ -75,7 +84,7 @@ public sealed class TransientSettingsData
     {
         LogHelper.WriteLine($"Loading transient settings file from \"{settingsFile}\"");
 
-        using var stream = new FileStream(settingsFile, FileMode.Open);
+        using var stream = new FileStream(settingsFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         Current = (TransientSettingsData?)serializer.Deserialize(stream) ?? new TransientSettingsData();
 
         Environment.SetEnvironmentVariable(SettingsHelper.SNOOP_INSTALL_PATH_ENV_VAR, Current.SnoopInstallPath, EnvironmentVariableTarget.Process);

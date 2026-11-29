@@ -24,7 +24,7 @@ on:
       - 'docs/next/specs/contracts/**'
       - 'docs/next/specs/04-mcp-host-and-ipc-contract.md'
       - 'docs/next/specs/05-implementation-backlog-and-qa.md'
-      - 'Snoop/McpHostController.cs'
+      - 'Snoop/McpHostController*.cs'
       - 'Snoop/McpDashboard.*'
       - 'Shared/McpHostControl.cs'
       - 'Shared/McpAttachRequest.cs'
@@ -56,6 +56,8 @@ on:
       - 'Snoop/Data/KeyGestureEx.cs'
       - 'Snoop/ProcessInfo.cs'
       - 'Snoop.Core/Data/TransientSettingsData.cs'
+      - 'Snoop.Core/Infrastructure/McpProbeAssemblyResolver.cs'
+      - 'Snoop.Core/Infrastructure/McpTargetProbe.cs'
       - 'Snoop.Core/Infrastructure/SnoopManager.cs'
       - 'Snoop.Core/Infrastructure/NativeMethods.Process.cs'
       - 'Snoop.Core/Infrastructure/NativeMethods.Memory.cs'
@@ -97,11 +99,11 @@ jobs:
         run: |
           dotnet build Snoop.Bridge.Contracts/Snoop.Bridge.Contracts.csproj -c Release --nologo -f netstandard2.0
           if ($LASTEXITCODE -ne 0) { throw 'netstandard2.0 bridge contracts build failed' }
-      - name: Test the IPC contract on .NET Framework 4.6.2 and .NET 10
+      - name: Test the IPC contract on .NET Framework 4.6.2, .NET 6 and .NET 10
         shell: pwsh
         run: |
           $project = 'Snoop.Bridge.Contracts.Tests/Snoop.Bridge.Contracts.Tests.csproj'
-          foreach ($framework in @('net462', 'net10.0')) {
+          foreach ($framework in @('net462', 'net6.0', 'net10.0')) {
             dotnet test $project -c Release --nologo -f $framework
             if ($LASTEXITCODE -ne 0) { throw "$framework bridge contracts tests failed" }
           }

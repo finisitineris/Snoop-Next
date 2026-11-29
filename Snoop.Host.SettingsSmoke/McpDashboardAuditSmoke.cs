@@ -169,7 +169,7 @@ internal static partial class McpDashboardSmoke
             request.ContentType = "application/json";
             request.Proxy = null;
             request.KeepAlive = false;
-            request.Timeout = 10000;
+            request.Timeout = tool == "request_attach" ? 30000 : 10000;
             request.ReadWriteTimeout = 10000;
             request.Headers.Add("Authorization", auth);
             request.Headers.Add("MCP-Protocol-Version", Protocol);

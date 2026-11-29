@@ -366,9 +366,7 @@ function Invoke-ListProcesses([string]$Scenario, [hashtable]$ToolArguments, [str
     return $data
 }
 
-function Assert-AttachResult([object]$Reply, [string]$Scenario, [string]$ExpectedError,
-                             [int]$ProcessId = 0, [datetime]$StartUtc = [datetime]::MinValue,
-                             [string]$ExpectedCorrelation = '') {
+function Assert-AttachResult([object]$Reply, [string]$Scenario, [string]$ExpectedError, [string]$ExpectedCorrelation = '') {
     if ($Reply['jsonrpc'] -cne '2.0' -or $Reply['id'] -ne 1 -or $Reply['error']) {
         throw "$Scenario did not produce a successful JSON-RPC response."
     }
@@ -380,22 +378,11 @@ function Assert-AttachResult([object]$Reply, [string]$Scenario, [string]$Expecte
         $envelope['ok'] -isnot [bool] -or $null -ne $envelope['attachmentId']) {
         throw "$Scenario returned invalid response metadata."
     }
-    if ($ExpectedError) {
-        Assert-ObjectFields $envelope['error'] @('code', 'message', 'retryable') $Scenario
-        if ($result['isError'] -ne $true -or $envelope['ok'] -or $null -ne $envelope['data'] -or
-            $envelope['error']['code'] -cne $ExpectedError -or
-            [string]::IsNullOrWhiteSpace($envelope['error']['message']) -or $envelope['error']['retryable'] -isnot [bool]) {
-            throw "$Scenario did not return the expected $ExpectedError tool error."
-        }
-    } else {
-        $data = $envelope['data']
-        Assert-ObjectFields $data @('state', 'processId', 'processStartUtc') $Scenario
-        if ($result['isError'] -eq $true -or -not $envelope['ok'] -or $null -ne $envelope['error'] -or
-            $data['state'] -cne 'approved' -or
-            ($data['processId'] -isnot [long] -and $data['processId'] -isnot [int]) -or $data['processId'] -ne $ProcessId -or
-            (Read-McpUtc $data['processStartUtc'] $Scenario).ToFileTimeUtc() -ne $StartUtc.ToFileTimeUtc()) {
-            throw "$Scenario did not report approval of the exact requested target."
-        }
+    Assert-ObjectFields $envelope['error'] @('code', 'message', 'retryable') $Scenario
+    if ($result['isError'] -ne $true -or $envelope['ok'] -or $null -ne $envelope['data'] -or
+        $envelope['error']['code'] -cne $ExpectedError -or
+        [string]::IsNullOrWhiteSpace($envelope['error']['message']) -or $envelope['error']['retryable'] -isnot [bool]) {
+        throw "$Scenario did not return the expected $ExpectedError tool error."
     }
     return $envelope['requestId']
 }
@@ -459,9 +446,19 @@ function Test-McpAttachConsent($Instance, [System.Diagnostics.Process]$Target, [
     $staleCorrelation = [Guid]::NewGuid().ToString('N')
     Write-McpControlLine $Instance "ATTACH_RESULT1`t$staleCorrelation`tDenied"
     Write-McpControlLine $Instance "ATTACH_RESULT1`t$approvalId`tApproved"
-    $approved = Complete-McpRequest $pending 'Attach approval' 200
-    [void](Assert-AttachResult $approved 'Attach approval' '' $Target.Id $startUtc $approvalId)
-    $ExpectedAudit.Add($approvalId, @('Approved', $FirstClientId, 'RequestAttach'))
+    $start = (Read-McpControlFrame $Instance) -csplit '\t'
+    if ($start.Count -ne 3 -or $start[0] -cne 'ATTACH_START1' -or $start[1] -cne $approvalId -or
+        $start[2] -cnotmatch '\A[0-9a-f]{32}\z' -or $start[2] -ceq [Guid]::Empty.ToString('N')) {
+        throw 'An approved request must begin a separate attachment and await its Probe.'
+    }
+    $launchBusy = Invoke-McpRequest 'Concurrent attach during Probe startup' 200 @attach -Headers $OtherHeaders -ToolArguments $targetArgs
+    $launchBusyId = Assert-AttachResult $launchBusy 'Concurrent attach during Probe startup' 'CONSENT_BUSY'
+    $ExpectedAudit.Add($launchBusyId, @('ConsentBusy', $OtherClientId, 'RequestAttach'))
+    Write-McpControlLine $Instance "ATTACH_LAUNCHED1`t$approvalId`tUnavailable"
+    $unavailable = Complete-McpRequest $pending 'Approved attachment with no Probe' 200
+    [void](Assert-AttachResult $unavailable 'Approved attachment with no Probe' 'INSPECTOR_ERROR' -ExpectedCorrelation $approvalId)
+    Assert-AttachCancellation $Instance $approvalId
+    $ExpectedAudit.Add($approvalId, @('InspectorError', $FirstClientId, 'RequestAttach'))
 
     $deniedArgs = $targetArgs.Clone()
     $deniedArgs.processStartUtc = [DateTimeOffset]::new($startUtc).ToString('O', [System.Globalization.CultureInfo]::InvariantCulture)
@@ -471,7 +468,7 @@ function Test-McpAttachConsent($Instance, [System.Diagnostics.Process]$Target, [
     $denied = Complete-McpRequest $pending 'Attach denial' 200
     [void](Assert-AttachResult $denied 'Attach denial' 'PERMISSION_DENIED' -ExpectedCorrelation $denialId)
     $ExpectedAudit.Add($denialId, @('Denied', $OtherClientId, 'RequestAttach'))
-    Write-Host 'PASS MCP Host binds approval and denial to the exact WPF target, rejects spoofed or stale input, and preserves the original prompt'
+    Write-Host 'PASS MCP Host binds approval to the exact WPF target and refuses a session when the Probe cannot start'
 
     $pending = Invoke-McpRequest 'Unanswered attach request' 200 @attach -Headers $OtherHeaders -ToolArguments $targetArgs -Begin
     $expiredId = Read-AttachPrompt $Instance $OtherClientId $Target.Id $startUtc
@@ -797,8 +794,29 @@ try {
 
         $privateRequestId = 'audit-attach-' + [Guid]::NewGuid().ToString('N')
         $privateValues += $privateRequestId
+        $replacementAuthorization = @{ Authorization = "Bearer $replacementToken" }
         Test-McpAttachConsent $instance $firstFixture $clientId $reissuedAuthorization $secondClientId `
-            @{ Authorization = "Bearer $replacementToken" } $privateRequestId $restartAudit
+            $replacementAuthorization $privateRequestId $restartAudit
+
+        $targetPid = $secondFixture.Id
+        $targetStart = $secondFixture.StartTime.ToUniversalTime()
+        $targetExit = Invoke-McpRequest 'Target exits before approval' 200 -RpcMethod 'tools/call' -ToolName 'request_attach' `
+            -Headers $replacementAuthorization -ToolArguments @{
+                processId = $targetPid
+                processStartUtc = $targetStart.ToString('O', [System.Globalization.CultureInfo]::InvariantCulture)
+                requestId = $privateRequestId
+            } -Begin
+        $targetExitId = Read-AttachPrompt $instance $secondClientId $targetPid $targetStart
+        $secondFixture.Kill()
+        if (-not $secondFixture.WaitForExit(5000)) { throw 'The owned WPF target did not exit.' }
+        $secondFixture.Dispose()
+        $secondFixture = $null
+        Write-McpControlLine $instance "ATTACH_RESULT1`t$targetExitId`tApproved"
+        $exited = Complete-McpRequest $targetExit 'Target exits before approval' 200
+        [void](Assert-AttachResult $exited 'Target exits before approval' 'TARGET_EXITED' -ExpectedCorrelation $targetExitId)
+        Assert-AttachCancellation $instance $targetExitId
+        $restartAudit.Add($targetExitId, @('TargetExited', $secondClientId, 'RequestAttach'))
+        Write-Host 'PASS MCP Host cancels an approval when its WPF process exits before launch'
     }
 
     $instance.Process.StandardInput.Close()

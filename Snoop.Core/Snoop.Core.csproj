@@ -21,6 +21,11 @@
     <_WpfCommonNetFxReference Remove="System.Windows.Controls.Ribbon" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../Snoop.Bridge.Probe/Snoop.Bridge.Probe.csproj" />
+    <ProjectReference Include="../Snoop.Bridge.Transport/Snoop.Bridge.Transport.csproj" />
+  </ItemGroup>
+
   <ItemGroup Label="PowerShell">
     <Reference Include="System.Configuration" Condition="'$(TargetFramework)' == '$(MinTargetFramework)'" />
     <PackageReference Include="microsoft.powershell.3.referenceassemblies" PrivateAssets="All" Condition="'$(TargetFramework)' == '$(MinTargetFramework)'" />

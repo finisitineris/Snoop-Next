@@ -1,0 +1,247 @@
+namespace Snoop.Host.SettingsSmoke;
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows;
+using System.Windows.Controls;
+using Snoop;
+using Snoop.Data;
+using Snoop.Infrastructure;
+using Snoop.Next.Localization;
+
+internal static partial class McpDashboardSmoke
+{
+    internal const string ProbeAttachArgument = "--mcp-probe-attach-smoke";
+    private const int ErrorFileNotFound = 2;
+    private const int ErrorSemTimeout = 121;
+
+    internal static int RunProbeAttach(string fixtureFramework)
+    {
+        if (fixtureFramework is not ("net462" or "net10.0-windows"))
+        {
+            Console.Error.WriteLine("Choose the repo-owned net462 or net10.0-windows WPF fixture.");
+            return 1;
+        }
+
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var localization = LocalizationManager.Default;
+        var originalLanguage = localization.LanguageTag;
+        var chooser = new AppChooser();
+        var reservation = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
+        try
+        {
+            VerifyProbeStartupRequiresBootstrap();
+            localization.SetLanguage("en-US");
+            Settings.Default.GlobalHotKey = null;
+            chooser.Show();
+            var dashboard = OpenDashboard(chooser, Find<Button>(chooser, "McpDashboardButton"));
+            var status = Find<TextBlock>(dashboard, "McpHostStatus");
+            reservation.Start();
+            var port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+            reservation.Stop();
+            Find<TextBox>(dashboard, "McpHostPort").Text = port.ToString(CultureInfo.InvariantCulture);
+            Click(Find<Button>(dashboard, "McpHostStartButton"));
+            WaitFor(() => status.Text == localization["Mcp.StateRunning"], "the portable MCP Host");
+
+            VerifyPackagedProbeAttach(chooser, dashboard, $"http://127.0.0.1:{port}/mcp", fixtureFramework);
+
+            chooser.Close();
+            WaitFor(() => !IsListening(port), "the launcher to stop its packaged MCP Host");
+            Console.WriteLine($"PASS: approved MCP attach opens the packaged inspector, selects the exact {fixtureFramework} WPF target, retires the authenticated Probe on revoke, and refuses the old process instance after exit");
+            return 0;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine($"FAIL: packaged MCP attach and Probe: {exception.Message}");
+            return 1;
+        }
+        finally
+        {
+            reservation.Stop();
+            if (chooser.IsVisible)
+            {
+                chooser.Close();
+            }
+
+            localization.SetLanguage(originalLanguage);
+            app.Shutdown();
+        }
+    }
+
+    private static void VerifyProbeStartupRequiresBootstrap()
+    {
+        var settings = new TransientSettingsData().WriteToFile();
+        try
+        {
+            Require(SnoopManager.StartMcpSnoop(settings) == 2, "the MCP startup entry point requires a Host bootstrap");
+        }
+        finally
+        {
+            File.Delete(settings);
+        }
+    }
+
+    private static void VerifyPackagedProbeAttach(AppChooser chooser, Window dashboard, string endpoint, string fixtureFramework)
+    {
+        var client = new AuditRequest(chooser, endpoint);
+        var audit = Find<ItemsControl>(dashboard, "McpAuditList");
+        var clients = Find<ListBox>(dashboard, "McpClientList");
+        var revoke = Find<Button>(dashboard, "McpClientRevokeButton");
+        var selectedTitle = $"Probe fixture before {Guid.NewGuid():N}";
+        var targetTitle = $"Probe fixture target {Guid.NewGuid():N}";
+        using var selected = StartPackagedProbeFixture(fixtureFramework, selectedTitle);
+        try
+        {
+            using var target = StartPackagedProbeFixture(fixtureFramework, targetTitle);
+            try
+            {
+                WaitFor(() => HasWindow(selected) && HasWindow(target), "the two test-owned WPF windows");
+                var targetId = target.Id;
+                var targetStart = target.StartTime.ToUniversalTime();
+                chooser.TargetSearch = "Probe fixture";
+                chooser.Refresh();
+                WaitFor(() => chooser.WindowInfos.Cast<WindowInfo>().Any(window => window.OwningProcessId == selected.Id)
+                              && chooser.WindowInfos.Cast<WindowInfo>().Any(window => window.OwningProcessId == targetId),
+                    "both owned processes in the launcher picker");
+                var original = chooser.WindowInfos.Cast<WindowInfo>().Single(window => window.OwningProcessId == selected.Id);
+                chooser.WindowInfos.MoveCurrentTo(original);
+
+                var denied = BeginConsent(client, target, out var denyCallerId);
+                var denyPrompt = WaitForConsentWindow(chooser, denied);
+                var deniedId = VerifyConsentWindow(denyPrompt, client, target, denyCallerId);
+                Click(Find<Button>(denyPrompt, "McpAttachDenyButton"));
+                VerifyConsentError(ReadConsentResult(denied), "PERMISSION_DENIED", deniedId);
+                VerifyConsentAudit(audit, client, deniedId, "Mcp.Audit.Denied");
+                Require(ReferenceEquals(chooser.WindowInfos.CurrentItem, original) && !HasPackagedInspector(targetId, targetTitle),
+                    "denial leaves the selected process and the owned target unchanged");
+
+                var attached = BeginConsent(client, target, out var approveCallerId);
+                var approvePrompt = WaitForConsentWindow(chooser, attached);
+                var attachedId = VerifyConsentWindow(approvePrompt, client, target, approveCallerId);
+                Click(Find<Button>(approvePrompt, "McpAttachApproveButton"));
+                var attachmentId = VerifyAttachedProbe(ReadConsentResult(attached), targetId, targetStart, attachedId);
+                VerifyConsentAudit(audit, client, attachedId, "Mcp.Audit.Attached");
+                WaitFor(() => HasPackagedInspector(targetId, targetTitle)
+                              && chooser.WindowInfos.CurrentItem is WindowInfo current && current.OwningProcessId == targetId
+                              && !chooser.IsAttaching,
+                    "the packaged inspector in the target process and the selected WPF instance");
+                WaitFor(() => ProbePipeExists(attachmentId), "the owned Probe endpoint to remain live after readiness");
+                clients.SelectedItem = client.ClientId;
+                WaitFor(() => revoke.IsEnabled, "revocation for the paired client with the active Probe");
+                Click(revoke);
+                WaitFor(() => clients.Items.Count == 0 && !ProbePipeExists(attachmentId), "revocation to retire the owned Probe endpoint");
+                Require(!target.HasExited, "revocation leaves the test-owned target process running");
+                client.SendRevoked();
+                var replacementClient = new AuditRequest(chooser, endpoint);
+
+                StopConsentFixture(target);
+                Require(target.HasExited, "the owned WPF target process to exit");
+                var stale = Task.Run(() => replacementClient.SendAttachConsent(targetId, targetStart, Guid.NewGuid()));
+                var staleResponse = ReadConsentResult(stale);
+                var staleId = AuditRequest.ReadCorrelation(staleResponse);
+                VerifyConsentError(staleResponse, "TARGET_EXITED", staleId);
+                VerifyConsentAudit(audit, replacementClient, staleId, "Mcp.Audit.TargetExited");
+                Require(FindConsentWindow(chooser) is null, "the exited WPF instance is refused before prompting");
+                replacementClient.SendSuccess();
+            }
+            finally
+            {
+                StopConsentFixture(target);
+            }
+        }
+        finally
+        {
+            StopConsentFixture(selected);
+        }
+    }
+
+    private static Process StartPackagedProbeFixture(string fixtureFramework, string title)
+    {
+        var executable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", fixtureFramework,
+            "Snoop.Host.SettingsSmoke.Fixture.exe");
+        if (!File.Exists(executable))
+        {
+            throw new FileNotFoundException("Stage the repo-owned WPF fixture alongside the portable smoke.", executable);
+        }
+
+        return Process.Start(new ProcessStartInfo(executable, $"\"{title}\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        }) ?? throw new InvalidOperationException("Could not start the repo-owned WPF fixture.");
+    }
+
+    private static bool HasPackagedInspector(int processId, string targetTitle)
+        => HasVisibleOwnedWindow(processId, $"{targetTitle} — Snoop Next");
+
+    private static bool HasVisibleOwnedWindow(int processId, string title)
+        => NativeMethods.GetRootWindowsOfProcess(processId)
+                        .Any(handle => NativeMethods.IsWindowVisible(handle) && NativeMethods.GetText(handle) == title);
+
+    private static Guid VerifyAttachedProbe(string response, int targetId, DateTime targetStart, Guid correlationId)
+    {
+        var json = response.TrimStart();
+        if (!json.StartsWith("{", StringComparison.Ordinal))
+        {
+            json = json.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                       .FirstOrDefault(line => line.StartsWith("data:", StringComparison.Ordinal))?.Substring("data:".Length)
+                   ?? throw new InvalidOperationException("Missing MCP response data.");
+        }
+
+        var message = new JavaScriptSerializer().DeserializeObject(json) as IDictionary<string, object>;
+        if (message is null
+            || !message.TryGetValue("result", out var resultValue) || resultValue is not IDictionary<string, object> result
+            || !result.TryGetValue("structuredContent", out var structuredValue) || structuredValue is not IDictionary<string, object> structured
+            || !structured.TryGetValue("attachmentId", out var attachmentValue) || attachmentValue is not string attachmentId
+            || !Guid.TryParseExact(attachmentId, "D", out var attached) || attached == Guid.Empty || attachmentId != attached.ToString("D")
+            || !structured.TryGetValue("ok", out var ok) || !Equals(ok, true)
+            || !structured.TryGetValue("error", out var error) || error is not null
+            || !structured.TryGetValue("data", out var dataValue) || dataValue is not IDictionary<string, object> data
+            || !data.TryGetValue("state", out var state) || !Equals(state, "attached")
+            || !data.TryGetValue("processId", out var processId) || !Equals(processId, targetId)
+            || !data.TryGetValue("processStartUtc", out var startedValue) || startedValue is not string startedUtc
+            || !DateTimeOffset.TryParse(startedUtc, CultureInfo.InvariantCulture, DateTimeStyles.None, out var started)
+            || started.UtcDateTime != targetStart
+            || !data.TryGetValue("architecture", out var architecture) || architecture is not ("x64" or "x86" or "arm64")
+            || !data.TryGetValue("capabilities", out var capabilityValue) || capabilityValue is not IEnumerable capabilities
+            || !capabilities.Cast<object>().SequenceEqual(new object[] { "visual_tree" }))
+        {
+            throw new InvalidOperationException("Approval must establish an authenticated visual-tree Probe session for the exact WPF process instance.");
+        }
+
+        Require(AuditRequest.ReadCorrelation(response) == correlationId, "the Probe session result matches the approval's request ID");
+        return attached;
+    }
+
+    private static bool ProbePipeExists(Guid attachmentId)
+    {
+        // WaitNamedPipe checks only this fixture's endpoint and never opens a connection.
+        if (WaitNamedPipeW(@"\\.\pipe\Snoop.Next.Probe.1." + attachmentId.ToString("N"), 1))
+        {
+            return true;
+        }
+
+        var error = Marshal.GetLastWin32Error();
+        return error switch
+        {
+            ErrorFileNotFound => false,
+            ErrorSemTimeout => true,
+            _ => throw new Win32Exception(error),
+        };
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WaitNamedPipeW(string namedPipeName, uint timeoutMilliseconds);
+}

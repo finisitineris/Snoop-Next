@@ -48,12 +48,24 @@
     <file src="..\bin\$Configuration$\net462\Snoop.Core*.config" target="tools\net462\" />
     <file src="..\bin\$Configuration$\net462\Snoop.Core*.dll" target="tools\net462\" />
     <file src="..\bin\$Configuration$\net462\Snoop.Core*.pdb" target="tools\net462\" />
+    <file src="..\bin\$Configuration$\net462\Snoop.Bridge.*.dll" target="tools\net462\" />
     <file src="..\bin\$Configuration$\net462\System.Management.Automation.dll" target="tools\net462\" />
+    <file src="..\bin\$Configuration$\net462\Microsoft.Bcl.AsyncInterfaces.dll" target="tools\net462\" />
+    <file src="..\bin\$Configuration$\net462\System.Buffers.dll" target="tools\net462\" />
+    <file src="..\bin\$Configuration$\net462\System.IO.Pipelines.dll" target="tools\net462\" />
+    <file src="..\bin\$Configuration$\net462\System.Memory.dll" target="tools\net462\" />
+    <file src="..\bin\$Configuration$\net462\System.Numerics.Vectors.dll" target="tools\net462\" />
+    <file src="..\bin\$Configuration$\net462\System.Runtime.CompilerServices.Unsafe.dll" target="tools\net462\" />
+    <file src="..\bin\$Configuration$\net462\System.Text.Encodings.Web.dll" target="tools\net462\" />
+    <file src="..\bin\$Configuration$\net462\System.Text.Json.dll" target="tools\net462\" />
+    <file src="..\bin\$Configuration$\net462\System.Threading.Tasks.Extensions.dll" target="tools\net462\" />
+    <file src="..\bin\$Configuration$\net462\System.ValueTuple.dll" target="tools\net462\" />
 
     <file src="..\bin\$Configuration$\net6.0-windows\Snoop.Core*.config" target="tools\net6.0-windows\" />
     <file src="..\bin\$Configuration$\net6.0-windows\Snoop.Core*.dll" target="tools\net6.0-windows\" />
     <file src="..\bin\$Configuration$\net6.0-windows\Snoop.Core*.pdb" target="tools\net6.0-windows\" />
     <file src="..\bin\$Configuration$\net6.0-windows\Snoop.Core*.json" target="tools\net6.0-windows\" />
+    <file src="..\bin\$Configuration$\net6.0-windows\Snoop.Bridge.*.dll" target="tools\net6.0-windows\" />
 
     <file src="..\bin\$Configuration$\Snoop.GenericInjector.*.dll" target="tools\" />
     <file src="..\bin\$Configuration$\Snoop.GenericInjector.*.pdb" target="tools\" />

@@ -58,7 +58,7 @@ internal sealed class McpClientRegistry
         }
     }
 
-    public void ReadCommands(TextReader control, McpControlWriter output, Action<Guid, McpAttachOutcome> completeAttach)
+    public void ReadCommands(TextReader control, McpControlWriter output, McpAttachConsent attachments)
     {
         try
         {
@@ -66,7 +66,11 @@ internal sealed class McpClientRegistry
             {
                 if (McpAttachRequest.TryParseDecision(line, out var requestId, out var outcome))
                 {
-                    completeAttach(requestId, outcome);
+                    attachments.Complete(requestId, outcome);
+                }
+                else if (McpAttachRequest.TryParseLaunched(line, out requestId, out outcome))
+                {
+                    attachments.CompleteLaunch(requestId, outcome);
                 }
                 else if (this.HandleCommand(line) is { } reply && !output.TryWrite(reply))
                 {

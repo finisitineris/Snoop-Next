@@ -90,6 +90,23 @@ $mcpHostPaths = @(
     'McpHost/McpSdk-License.txt'
     'McpHost/McpSdk-ThirdPartyNotices.txt'
 )
+$probePaths = @(
+    foreach ($runtime in @('net462', 'net6.0-windows')) {
+        "$runtime/Snoop.Bridge.Contracts.dll"
+        "$runtime/Snoop.Bridge.Probe.dll"
+        "$runtime/Snoop.Bridge.Transport.dll"
+    }
+    'net462/Microsoft.Bcl.AsyncInterfaces.dll'
+    'net462/System.Buffers.dll'
+    'net462/System.IO.Pipelines.dll'
+    'net462/System.Memory.dll'
+    'net462/System.Numerics.Vectors.dll'
+    'net462/System.Runtime.CompilerServices.Unsafe.dll'
+    'net462/System.Text.Encodings.Web.dll'
+    'net462/System.Text.Json.dll'
+    'net462/System.Threading.Tasks.Extensions.dll'
+    'net462/System.ValueTuple.dll'
+)
 $requiredPaths = @(
     'Snoop.exe'
     'Snoop.exe.config'
@@ -114,7 +131,7 @@ $requiredPaths = @(
     'Snoop.InjectorLauncher.ARM64.dll.config'
     'Snoop.InjectorLauncher.ARM64.deps.json'
     'Snoop.InjectorLauncher.ARM64.runtimeconfig.json'
-) + $hostLocalization + $mcpHostPaths
+) + $hostLocalization + $mcpHostPaths + $probePaths
 
 Write-Host "MSI File table paths under INSTALLDIR in $($msi.Name):"
 $actualPaths | Sort-Object | ForEach-Object { Write-Host "  $_" }
@@ -139,25 +156,26 @@ if ($PortableZipPath) {
     $archiveFile = Get-Item -LiteralPath $PortableZipPath
     $archive = [System.IO.Compression.ZipFile]::OpenRead($archiveFile.FullName)
     try {
-        $mcpEntries = @{}
+        $requiredPortablePaths = $mcpHostPaths + $probePaths
+        $portableEntries = @{}
         foreach ($entry in $archive.Entries) {
             $entryPath = $entry.FullName.Replace('\', '/')
             if ($entryPath -match '(^|/)Snoop\.McpHost\.exe$' -and $entryPath -notin $mcpHostPaths) {
                 throw "Unexpected MCP Host placement in $($archiveFile.Name): $entryPath"
             }
-            if ($entryPath -in $mcpHostPaths) {
-                $mcpEntries.Add($entryPath, $entry)
+            if ($entryPath -in $requiredPortablePaths) {
+                $portableEntries.Add($entryPath, $entry)
             }
         }
-        foreach ($expectedPath in $mcpHostPaths) {
-            if (!$mcpEntries.ContainsKey($expectedPath)) {
+        foreach ($expectedPath in $requiredPortablePaths) {
+            if (!$portableEntries.ContainsKey($expectedPath)) {
                 throw "Missing from $($archiveFile.Name): $expectedPath"
             }
         }
 
         foreach ($architecture in $mcpHostArchitectures.Keys) {
             $entryPath = "McpHost/$architecture/Snoop.McpHost.exe"
-            $reader = [System.IO.BinaryReader]::new($mcpEntries[$entryPath].Open())
+            $reader = [System.IO.BinaryReader]::new($portableEntries[$entryPath].Open())
             try {
                 # Read the PE header sequentially because ZIP entry streams need not support seeking.
                 $dosHeader = $reader.ReadBytes(64)
@@ -181,5 +199,5 @@ if ($PortableZipPath) {
     finally {
         $archive.Dispose()
     }
-    Write-Host "Verified $($mcpHostPaths.Count) required portable MCP Host paths and all three PE architectures in $($archiveFile.Name)."
+    Write-Host "Verified $($requiredPortablePaths.Count) required portable MCP Host and Probe paths and all three PE architectures in $($archiveFile.Name)."
 }
