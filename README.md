@@ -31,6 +31,8 @@ for the native Windows architecture, open **MCP** in the launcher and select **S
 `http://127.0.0.1:39001/mcp`. **Copy connection configuration** includes a bearer credential that expires when
 the service stops. The read-only `list_processes` tool lists visible WPF process candidates for the current
 Windows user and session.
+The MCP dashboard keeps the latest 128 activity records for the current launcher run. Each row shows the UTC
+time, operation, outcome and request ID. Stopping the service keeps the rows available until the next start.
 
 ## Supported .NET versions
 

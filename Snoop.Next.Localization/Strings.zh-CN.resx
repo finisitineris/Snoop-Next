@@ -116,4 +116,18 @@
   <data name="Mcp.ErrorStopFailed" xml:space="preserve"><value>MCP 服务无法停止，请再次尝试停止。</value></data>
   <data name="Mcp.ErrorUnexpectedExit" xml:space="preserve"><value>MCP 服务异常退出，请尝试重新启动。</value></data>
   <data name="Mcp.ErrorUnsupportedArchitecture" xml:space="preserve"><value>此 Windows 架构暂不支持 MCP 服务。</value></data>
+  <data name="Mcp.Audit.Title" xml:space="preserve"><value>最近的 MCP 活动</value></data>
+  <data name="Mcp.Audit.Empty" xml:space="preserve"><value>暂无 MCP 活动。</value></data>
+  <data name="Mcp.Audit.Request" xml:space="preserve"><value>MCP 请求</value></data>
+  <data name="Mcp.Audit.ListProcesses" xml:space="preserve"><value>列出进程</value></data>
+  <data name="Mcp.Audit.Succeeded" xml:space="preserve"><value>成功</value></data>
+  <data name="Mcp.Audit.Denied" xml:space="preserve"><value>已拒绝</value></data>
+  <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>参数无效</value></data>
+  <data name="Mcp.Audit.StaleCursor" xml:space="preserve"><value>游标已失效</value></data>
+  <data name="Mcp.Audit.RateLimited" xml:space="preserve"><value>请求受限</value></data>
+  <data name="Mcp.Audit.InspectorError" xml:space="preserve"><value>发现失败</value></data>
+  <data name="Mcp.Audit.Cancelled" xml:space="preserve"><value>已取消</value></data>
+  <data name="Mcp.Audit.UnknownOutcome" xml:space="preserve"><value>未知结果</value></data>
+  <data name="Mcp.Audit.RequestId" xml:space="preserve"><value>请求 ID</value></data>
+  <data name="Mcp.Audit.RowName" xml:space="preserve"><value>{0}，{1}，{2}。请求 ID {3}。</value></data>
 </root>

@@ -42,6 +42,45 @@
                         ToolTip="{local:Loc Mcp.CopyTooltip}" />
             </WrapPanel>
             <TextBlock x:Name="McpHostCopyMessage" Margin="0,2,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+            <TextBlock Margin="0,12,0,6" FontSize="14" FontWeight="SemiBold"
+                       Text="{local:Loc Mcp.Audit.Title}" />
+            <TextBlock x:Name="McpAuditEmpty" TextWrapping="Wrap" Text="{local:Loc Mcp.Audit.Empty}"
+                       Foreground="{DynamicResource SnoopNext.Brush.TextSecondary}" />
+            <ListBox x:Name="McpAuditList" MaxHeight="190" HorizontalContentAlignment="Stretch"
+                     AutomationProperties.Name="{local:Loc Mcp.Audit.Title}"
+                     Background="{DynamicResource SnoopNext.Brush.Panel}"
+                     BorderBrush="{DynamicResource SnoopNext.Brush.Border}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     VirtualizingPanel.VirtualizationMode="Recycling">
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <VirtualizingStackPanel />
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                        <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
+                        <Setter Property="Padding" Value="8,4" />
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel>
+                            <WrapPanel>
+                                <TextBlock Margin="0,0,8,0" Text="{Binding Time}" />
+                                <TextBlock Margin="0,0,8,0" FontWeight="SemiBold" Text="{Binding Action}" />
+                                <TextBlock Text="{Binding Outcome}" />
+                            </WrapPanel>
+                            <TextBlock Margin="0,2,0,0" TextWrapping="Wrap">
+                                <Run Text="{local:Loc Mcp.Audit.RequestId}" />
+                                <Run xml:space="preserve" Text=" " />
+                                <Run FontFamily="Consolas" Text="{Binding RequestId, Mode=OneWay}" />
+                            </TextBlock>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
         </StackPanel>
     </ScrollViewer>
 </windows:SnoopBaseWindow>

@@ -7,6 +7,7 @@
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol.AspNetCore" />
     <Compile Include="../Shared/McpHostControl.cs" Link="McpHostControl.cs" />
+    <Compile Include="../Shared/McpAuditEntry.cs" Link="McpAuditEntry.cs" />
     <Compile Include="../Shared/WpfWindowClass.cs" Link="WpfWindowClass.cs" />
   </ItemGroup>
 </Project>

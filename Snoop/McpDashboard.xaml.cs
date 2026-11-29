@@ -20,13 +20,16 @@ internal partial class McpDashboard
         this.McpHostPort.Text = controller.Port.ToString(CultureInfo.InvariantCulture);
         this.McpHostPort.TextChanged += (_, _) => this.RefreshControls();
         this.controller.Changed += this.HandleHostChanged;
+        this.controller.AuditChanged += this.HandleAuditChanged;
         LocalizationManager.Default.PropertyChanged += this.HandleLanguageChanged;
         this.RefreshControls();
+        this.RefreshAudit();
     }
 
     protected override void OnClosed(EventArgs e)
     {
         this.controller.Changed -= this.HandleHostChanged;
+        this.controller.AuditChanged -= this.HandleAuditChanged;
         LocalizationManager.Default.PropertyChanged -= this.HandleLanguageChanged;
         base.OnClosed(e);
     }
@@ -84,7 +87,48 @@ internal partial class McpDashboard
         if (e.PropertyName == nameof(LocalizationManager.EffectiveLanguageTag))
         {
             this.RefreshControls();
+            this.RefreshAudit();
         }
+    }
+
+    private void HandleAuditChanged(object? sender, EventArgs e) => this.RefreshAudit();
+
+    private void RefreshAudit()
+    {
+        var text = LocalizationManager.Default;
+        var entries = this.controller.AuditEntries;
+        var rows = new AuditRow[entries.Count];
+        var selectedId = (this.McpAuditList.SelectedItem as AuditRow)?.RequestId;
+        AuditRow? selection = null;
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            var time = entry.TimestampUtc.UtcDateTime.ToString("G", text.UICulture) + " UTC";
+            var action = text[entry.Action == McpAuditAction.ListProcesses ? "Mcp.Audit.ListProcesses" : "Mcp.Audit.Request"];
+            var outcome = text[entry.Outcome switch
+            {
+                McpAuditOutcome.Succeeded => "Mcp.Audit.Succeeded",
+                McpAuditOutcome.Denied => "Mcp.Audit.Denied",
+                McpAuditOutcome.InvalidValue => "Mcp.Audit.InvalidValue",
+                McpAuditOutcome.StaleCursor => "Mcp.Audit.StaleCursor",
+                McpAuditOutcome.RateLimited => "Mcp.Audit.RateLimited",
+                McpAuditOutcome.InspectorError => "Mcp.Audit.InspectorError",
+                McpAuditOutcome.Cancelled => "Mcp.Audit.Cancelled",
+                _ => "Mcp.Audit.UnknownOutcome",
+            }];
+            var requestId = entry.RequestId.ToString("D");
+            var row = new AuditRow(time, action, outcome, requestId, text.Format("Mcp.Audit.RowName", time, action, outcome, requestId));
+            rows[i] = row;
+            if (requestId == selectedId)
+            {
+                selection = row;
+            }
+        }
+
+        this.McpAuditList.ItemsSource = rows;
+        this.McpAuditList.SelectedItem = selection;
+        this.McpAuditList.Visibility = rows.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        this.McpAuditEmpty.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshControls()
@@ -126,5 +170,27 @@ internal partial class McpDashboard
         this.McpHostErrorMessage.Visibility = errorKey is null ? Visibility.Collapsed : Visibility.Visible;
         this.McpHostCopyMessage.Text = this.copyMessageKey is null ? string.Empty : text[this.copyMessageKey];
         this.McpHostCopyMessage.Visibility = this.copyMessageKey is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private sealed class AuditRow
+    {
+        public AuditRow(string time, string action, string outcome, string requestId, string accessibleName)
+        {
+            this.Time = time;
+            this.Action = action;
+            this.Outcome = outcome;
+            this.RequestId = requestId;
+            this.AccessibleName = accessibleName;
+        }
+
+        public string Time { get; }
+
+        public string Action { get; }
+
+        public string Outcome { get; }
+
+        public string RequestId { get; }
+
+        public string AccessibleName { get; }
     }
 }
