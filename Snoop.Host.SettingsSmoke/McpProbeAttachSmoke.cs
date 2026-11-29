@@ -206,6 +206,7 @@ internal static partial class McpDashboardSmoke
                     WaitForMcpRateLimitRefill();
                     var retired = VerifyPendingWriteOnTargetExit(chooser, dashboard, selected, selectedTitle,
                         client, activeAttachmentId);
+                    WaitForMcpRateLimitRefill();
                     var recoveryTitle = $"Probe fixture recovery {Guid.NewGuid():N}";
                     recoveryTarget = StartPackagedProbeFixture(fixtureFramework, recoveryTitle);
                     activeAttachmentId = VerifyReplacementAfterPendingWriteTargetExit(chooser, dashboard, recoveryTarget,
