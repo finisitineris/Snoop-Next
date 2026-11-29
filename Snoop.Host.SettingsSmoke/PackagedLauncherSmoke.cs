@@ -32,6 +32,7 @@ internal static partial class PackagedLauncherSmoke
             localization.SetLanguage("zh-CN");
             Settings.Default.GlobalHotKey = null;
             chooser.Show();
+            VerifyNativeAccessDenied(chooser, fixtureFramework);
             var targetTitle = $"Snoop native launcher fixture {Guid.NewGuid():N}";
             using var target = StartNativeFixture(fixtureFramework, targetTitle);
             try

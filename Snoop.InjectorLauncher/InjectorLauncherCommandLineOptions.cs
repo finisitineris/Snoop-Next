@@ -7,6 +7,7 @@ using JetBrains.Annotations;
 public class InjectorLauncherCommandLineOptions
 {
     internal const int TargetInstanceUnavailableExitCode = 2;
+    internal const int TargetAccessDeniedExitCode = 3;
 
     [Option('t', "targetPID", Required = true, HelpText = "The target process id.")]
     public int TargetPID { get; set; }

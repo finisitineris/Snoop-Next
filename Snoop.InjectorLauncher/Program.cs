@@ -6,6 +6,7 @@
 namespace Snoop.InjectorLauncher;
 
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -50,7 +51,16 @@ public static class Program
             }
 
             Injector.LogMessage($"Starting the injection process for PID '{commandLineOptions.TargetPID}' and HWND '{commandLineOptions.TargetHwnd}'...", false);
-            var processWrapper = ProcessWrapper.From(commandLineOptions.TargetPID, targetWindow);
+            ProcessWrapper? processWrapper;
+            try
+            {
+                processWrapper = ProcessWrapper.From(commandLineOptions.TargetPID, targetWindow);
+            }
+            catch (Win32Exception exception) when (exception.NativeErrorCode == NativeMethods.ERROR_ACCESS_DENIED)
+            {
+                Injector.LogMessage(exception.ToString());
+                return InjectorLauncherCommandLineOptions.TargetAccessDeniedExitCode;
+            }
 
             if (processWrapper is null)
             {
