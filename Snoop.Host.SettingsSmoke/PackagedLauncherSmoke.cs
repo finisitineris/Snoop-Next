@@ -28,6 +28,7 @@ internal static partial class PackagedLauncherSmoke
         var chooser = new AppChooser();
         try
         {
+            OwnedProcessWriteDenial.RemoveTestDebugPrivilege();
             Settings.Default.LanguageTag = "zh-CN";
             localization.SetLanguage("zh-CN");
             Settings.Default.GlobalHotKey = null;

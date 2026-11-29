@@ -13,6 +13,9 @@ internal sealed class OwnedProcessWriteDenial : IDisposable
     private const uint DaclSecurityInformation = 0x00000004;
     private const int ProcessVmWrite = 0x00000020;
     private const int ErrorInsufficientBuffer = 122;
+    private const uint TokenAdjustPrivileges = 0x00000020;
+    private const uint PrivilegeRemoved = 0x00000004;
+    private const int ErrorNotAllAssigned = 1300;
 
     private readonly SafeProcessHandle handle;
     private readonly int processId;
@@ -24,6 +27,36 @@ internal sealed class OwnedProcessWriteDenial : IDisposable
         this.handle = handle;
         this.processId = processId;
         this.originalDescriptor = originalDescriptor;
+    }
+
+    internal static void RemoveTestDebugPrivilege()
+    {
+        if (!OpenProcessToken(GetCurrentProcess(), TokenAdjustPrivileges, out var token))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not open the packaged smoke process token.");
+        }
+
+        using (token)
+        {
+            if (!LookupPrivilegeValueW(null, "SeDebugPrivilege", out var debugPrivilege))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not identify the Windows debug privilege.");
+            }
+
+            // CLR4 enables SeDebugPrivilege on first process query if the token still has it.
+            // Remove it from this dedicated smoke process so its native helper also honors the fixture DACL.
+            var change = new TokenPrivileges { Count = 1, Privilege = debugPrivilege, Attributes = PrivilegeRemoved };
+            var adjusted = AdjustTokenPrivileges(token, false, ref change, 0, IntPtr.Zero, IntPtr.Zero);
+            var error = Marshal.GetLastWin32Error();
+            if (!adjusted || error is not (0 or ErrorNotAllAssigned))
+            {
+                throw new Win32Exception(error, "Could not remove the debug privilege from the packaged smoke process.");
+            }
+
+            Console.WriteLine(error == ErrorNotAllAssigned
+                ? "Native attach precondition: the packaged smoke process has no debug privilege."
+                : "Native attach precondition: removed debug privilege from the packaged smoke process.");
+        }
     }
 
     internal static OwnedProcessWriteDenial Apply(Process fixture)
@@ -86,6 +119,22 @@ internal sealed class OwnedProcessWriteDenial : IDisposable
     private static Win32Exception AccessError(int error, int processId, string operation)
         => new(error, $"Could not {operation} for the owned WPF fixture PID {processId} (Windows error {error}).");
 
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenProcessToken(IntPtr process, uint desiredAccess, out SafeAccessTokenHandle token);
+
+    [DllImport("advapi32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LookupPrivilegeValueW(string? systemName, string name, out Luid luid);
+
+    [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AdjustTokenPrivileges(SafeAccessTokenHandle token, [MarshalAs(UnmanagedType.Bool)] bool disableAll,
+        ref TokenPrivileges newState, uint bufferLength, IntPtr previousState, IntPtr returnLength);
+
     [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetKernelObjectSecurity(
@@ -98,4 +147,19 @@ internal sealed class OwnedProcessWriteDenial : IDisposable
     [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetKernelObjectSecurity(SafeProcessHandle process, uint securityInformation, byte[] descriptor);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Luid
+    {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TokenPrivileges
+    {
+        public uint Count;
+        public Luid Privilege;
+        public uint Attributes;
+    }
 }

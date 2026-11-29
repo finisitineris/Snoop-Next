@@ -74,9 +74,14 @@ internal static partial class PackagedLauncherSmoke
 
         using var attachment = NativeMethods.OpenProcess(NativeMethods.ProcessAccessFlags.All, false, targetId);
         var error = Marshal.GetLastWin32Error();
-        if (!attachment.IsInvalid || error != NativeMethods.ERROR_ACCESS_DENIED)
+        if (!attachment.IsInvalid)
         {
-            throw new InvalidOperationException($"The owned fixture must enforce Windows ERROR_ACCESS_DENIED for attachment access (last error {error}).");
+            throw new InvalidOperationException("Windows unexpectedly allowed attachment access to the restricted WPF fixture.");
+        }
+
+        if (error != NativeMethods.ERROR_ACCESS_DENIED)
+        {
+            throw new Win32Exception(error, $"Windows must reject attachment access with error 5. It returned {error}.");
         }
 
         Console.WriteLine("Native attach precondition: the owned WPF fixture allows queries and Windows rejected attachment access with error 5.");
