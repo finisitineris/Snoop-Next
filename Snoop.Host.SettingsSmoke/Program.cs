@@ -14,8 +14,8 @@ using Snoop.Next.Localization;
 using Snoop.Windows;
 
 /// <summary>
-/// Tests host language preferences, WPF controls and in-process target rendering
-/// without attaching to another process. This can run on newer .NET Framework 4.x runtimes.
+/// Tests host preferences and WPF UI on .NET Framework 4.x. Packaged modes also exercise
+/// attachment to separate, repository-owned WPF targets.
 /// </summary>
 internal static class Program
 {
@@ -81,6 +81,11 @@ internal static class Program
                     or McpDashboardSmoke.LegacyProbeAttachArgument)
             {
                 return McpDashboardSmoke.RunProbeAttach(args.Length == 2 ? args[1] : "net10.0-windows", args[0]);
+            }
+
+            if (args.Length is 1 or 2 && args[0] == PackagedLauncherSmoke.Argument)
+            {
+                return PackagedLauncherSmoke.Run(args.Length == 2 ? args[1] : "net10.0-windows");
             }
 
             if (args.Length == 1 && args[0] == WorkbenchInitialSelectionSmoke.Argument)
