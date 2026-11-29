@@ -138,7 +138,7 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
         while ($null -ne ($line = $reader.ReadLine())) {
             $fields = $line -csplit '\t'
             if ($fields.Count -ne 6 -or $fields[0] -cne 'AUDIT2' -or
-                $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach', 'GetVisualTree') -or
+                $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement') -or
                 $fields[3] -cnotin @('Succeeded', 'Denied', 'InvalidValue', 'StaleCursor', 'RateLimited', 'InspectorError', 'Cancelled',
                     'Approved', 'ConsentBusy', 'TargetExited', 'TimedOut', 'TargetNotAttached', 'StaleHandle') -or
                 $fields[4] -cnotmatch '\A[0-9a-f]{32}\z' -or $fields[5] -cnotmatch '\A(?:[0-9a-f]{32}|-)\z') {
@@ -154,7 +154,7 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
                 if ($fields[5] -cne '-') { throw 'A rejected HTTP request was incorrectly attributed to a client.' }
                 $hasDenial = $true
             }
-            if ($fields[2] -cin @('ListProcesses', 'RequestAttach', 'GetVisualTree')) {
+            if ($fields[2] -cin @('ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement')) {
                 if ($records.ContainsKey($fields[4])) { throw 'MCP Host audited a tool call more than once.' }
                 $records.Add($fields[4], @($fields[3], $fields[5], $fields[2]))
             }
@@ -434,6 +434,31 @@ function Test-VisualTreeRead([hashtable]$Headers, [string]$ClientId, [hashtable]
     }
 }
 
+function Test-ElementInspection([hashtable]$Headers, [string]$ClientId, [hashtable]$ExpectedAudit,
+                                [string]$Attachment, [string]$Handle) {
+    $call = @{ RpcMethod = 'tools/call'; ToolName = 'inspect_element' }
+    $valid = @{ attachmentId = $Attachment.ToUpperInvariant(); elementHandle = $Handle }
+    Invoke-McpRequest 'Unauthenticated element inspection' 401 @call -ToolArguments $valid
+
+    $missing = Invoke-McpRequest 'Element inspection without a live attachment' 200 @call -Headers $Headers -ToolArguments $valid
+    $missingId = Assert-ToolError $missing 'Element inspection without a live attachment' 'TARGET_NOT_ATTACHED'
+    $ExpectedAudit.Add($missingId, @('TargetNotAttached', $ClientId, 'InspectElement'))
+
+    $cases = @(
+        @{ Scenario = 'Missing element handle'; Arguments = @{ attachmentId = $Attachment } }
+        @{ Scenario = 'Null element handle'; Arguments = @{ attachmentId = $Attachment; elementHandle = $null } }
+        @{ Scenario = 'Numeric element handle'; Arguments = @{ attachmentId = $Attachment; elementHandle = 1 } }
+        @{ Scenario = 'Invalid element handle characters'; Arguments = @{ attachmentId = $Attachment; elementHandle = "$Handle." } }
+        @{ Scenario = 'Oversize element handle'; Arguments = @{ attachmentId = $Attachment; elementHandle = $Handle.PadRight(129, 'x') } }
+        @{ Scenario = 'Extra element inspection argument'; Arguments = ($valid + @{ scope = $Handle }) }
+    )
+    foreach ($case in $cases) {
+        $reply = Invoke-McpRequest $case.Scenario 200 @call -Headers $Headers -ToolArguments $case.Arguments
+        $invalidId = Assert-ToolError $reply $case.Scenario 'INVALID_VALUE'
+        $ExpectedAudit.Add($invalidId, @('InvalidValue', $ClientId, 'InspectElement'))
+    }
+}
+
 function Read-AttachPrompt($Instance, [string]$ClientId, [int]$ProcessId, [datetime]$StartUtc) {
     $fields = (Read-McpControlFrame $Instance) -csplit '\t'
     $culture = [System.Globalization.CultureInfo]::InvariantCulture
@@ -686,9 +711,10 @@ try {
     $listTool = @($tools | Where-Object { $_['name'] -ceq 'list_processes' })
     $attachTool = @($tools | Where-Object { $_['name'] -ceq 'request_attach' })
     $treeTool = @($tools | Where-Object { $_['name'] -ceq 'get_visual_tree' })
-    if ($toolList['id'] -ne 1 -or $tools.Count -ne 3 -or $listTool.Count -ne 1 -or
-        $attachTool.Count -ne 1 -or $treeTool.Count -ne 1) {
-        throw 'The MCP Host must register list_processes, request_attach and get_visual_tree.'
+    $inspectTool = @($tools | Where-Object { $_['name'] -ceq 'inspect_element' })
+    if ($toolList['id'] -ne 1 -or $tools.Count -ne 4 -or $listTool.Count -ne 1 -or
+        $attachTool.Count -ne 1 -or $treeTool.Count -ne 1 -or $inspectTool.Count -ne 1) {
+        throw 'The MCP Host must register list_processes, request_attach, get_visual_tree and inspect_element.'
     }
     $tool = $listTool[0]
     $annotations = $tool['annotations']
@@ -735,7 +761,20 @@ try {
             throw "The visual tree tool did not advertise a bounded nullable $($field.Name)."
         }
     }
-    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes discovery, explicit attach approval and read-only visual trees'
+    $inspectAnnotations = $inspectTool[0]['annotations']
+    $inspectInput = $inspectTool[0]['inputSchema']
+    $inspectFields = @('attachmentId', 'elementHandle')
+    Assert-ObjectFields $inspectInput['properties'] $inspectFields 'The element inspection tool input schema'
+    if ($inspectAnnotations['readOnlyHint'] -ne $true -or $inspectAnnotations['destructiveHint'] -ne $false -or
+        $inspectAnnotations['idempotentHint'] -ne $true -or $inspectAnnotations['openWorldHint'] -ne $false -or
+        $inspectInput['type'] -cne 'object' -or $inspectInput['additionalProperties'] -ne $false -or
+        @($inspectInput['required']).Count -ne 2 -or @($inspectFields | Where-Object { $inspectInput['required'] -cnotcontains $_ }).Count -ne 0 -or
+        $inspectInput['properties']['attachmentId']['format'] -cne 'uuid' -or
+        $inspectInput['properties']['elementHandle']['type'] -cne 'string' -or
+        $inspectInput['properties']['elementHandle']['minLength'] -ne 1 -or $inspectInput['properties']['elementHandle']['maxLength'] -ne 128) {
+        throw 'The element inspection tool did not advertise its read-only scope and bounded input.'
+    }
+    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes discovery, explicit attach approval, visual trees and element inspection'
 
     $successId = ''
     $invalidId = ''
@@ -896,11 +935,17 @@ try {
     $treeCursor = 'audit-tree-cursor-' + [Guid]::NewGuid().ToString('N')
     $privateValues += @($treeAttachment, $treeRoot, $treeCursor)
     Test-VisualTreeRead $replacementAuthorization $secondClientId $restartAudit $treeAttachment $treeRoot $treeCursor
+    # Each group fits into one HTTP rate-limit bucket.
+    Start-Sleep -Milliseconds 1100
+    $elementHandle = 'audit-element-' + [Guid]::NewGuid().ToString('N')
+    $privateValues += $elementHandle
+    Test-ElementInspection $replacementAuthorization $secondClientId $restartAudit $treeAttachment $elementHandle
     $instance.Process.StandardInput.Close()
     Assert-McpHostExited $instance $privateValues
     if ($instance.Process.ExitCode -ne 0) { throw 'Restarted MCP Host did not stop cleanly after stdin closed.' }
     Assert-McpAudit $instance $restartAudit
     Write-Host 'PASS get_visual_tree requires a live attachment, rejects invalid input, and correlates redacted audit'
+    Write-Host 'PASS inspect_element requires a live attachment, rejects invalid input, and correlates redacted audit'
     Write-Host 'PASS MCP Host invalidates every prior credential after restart'
 } finally {
     if ($null -ne $secondFixture) { Remove-SmokeProcess $secondFixture }

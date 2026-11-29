@@ -149,15 +149,15 @@ internal static class Program
     {
         var listProcesses = new ListProcessesTool(audit);
         var requestAttach = new RequestAttachTool(consent, clients, audit);
-        var visualTree = new VisualTreeTool(consent, audit);
+        var probeTools = new McpProbeReadTools(consent, audit);
         mcp.WithListToolsHandler((_, _) => ValueTask.FromResult(new ListToolsResult
             {
-                Tools = new[] { ListProcessesTool.Definition, RequestAttachTool.Definition, VisualTreeTool.Definition },
+                Tools = new[] { ListProcessesTool.Definition, RequestAttachTool.Definition, McpProbeReadTools.VisualTree, McpProbeReadTools.InspectElement },
             }))
             .WithCallToolHandler((context, cancellationToken) => context.Params?.Name switch
             {
                 RequestAttachTool.Name => requestAttach.CallAsync(context, cancellationToken),
-                VisualTreeTool.Name => visualTree.CallAsync(context, cancellationToken),
+                McpProbeReadTools.VisualTreeName or McpProbeReadTools.InspectElementName => probeTools.CallAsync(context, cancellationToken),
                 _ => listProcesses.CallAsync(context, cancellationToken),
             });
     }

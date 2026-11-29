@@ -23,10 +23,11 @@ using Snoop.Next.Localization;
 internal static partial class McpDashboardSmoke
 {
     internal const string ProbeAttachArgument = "--mcp-probe-attach-smoke";
+    internal const string LegacyProbeAttachArgument = "--mcp-legacy-probe-smoke";
     private const int ErrorFileNotFound = 2;
     private const int ErrorSemTimeout = 121;
 
-    internal static int RunProbeAttach(string fixtureFramework)
+    internal static int RunProbeAttach(string fixtureFramework, bool inspectAvailable)
     {
         if (fixtureFramework is not ("net462" or "net10.0-windows"))
         {
@@ -54,11 +55,13 @@ internal static partial class McpDashboardSmoke
             Click(Find<Button>(dashboard, "McpHostStartButton"));
             WaitFor(() => status.Text == localization["Mcp.StateRunning"], "the portable MCP Host");
 
-            VerifyPackagedProbeAttach(chooser, dashboard, $"http://127.0.0.1:{port}/mcp", fixtureFramework);
+            VerifyPackagedProbeAttach(chooser, dashboard, $"http://127.0.0.1:{port}/mcp", fixtureFramework, inspectAvailable);
 
             chooser.Close();
             WaitFor(() => !IsListening(port), "the launcher to stop its packaged MCP Host");
-            Console.WriteLine($"PASS: approved MCP attach opens the packaged inspector, selects the exact {fixtureFramework} WPF target, reads and pages its Probe tree, and retires the attachment on revoke");
+            Console.WriteLine(inspectAvailable
+                ? $"PASS: approved MCP attach opens the packaged inspector, selects the exact {fixtureFramework} WPF target, pages its Probe tree, inspects elements, and retires the attachment on revoke"
+                : $"PASS: approved MCP attach supports a legacy tree-only Probe for the {fixtureFramework} WPF target and returns NOT_SUPPORTED for element inspection");
             return 0;
         }
         catch (Exception exception)
@@ -92,7 +95,8 @@ internal static partial class McpDashboardSmoke
         }
     }
 
-    private static void VerifyPackagedProbeAttach(AppChooser chooser, Window dashboard, string endpoint, string fixtureFramework)
+    private static void VerifyPackagedProbeAttach(
+        AppChooser chooser, Window dashboard, string endpoint, string fixtureFramework, bool inspectAvailable)
     {
         var client = new AuditRequest(chooser, endpoint);
         var audit = Find<ItemsControl>(dashboard, "McpAuditList");
@@ -130,7 +134,7 @@ internal static partial class McpDashboardSmoke
                 var approvePrompt = WaitForConsentWindow(chooser, attached);
                 var attachedId = VerifyConsentWindow(approvePrompt, client, target, approveCallerId);
                 Click(Find<Button>(approvePrompt, "McpAttachApproveButton"));
-                var attachmentId = VerifyAttachedProbe(ReadConsentResult(attached), targetId, targetStart, attachedId);
+                var attachmentId = VerifyAttachedProbe(ReadConsentResult(attached), targetId, targetStart, attachedId, inspectAvailable);
                 VerifyConsentAudit(audit, client, attachedId, "Mcp.Audit.Attached");
                 WaitFor(() => HasPackagedInspector(targetId, targetTitle)
                               && chooser.WindowInfos.CurrentItem is WindowInfo current && current.OwningProcessId == targetId
@@ -138,14 +142,35 @@ internal static partial class McpDashboardSmoke
                     "the packaged inspector in the target process and the selected WPF instance");
                 WaitFor(() => ProbePipeExists(attachmentId), "the owned Probe endpoint to remain live after readiness");
                 var otherClient = new AuditRequest(chooser, endpoint);
-                VerifyPackagedVisualTree(attachmentId, client, otherClient, audit);
+                var root = VerifyPackagedVisualTree(attachmentId, client, otherClient, audit, out var child);
+                // The two test groups share the Host's loopback rate limit. Give the
+                // inspection group a full bucket so it does not depend on fixture startup time.
+                var refill = Stopwatch.StartNew();
+                WaitFor(() => refill.Elapsed >= TimeSpan.FromMilliseconds(1100), "the Host's next rate-limit period");
+                var rootHandle = ReadNodeHandle(root);
+                if (!inspectAvailable)
+                {
+                    var unsupported = RequireProbeReadError(ReadElementInspection(client, attachmentId, rootHandle),
+                        "NOT_SUPPORTED", attachmentId, out _);
+                    Require(Equals(unsupported["retryable"], false), "a legacy Probe's capabilities do not change within the attachment");
+                }
+
+                var foreignInspection = inspectAvailable
+                    ? VerifyPackagedElementInspection(attachmentId, client, otherClient, audit, root, child, targetTitle)
+                    : RequireProbeReadError(ReadElementInspection(otherClient, attachmentId, rootHandle),
+                        "TARGET_NOT_ATTACHED", null, out _);
                 clients.SelectedItem = client.ClientId;
                 WaitFor(() => revoke.IsEnabled, "revocation for the paired client with the active Probe");
                 Click(revoke);
                 WaitFor(() => !clients.Items.Contains(client.ClientId) && !ProbePipeExists(attachmentId), "revocation to retire the owned Probe endpoint");
                 Require(!target.HasExited, "revocation leaves the test-owned target process running");
                 client.SendRevoked();
-                RequireVisualTreeError(ReadVisualTree(otherClient, attachmentId, 0, 1), "TARGET_NOT_ATTACHED", null, out _);
+                RequireProbeReadError(ReadVisualTree(otherClient, attachmentId, 0, 1), "TARGET_NOT_ATTACHED", null, out _);
+                var retiredInspection = RequireProbeReadError(ReadElementInspection(otherClient, attachmentId, rootHandle),
+                    "TARGET_NOT_ATTACHED", null, out _);
+                Require(Equals(foreignInspection["message"], retiredInspection["message"])
+                        && Equals(foreignInspection["retryable"], retiredInspection["retryable"]),
+                    "inspection treats an attachment owned by another pairing as unavailable, like a retired attachment");
 
                 StopConsentFixture(target);
                 Require(target.HasExited, "the owned WPF target process to exit");
@@ -191,8 +216,11 @@ internal static partial class McpDashboardSmoke
         => NativeMethods.GetRootWindowsOfProcess(processId)
                         .Any(handle => NativeMethods.IsWindowVisible(handle) && NativeMethods.GetText(handle) == title);
 
-    private static Guid VerifyAttachedProbe(string response, int targetId, DateTime targetStart, Guid correlationId)
+    private static Guid VerifyAttachedProbe(string response, int targetId, DateTime targetStart, Guid correlationId, bool inspectAvailable)
     {
+        var expectedCapabilities = inspectAvailable
+            ? new object[] { "visual_tree", "inspect_element" }
+            : new object[] { "visual_tree" };
         var structured = ReadPackagedToolResult(response);
         if (!structured.TryGetValue("attachmentId", out var attachmentValue) || attachmentValue is not string attachmentId
             || !Guid.TryParseExact(attachmentId, "D", out var attached) || attached == Guid.Empty || attachmentId != attached.ToString("D")
@@ -206,7 +234,7 @@ internal static partial class McpDashboardSmoke
             || started.UtcDateTime != targetStart
             || !data.TryGetValue("architecture", out var architecture) || architecture is not ("x64" or "x86" or "arm64")
             || !data.TryGetValue("capabilities", out var capabilityValue) || capabilityValue is not IEnumerable capabilities
-            || !capabilities.Cast<object>().SequenceEqual(new object[] { "visual_tree" }))
+            || !capabilities.Cast<object>().SequenceEqual(expectedCapabilities))
         {
             throw new InvalidOperationException("Approval must establish an authenticated visual-tree Probe session for the exact WPF process instance.");
         }

@@ -91,7 +91,9 @@ internal sealed class RequestAttachTool
                         processId = target.Pid,
                         processStartUtc = target.ProcessStartUtc,
                         architecture = target.Architecture,
-                        capabilities = new[] { "visual_tree" },
+                        capabilities = result.SupportsElementInspection
+                            ? new[] { "visual_tree", McpProbeReadTools.InspectElementName }
+                            : new[] { "visual_tree" },
                     }, error: null, attachmentId);
                 }
             }

@@ -43,54 +43,40 @@ public sealed class VisualTreeProbe : IDisposable
         this.reader = new VisualTreeReader(root);
     }
 
-    public async Task<VisualTreeReadResult> ReadAsync(byte[]? frame, CancellationToken cancellationToken = default)
+    public Task<VisualTreeReadResult> ReadAsync(byte[]? frame, CancellationToken cancellationToken = default)
     {
         if (Volatile.Read(ref this.disposed))
         {
-            return VisualTreeReadResult.Failure(null, Guid.Empty, BridgeErrorCodes.TargetNotAttached);
+            return Task.FromResult(VisualTreeReadResult.Failure(null, Guid.Empty, BridgeErrorCodes.TargetNotAttached));
         }
 
         var now = DateTimeOffset.UtcNow;
         if (!IpcRequestCodec.TryDecode(frame, this.attachmentId, now, out var request, out var decodeError) || request is null)
         {
-            return VisualTreeReadResult.Failure(null, Guid.Empty, decodeError ?? BridgeErrorCodes.InvalidValue);
+            return Task.FromResult(VisualTreeReadResult.Failure(null, Guid.Empty, decodeError ?? BridgeErrorCodes.InvalidValue));
         }
 
-        CancellationTokenSource read;
-        lock (this.gate)
+        return this.RunReadAsync(now, request.DeadlineUtc,
+            (token, stopBy) => this.reader.Read(request, token, stopBy),
+            code => VisualTreeReadResult.Failure(request.RequestId, request.AttachmentId, code), cancellationToken);
+    }
+
+    public Task<ElementInspectResult> InspectAsync(byte[]? frame, CancellationToken cancellationToken = default)
+    {
+        if (Volatile.Read(ref this.disposed))
         {
-            if (this.disposed || this.IsTargetDispatcherClosed || cancellationToken.IsCancellationRequested)
-            {
-                return this.Interrupted(request, cancellationToken);
-            }
-
-            if (this.cancelActiveRead is not null)
-            {
-                return Failed(request, BridgeErrorCodes.RateLimited);
-            }
-
-            read = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, CancellationToken.None);
-            this.cancelActiveRead = read.Cancel;
+            return Task.FromResult(ElementInspectResult.Failure(null, Guid.Empty, BridgeErrorCodes.TargetNotAttached));
         }
 
-        var latest = now + MaximumReadTime;
-        var stopBy = request.DeadlineUtc < latest ? request.DeadlineUtc : latest;
-        var remaining = stopBy - DateTimeOffset.UtcNow;
-        var response = new TaskCompletionSource<VisualTreeReadResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var registration = read.Token.Register(() => response.TrySetResult(this.Interrupted(request, cancellationToken)));
-        if (remaining <= TimeSpan.Zero)
+        var now = DateTimeOffset.UtcNow;
+        if (!ElementInspectRequestCodec.TryDecode(frame, this.attachmentId, now, out var request, out var decodeError) || request is null)
         {
-            read.Cancel();
-        }
-        else
-        {
-            read.CancelAfter(remaining);
+            return Task.FromResult(ElementInspectResult.Failure(null, Guid.Empty, decodeError ?? BridgeErrorCodes.InvalidValue));
         }
 
-        // A caller can stop waiting even if a custom WPF visual is still inside a dispatcher callback.
-        // The callback retains the slot until it actually exits.
-        _ = Task.Run(() => this.CompleteReadAsync(request, read, cancellationToken, stopBy, response));
-        return await response.Task.ConfigureAwait(false);
+        return this.RunReadAsync(now, request.DeadlineUtc,
+            (token, stopBy) => this.reader.Inspect(request, token, stopBy),
+            code => ElementInspectResult.Failure(request.RequestId, request.AttachmentId, code), cancellationToken);
     }
 
     public void Dispose()
@@ -109,37 +95,88 @@ public sealed class VisualTreeProbe : IDisposable
 
     private bool IsTargetDispatcherClosed => this.dispatcher.HasShutdownStarted || this.dispatcher.HasShutdownFinished;
 
-    private async Task CompleteReadAsync(
-        VisualTreeReadRequest request,
+    private async Task<TResult> RunReadAsync<TResult>(
+        DateTimeOffset now,
+        DateTimeOffset deadline,
+        Func<CancellationToken, DateTimeOffset, TResult> readOnDispatcher,
+        Func<string, TResult> failure,
+        CancellationToken cancellationToken)
+    {
+        CancellationTokenSource read;
+        lock (this.gate)
+        {
+            if (this.disposed || this.IsTargetDispatcherClosed || cancellationToken.IsCancellationRequested)
+            {
+                return failure(this.InterruptionCode(cancellationToken));
+            }
+
+            if (this.cancelActiveRead is not null)
+            {
+                return failure(BridgeErrorCodes.RateLimited);
+            }
+
+            read = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, CancellationToken.None);
+            this.cancelActiveRead = read.Cancel;
+        }
+
+        var latest = now + MaximumReadTime;
+        var stopBy = deadline < latest ? deadline : latest;
+        var remaining = stopBy - DateTimeOffset.UtcNow;
+        var response = new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = read.Token.Register(() => response.TrySetResult(failure(this.InterruptionCode(cancellationToken))));
+        if (remaining <= TimeSpan.Zero)
+        {
+            read.Cancel();
+        }
+        else
+        {
+            read.CancelAfter(remaining);
+        }
+
+        // A caller can stop waiting even if a custom WPF visual is still inside a dispatcher callback.
+        // The callback retains the slot until it actually exits.
+        _ = Task.Run(() => this.CompleteReadAsync(readOnDispatcher, failure, read, cancellationToken, stopBy, response));
+        return await response.Task.ConfigureAwait(false);
+    }
+
+    private async Task CompleteReadAsync<TResult>(
+        Func<CancellationToken, DateTimeOffset, TResult> readOnDispatcher,
+        Func<string, TResult> failure,
         CancellationTokenSource read,
         CancellationToken caller,
         DateTimeOffset stopBy,
-        TaskCompletionSource<VisualTreeReadResult> response)
+        TaskCompletionSource<TResult> response)
     {
         var token = read.Token;
-        VisualTreeReadResult result;
+        TResult result;
         var cancelFailedPost = false;
         try
         {
             var operation = this.dispatcher.InvokeAsync(
-                () => this.ReadOnDispatcher(request, token, stopBy),
+                () =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    return DateTimeOffset.UtcNow >= stopBy
+                        ? failure(BridgeErrorCodes.Timeout)
+                        : readOnDispatcher(token, stopBy);
+                },
                 DispatcherPriority.Background);
             result = await AwaitOperationAsync(operation, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested || this.IsTargetDispatcherClosed)
         {
-            result = this.Interrupted(request, caller);
+            result = failure(this.InterruptionCode(caller));
         }
         catch (Exception)
         {
             // Target-controlled WPF code can throw during traversal. Keep its details inside the target.
-            result = Failed(request, BridgeErrorCodes.InspectorError);
+            result = failure(BridgeErrorCodes.InspectorError);
             cancelFailedPost = true;
         }
 
         lock (this.gate)
         {
-            response.TrySetResult(this.disposed ? this.Interrupted(request, caller) : result);
+            response.TrySetResult(this.disposed ? failure(this.InterruptionCode(caller)) : result);
             if (cancelFailedPost)
             {
                 // A throwing dispatcher hook can leave an enqueued callback behind.
@@ -152,10 +189,9 @@ public sealed class VisualTreeProbe : IDisposable
         read.Dispose();
     }
 
-    private static async Task<VisualTreeReadResult> AwaitOperationAsync(
-        DispatcherOperation<VisualTreeReadResult> operation, CancellationToken token)
+    private static async Task<TResult> AwaitOperationAsync<TResult>(DispatcherOperation<TResult> operation, CancellationToken token)
     {
-        var abortRecovery = new TaskCompletionSource<VisualTreeReadResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var abortRecovery = new TaskCompletionSource<TResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         // Dispatcher hooks run synchronously on abort. Keep them off the caller's cancellation path.
         using var registration = token.Register(() => _ = Task.Run(() =>
         {
@@ -176,33 +212,18 @@ public sealed class VisualTreeProbe : IDisposable
         return await completed.ConfigureAwait(false);
     }
 
-    private VisualTreeReadResult ReadOnDispatcher(
-        VisualTreeReadRequest request, CancellationToken cancellationToken, DateTimeOffset stopBy)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (DateTimeOffset.UtcNow >= stopBy)
-        {
-            return Failed(request, BridgeErrorCodes.Timeout);
-        }
-
-        return this.reader.Read(request, cancellationToken, stopBy);
-    }
-
-    private VisualTreeReadResult Interrupted(VisualTreeReadRequest request, CancellationToken caller)
+    private string InterruptionCode(CancellationToken caller)
     {
         if (Volatile.Read(ref this.disposed))
         {
-            return Failed(request, BridgeErrorCodes.TargetNotAttached);
+            return BridgeErrorCodes.TargetNotAttached;
         }
 
         if (this.IsTargetDispatcherClosed)
         {
-            return Failed(request, BridgeErrorCodes.TargetExited);
+            return BridgeErrorCodes.TargetExited;
         }
 
-        return Failed(request, caller.IsCancellationRequested ? BridgeErrorCodes.Cancelled : BridgeErrorCodes.Timeout);
+        return caller.IsCancellationRequested ? BridgeErrorCodes.Cancelled : BridgeErrorCodes.Timeout;
     }
-
-    private static VisualTreeReadResult Failed(VisualTreeReadRequest request, string code)
-        => VisualTreeReadResult.Failure(request.RequestId, request.AttachmentId, code);
 }
