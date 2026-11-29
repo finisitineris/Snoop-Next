@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>$(MinTargetFramework);$(MinCoreTargetFramework);net10.0-windows</TargetFrameworks>
+    <UseWPF>true</UseWPF>
+    <OutputPath>$(MSBuildThisFileDirectory)bin/$(Configuration)/</OutputPath>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NUnit" />
+    <PackageReference Include="NUnit3TestAdapter" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Snoop.Bridge.Transport/Snoop.Bridge.Transport.csproj" />
+    <ProjectReference Include="../Snoop.Bridge.Probe/Snoop.Bridge.Probe.csproj" />
+    <Compile Include="../Snoop.Bridge.Probe.Tests/DispatcherThread.cs" Link="DispatcherThread.cs" />
+  </ItemGroup>
+</Project>

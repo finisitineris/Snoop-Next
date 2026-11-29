@@ -18,6 +18,9 @@ on:
       - 'Snoop.Bridge.Contracts.Tests/**'
       - 'Snoop.Bridge.Probe/**'
       - 'Snoop.Bridge.Probe.Tests/**'
+      - 'Snoop.Bridge.Transport/**'
+      - 'Snoop.Bridge.Transport.Tests/**'
+      - 'Snoop.Bridge.Transport.Smoke/**'
       - 'docs/next/specs/contracts/**'
       - 'docs/next/specs/04-mcp-host-and-ipc-contract.md'
       - 'docs/next/specs/05-implementation-backlog-and-qa.md'
@@ -74,7 +77,7 @@ permissions:
 
 jobs:
   bridge-contracts:
-    name: bridge-contracts-and-wpf-probe
+    name: bridge-contracts-probe-and-transport
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -106,6 +109,21 @@ jobs:
             dotnet test $project -c Release --nologo -f $framework
             if ($LASTEXITCODE -ne 0) { throw "$framework bridge Probe tests failed" }
           }
+      - name: Test the authenticated named-pipe transport across supported Windows runtimes
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $project = 'Snoop.Bridge.Transport.Tests/Snoop.Bridge.Transport.Tests.csproj'
+          foreach ($framework in @('net462', 'net6.0-windows', 'net10.0-windows')) {
+            dotnet test $project -c Release --nologo -f $framework
+            if ($LASTEXITCODE -ne 0) { throw "$framework bridge transport tests failed" }
+          }
+      - name: Read a WPF visual tree over an authenticated pipe between owned processes
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          dotnet run --project Snoop.Bridge.Transport.Smoke/Snoop.Bridge.Transport.Smoke.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Cross-process WPF bridge smoke failed' }
 
   resource-and-runtime:
     name: next-localization-unit-tests
