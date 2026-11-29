@@ -28,7 +28,7 @@ public sealed class TransientSettingsData
     public long TargetWindowHandle { get; set; }
 
     /// <summary>
-    /// Identifies the target picker to reopen on explicit disconnect. Empty for callers without a picker.
+    /// Identifies the originating Launcher for disconnect and workbench window requests. Empty for callers without a Launcher.
     /// </summary>
     public Guid LauncherReturnToken { get; set; }
 
@@ -43,6 +43,12 @@ public sealed class TransientSettingsData
 
     public static string GetLauncherReturnEventName(Guid token)
         => $@"Local\Snoop.Next.ReturnToPicker.{token:N}";
+
+    public static string GetLauncherMcpDashboardEventName(Guid token)
+        => $@"Local\Snoop.Next.OpenMcpDashboard.{token:N}";
+
+    public static string GetLauncherSettingsEventName(Guid token)
+        => $@"Local\Snoop.Next.OpenSettings.{token:N}";
 
     public string? ILSpyPath { get; set; } = "%path%";
 

@@ -11,9 +11,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -76,8 +74,7 @@ public partial class AppChooser
     private bool isClosed;
     private bool returnToPickerPending;
     private Guid launcherReturnToken;
-    private EventWaitHandle? launcherReturnEvent;
-    private RegisteredWaitHandle? launcherReturnWait;
+    private LauncherEventRegistration? launcherReturnEvent;
 
     private LowLevelKeyboardHook? keyboardHook;
 
@@ -441,8 +438,9 @@ public partial class AppChooser
         this.targetExitTimer.Tick -= this.HandleTargetExitTick;
         this.StopObservingTarget();
         this.pendingUnavailableTarget = null;
-        this.launcherReturnWait?.Unregister(null);
         this.launcherReturnEvent?.Dispose();
+        this.launcherMcpDashboardEvent?.Dispose();
+        this.launcherSettingsEvent?.Dispose();
         SystemEvents.UserPreferenceChanged -= this.HandleSystemPreferenceChanged;
         this.keyboardHook?.Stop();
         this.mcpHostController?.Dispose();
@@ -514,18 +512,12 @@ public partial class AppChooser
         if (this.launcherReturnEvent is null)
         {
             var token = Guid.NewGuid();
-            try
+            this.launcherReturnEvent = LauncherEventRegistration.TryRegister(
+                TransientSettingsData.GetLauncherReturnEventName(token), this.QueueReturnToTargetPicker);
+            if (this.launcherReturnEvent is not null)
             {
-                this.launcherReturnEvent = new EventWaitHandle(false, EventResetMode.AutoReset, TransientSettingsData.GetLauncherReturnEventName(token));
-                this.launcherReturnWait = ThreadPool.RegisterWaitForSingleObject(
-                    this.launcherReturnEvent, this.QueueReturnToTargetPicker, null, Timeout.Infinite, executeOnlyOnce: false);
                 this.launcherReturnToken = token;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
-            {
-                this.launcherReturnEvent?.Dispose();
-                this.launcherReturnEvent = null;
-                LogHelper.WriteWarning(ex);
+                this.RegisterLauncherDestinations(token);
             }
         }
 
@@ -552,17 +544,7 @@ public partial class AppChooser
         }
 
         this.returnToPickerPending = false;
-        if (this.WindowState == WindowState.Minimized)
-        {
-            this.WindowState = WindowState.Normal;
-        }
-
-        if (!this.IsVisible)
-        {
-            this.Show();
-        }
-
-        this.Activate();
+        this.RestoreLauncherWindow();
         this.WindowInfos.MoveCurrentToPosition(-1);
         CommandManager.InvalidateRequerySuggested();
         WindowInfo.ClearCachedWindowHandleInfo();

@@ -27,6 +27,9 @@ public partial class AppChooser
     private bool waitingForMcpAttach;
 
     private void HandleOpenMcpDashboard(object sender, RoutedEventArgs e)
+        => this.OpenMcpDashboard();
+
+    private void OpenMcpDashboard()
     {
         if (this.mcpDashboard is { } dashboard)
         {
