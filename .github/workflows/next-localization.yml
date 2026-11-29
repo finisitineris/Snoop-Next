@@ -14,11 +14,19 @@ on:
       - 'Snoop.Host.SettingsSmoke/**'
       - 'Snoop.Host.SettingsSmoke.Fixture/**'
       - 'Snoop.McpHost/**'
+      - 'Snoop.Bridge.Contracts/**'
+      - 'Snoop.Bridge.Contracts.Tests/**'
+      - 'docs/next/specs/contracts/**'
+      - 'docs/next/specs/04-mcp-host-and-ipc-contract.md'
+      - 'docs/next/specs/05-implementation-backlog-and-qa.md'
       - 'Snoop/McpHostController.cs'
       - 'Snoop/McpDashboard.*'
       - 'Shared/McpHostControl.cs'
       - 'scripts/Test-McpHost.ps1'
+      - 'Directory.build.props'
+      - 'Directory.build.targets'
       - 'Directory.packages.props'
+      - 'global.json'
       - 'Snoop.InjectorLauncher/**'
       - 'Snoop/Snoop.csproj'
       - 'Snoop/Settings.cs'
@@ -63,6 +71,30 @@ permissions:
   contents: read
 
 jobs:
+  bridge-contracts:
+    name: bridge-contracts-net462-and-net10
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # GitVersion.MsBuild requires full history
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Compile the netstandard2.0 contract library
+        shell: pwsh
+        run: |
+          dotnet build Snoop.Bridge.Contracts/Snoop.Bridge.Contracts.csproj -c Release --nologo -f netstandard2.0
+          if ($LASTEXITCODE -ne 0) { throw 'netstandard2.0 bridge contracts build failed' }
+      - name: Test the IPC contract on .NET Framework 4.6.2 and .NET 10
+        shell: pwsh
+        run: |
+          $project = 'Snoop.Bridge.Contracts.Tests/Snoop.Bridge.Contracts.Tests.csproj'
+          foreach ($framework in @('net462', 'net10.0')) {
+            dotnet test $project -c Release --nologo -f $framework
+            if ($LASTEXITCODE -ne 0) { throw "$framework bridge contracts tests failed" }
+          }
+
   resource-and-runtime:
     name: next-localization-unit-tests
     runs-on: windows-latest

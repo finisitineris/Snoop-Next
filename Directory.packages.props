@@ -2,6 +2,7 @@
     <ItemGroup>
         <PackageVersion Include="CommandLineParser" Version="2.9.1" />
         <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+        <PackageVersion Include="System.Text.Json" Version="10.0.15" Condition="'$(MSBuildProjectName)' == 'Snoop.Bridge.Contracts'" />
     </ItemGroup>
 
     <ItemGroup Label="PowerShell">
