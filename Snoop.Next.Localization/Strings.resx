@@ -140,18 +140,22 @@
   <data name="Mcp.Audit.Request" xml:space="preserve"><value>MCP request</value></data>
   <data name="Mcp.Audit.ListProcesses" xml:space="preserve"><value>List processes</value></data>
   <data name="Mcp.Audit.RequestAttach" xml:space="preserve"><value>Request attachment</value></data>
+  <data name="Mcp.Audit.GetVisualTree" xml:space="preserve"><value>Read visual tree</value></data>
   <data name="Mcp.Audit.Succeeded" xml:space="preserve"><value>Succeeded</value></data>
   <data name="Mcp.Audit.Denied" xml:space="preserve"><value>Denied</value></data>
   <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>Invalid input</value></data>
   <data name="Mcp.Audit.StaleCursor" xml:space="preserve"><value>Stale cursor</value></data>
+  <data name="Mcp.Audit.StaleHandle" xml:space="preserve"><value>Root handle or cursor expired</value></data>
   <data name="Mcp.Audit.RateLimited" xml:space="preserve"><value>Rate limited</value></data>
   <data name="Mcp.Audit.InspectorError" xml:space="preserve"><value>Discovery failed</value></data>
+  <data name="Mcp.Audit.TreeUnavailable" xml:space="preserve"><value>Visual tree unavailable</value></data>
   <data name="Mcp.Audit.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="Mcp.Audit.Approved" xml:space="preserve"><value>Approved</value></data>
   <data name="Mcp.Audit.Attached" xml:space="preserve"><value>Attached</value></data>
   <data name="Mcp.Audit.ConsentBusy" xml:space="preserve"><value>Another request is pending</value></data>
   <data name="Mcp.Audit.ConsentUnavailable" xml:space="preserve"><value>Attachment unavailable</value></data>
   <data name="Mcp.Audit.TargetExited" xml:space="preserve"><value>Target unavailable</value></data>
+  <data name="Mcp.Audit.TargetNotAttached" xml:space="preserve"><value>Attachment unavailable to this client</value></data>
   <data name="Mcp.Audit.TimedOut" xml:space="preserve"><value>Timed out</value></data>
   <data name="Mcp.Audit.UnknownOutcome" xml:space="preserve"><value>Unknown outcome</value></data>
   <data name="Mcp.Audit.Client" xml:space="preserve"><value>Client</value></data>

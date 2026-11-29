@@ -140,18 +140,22 @@
   <data name="Mcp.Audit.Request" xml:space="preserve"><value>MCP 请求</value></data>
   <data name="Mcp.Audit.ListProcesses" xml:space="preserve"><value>列出进程</value></data>
   <data name="Mcp.Audit.RequestAttach" xml:space="preserve"><value>请求附加</value></data>
+  <data name="Mcp.Audit.GetVisualTree" xml:space="preserve"><value>读取视觉树</value></data>
   <data name="Mcp.Audit.Succeeded" xml:space="preserve"><value>成功</value></data>
   <data name="Mcp.Audit.Denied" xml:space="preserve"><value>已拒绝</value></data>
   <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>参数无效</value></data>
   <data name="Mcp.Audit.StaleCursor" xml:space="preserve"><value>游标已失效</value></data>
+  <data name="Mcp.Audit.StaleHandle" xml:space="preserve"><value>根节点句柄或游标已失效</value></data>
   <data name="Mcp.Audit.RateLimited" xml:space="preserve"><value>请求受限</value></data>
   <data name="Mcp.Audit.InspectorError" xml:space="preserve"><value>发现失败</value></data>
+  <data name="Mcp.Audit.TreeUnavailable" xml:space="preserve"><value>无法读取视觉树</value></data>
   <data name="Mcp.Audit.Cancelled" xml:space="preserve"><value>已取消</value></data>
   <data name="Mcp.Audit.Approved" xml:space="preserve"><value>已批准</value></data>
   <data name="Mcp.Audit.Attached" xml:space="preserve"><value>已附加</value></data>
   <data name="Mcp.Audit.ConsentBusy" xml:space="preserve"><value>有其他请求待审批</value></data>
   <data name="Mcp.Audit.ConsentUnavailable" xml:space="preserve"><value>无法附加</value></data>
   <data name="Mcp.Audit.TargetExited" xml:space="preserve"><value>目标不可用</value></data>
+  <data name="Mcp.Audit.TargetNotAttached" xml:space="preserve"><value>此客户端无法访问附加会话</value></data>
   <data name="Mcp.Audit.TimedOut" xml:space="preserve"><value>请求已超时</value></data>
   <data name="Mcp.Audit.UnknownOutcome" xml:space="preserve"><value>未知结果</value></data>
   <data name="Mcp.Audit.Client" xml:space="preserve"><value>客户端</value></data>

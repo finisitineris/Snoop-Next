@@ -140,6 +140,18 @@ internal sealed class McpAttachConsent
         }
     }
 
+    public McpProbeSession? FindProbe(ClaimsPrincipal principal, Guid attachmentId)
+    {
+        lock (this.gate)
+        {
+            return this.activeSession is { } session && session.AttachmentId == attachmentId
+                   && ReferenceEquals(session.Principal, principal) && !session.ConnectionClosed.IsCompleted
+                   && !this.stopped && this.clients.IsCurrent(principal)
+                ? session
+                : null;
+        }
+    }
+
     public void Revoke(ClaimsPrincipal principal)
     {
         McpProbeSession? retired = null;

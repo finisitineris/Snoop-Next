@@ -58,7 +58,7 @@ internal static partial class McpDashboardSmoke
 
             chooser.Close();
             WaitFor(() => !IsListening(port), "the launcher to stop its packaged MCP Host");
-            Console.WriteLine($"PASS: approved MCP attach opens the packaged inspector, selects the exact {fixtureFramework} WPF target, retires the authenticated Probe on revoke, and refuses the old process instance after exit");
+            Console.WriteLine($"PASS: approved MCP attach opens the packaged inspector, selects the exact {fixtureFramework} WPF target, reads and pages its Probe tree, and retires the attachment on revoke");
             return 0;
         }
         catch (Exception exception)
@@ -137,23 +137,25 @@ internal static partial class McpDashboardSmoke
                               && !chooser.IsAttaching,
                     "the packaged inspector in the target process and the selected WPF instance");
                 WaitFor(() => ProbePipeExists(attachmentId), "the owned Probe endpoint to remain live after readiness");
+                var otherClient = new AuditRequest(chooser, endpoint);
+                VerifyPackagedVisualTree(attachmentId, client, otherClient, audit);
                 clients.SelectedItem = client.ClientId;
                 WaitFor(() => revoke.IsEnabled, "revocation for the paired client with the active Probe");
                 Click(revoke);
-                WaitFor(() => clients.Items.Count == 0 && !ProbePipeExists(attachmentId), "revocation to retire the owned Probe endpoint");
+                WaitFor(() => !clients.Items.Contains(client.ClientId) && !ProbePipeExists(attachmentId), "revocation to retire the owned Probe endpoint");
                 Require(!target.HasExited, "revocation leaves the test-owned target process running");
                 client.SendRevoked();
-                var replacementClient = new AuditRequest(chooser, endpoint);
+                RequireVisualTreeError(ReadVisualTree(otherClient, attachmentId, 0, 1), "TARGET_NOT_ATTACHED", null, out _);
 
                 StopConsentFixture(target);
                 Require(target.HasExited, "the owned WPF target process to exit");
-                var stale = Task.Run(() => replacementClient.SendAttachConsent(targetId, targetStart, Guid.NewGuid()));
+                var stale = Task.Run(() => otherClient.SendAttachConsent(targetId, targetStart, Guid.NewGuid()));
                 var staleResponse = ReadConsentResult(stale);
                 var staleId = AuditRequest.ReadCorrelation(staleResponse);
                 VerifyConsentError(staleResponse, "TARGET_EXITED", staleId);
-                VerifyConsentAudit(audit, replacementClient, staleId, "Mcp.Audit.TargetExited");
+                VerifyConsentAudit(audit, otherClient, staleId, "Mcp.Audit.TargetExited");
                 Require(FindConsentWindow(chooser) is null, "the exited WPF instance is refused before prompting");
-                replacementClient.SendSuccess();
+                otherClient.SendSuccess();
             }
             finally
             {
@@ -191,19 +193,8 @@ internal static partial class McpDashboardSmoke
 
     private static Guid VerifyAttachedProbe(string response, int targetId, DateTime targetStart, Guid correlationId)
     {
-        var json = response.TrimStart();
-        if (!json.StartsWith("{", StringComparison.Ordinal))
-        {
-            json = json.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
-                       .FirstOrDefault(line => line.StartsWith("data:", StringComparison.Ordinal))?.Substring("data:".Length)
-                   ?? throw new InvalidOperationException("Missing MCP response data.");
-        }
-
-        var message = new JavaScriptSerializer().DeserializeObject(json) as IDictionary<string, object>;
-        if (message is null
-            || !message.TryGetValue("result", out var resultValue) || resultValue is not IDictionary<string, object> result
-            || !result.TryGetValue("structuredContent", out var structuredValue) || structuredValue is not IDictionary<string, object> structured
-            || !structured.TryGetValue("attachmentId", out var attachmentValue) || attachmentValue is not string attachmentId
+        var structured = ReadPackagedToolResult(response);
+        if (!structured.TryGetValue("attachmentId", out var attachmentValue) || attachmentValue is not string attachmentId
             || !Guid.TryParseExact(attachmentId, "D", out var attached) || attached == Guid.Empty || attachmentId != attached.ToString("D")
             || !structured.TryGetValue("ok", out var ok) || !Equals(ok, true)
             || !structured.TryGetValue("error", out var error) || error is not null
@@ -222,6 +213,27 @@ internal static partial class McpDashboardSmoke
 
         Require(AuditRequest.ReadCorrelation(response) == correlationId, "the Probe session result matches the approval's request ID");
         return attached;
+    }
+
+    private static IDictionary<string, object> ReadPackagedToolResult(string response)
+    {
+        var json = response.TrimStart();
+        if (!json.StartsWith("{", StringComparison.Ordinal))
+        {
+            json = json.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                       .FirstOrDefault(line => line.StartsWith("data:", StringComparison.Ordinal))?.Substring("data:".Length)
+                   ?? throw new InvalidOperationException("Missing MCP response data.");
+        }
+
+        var message = new JavaScriptSerializer().DeserializeObject(json) as IDictionary<string, object>;
+        if (message is null
+            || !message.TryGetValue("result", out var resultValue) || resultValue is not IDictionary<string, object> result
+            || !result.TryGetValue("structuredContent", out var structuredValue) || structuredValue is not IDictionary<string, object> structured)
+        {
+            throw new InvalidOperationException("Expected an MCP reply with structured tool results.");
+        }
+
+        return structured;
     }
 
     private static bool ProbePipeExists(Guid attachmentId)

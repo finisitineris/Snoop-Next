@@ -138,9 +138,9 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
         while ($null -ne ($line = $reader.ReadLine())) {
             $fields = $line -csplit '\t'
             if ($fields.Count -ne 6 -or $fields[0] -cne 'AUDIT2' -or
-                $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach') -or
+                $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach', 'GetVisualTree') -or
                 $fields[3] -cnotin @('Succeeded', 'Denied', 'InvalidValue', 'StaleCursor', 'RateLimited', 'InspectorError', 'Cancelled',
-                    'Approved', 'ConsentBusy', 'TargetExited', 'TimedOut') -or
+                    'Approved', 'ConsentBusy', 'TargetExited', 'TimedOut', 'TargetNotAttached', 'StaleHandle') -or
                 $fields[4] -cnotmatch '\A[0-9a-f]{32}\z' -or $fields[5] -cnotmatch '\A(?:[0-9a-f]{32}|-)\z') {
                 throw 'MCP Host emitted an invalid audit record.'
             }
@@ -154,7 +154,7 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
                 if ($fields[5] -cne '-') { throw 'A rejected HTTP request was incorrectly attributed to a client.' }
                 $hasDenial = $true
             }
-            if ($fields[2] -cin @('ListProcesses', 'RequestAttach')) {
+            if ($fields[2] -cin @('ListProcesses', 'RequestAttach', 'GetVisualTree')) {
                 if ($records.ContainsKey($fields[4])) { throw 'MCP Host audited a tool call more than once.' }
                 $records.Add($fields[4], @($fields[3], $fields[5], $fields[2]))
             }
@@ -366,7 +366,7 @@ function Invoke-ListProcesses([string]$Scenario, [hashtable]$ToolArguments, [str
     return $data
 }
 
-function Assert-AttachResult([object]$Reply, [string]$Scenario, [string]$ExpectedError, [string]$ExpectedCorrelation = '') {
+function Assert-ToolError([object]$Reply, [string]$Scenario, [string]$ExpectedError, [string]$ExpectedCorrelation = '') {
     if ($Reply['jsonrpc'] -cne '2.0' -or $Reply['id'] -ne 1 -or $Reply['error']) {
         throw "$Scenario did not produce a successful JSON-RPC response."
     }
@@ -385,6 +385,53 @@ function Assert-AttachResult([object]$Reply, [string]$Scenario, [string]$Expecte
         throw "$Scenario did not return the expected $ExpectedError tool error."
     }
     return $envelope['requestId']
+}
+
+function Test-VisualTreeRead([hashtable]$Headers, [string]$ClientId, [hashtable]$ExpectedAudit,
+                             [string]$Attachment, [string]$Root, [string]$Cursor) {
+    $call = @{ RpcMethod = 'tools/call'; ToolName = 'get_visual_tree' }
+    $valid = @{ attachmentId = $Attachment; depth = 0; pageSize = 1 }
+    Invoke-McpRequest 'Unauthenticated visual tree read' 401 @call -ToolArguments $valid
+
+    $missing = Invoke-McpRequest 'Unattached visual tree read' 200 @call -Headers $Headers -ToolArguments (
+        $valid + @{ root = $Root; cursor = $Cursor })
+    $missingId = Assert-ToolError $missing 'Unattached visual tree read' 'TARGET_NOT_ATTACHED'
+    $ExpectedAudit.Add($missingId, @('TargetNotAttached', $ClientId, 'GetVisualTree'))
+    $upperBounds = @{
+        attachmentId = $Attachment.ToUpperInvariant()
+        depth = 6
+        pageSize = 250
+        root = $null
+        cursor = $null
+    }
+    $missingWithNulls = Invoke-McpRequest 'Unattached visual tree read with null options' 200 @call -Headers $Headers -ToolArguments $upperBounds
+    $nullsId = Assert-ToolError $missingWithNulls 'Unattached visual tree read with null options' 'TARGET_NOT_ATTACHED'
+    $ExpectedAudit.Add($nullsId, @('TargetNotAttached', $ClientId, 'GetVisualTree'))
+
+    $cases = @(
+        @{ Scenario = 'Missing attachment ID'; Fields = @{}; Omit = 'attachmentId' }
+        @{ Scenario = 'Empty attachment ID'; Fields = @{ attachmentId = [Guid]::Empty.ToString('D') } }
+        @{ Scenario = 'Attachment ID without hyphens'; Fields = @{ attachmentId = $Attachment.Replace('-', '') } }
+        @{ Scenario = 'Fractional visual tree depth'; Fields = @{ depth = 0.5 } }
+        @{ Scenario = 'Visual tree depth above the limit'; Fields = @{ depth = 7 } }
+        @{ Scenario = 'Visual tree page size below the limit'; Fields = @{ pageSize = 0 } }
+        @{ Scenario = 'Visual tree page size as a string'; Fields = @{ pageSize = '1' } }
+        @{ Scenario = 'Invalid visual tree root characters'; Fields = @{ root = "$Root." } }
+        @{ Scenario = 'Oversize visual tree cursor'; Fields = @{ cursor = $Cursor.PadRight(257, 'x') } }
+        @{ Scenario = 'Unrecognized visual tree argument'; Fields = @{ clientLabel = $Root } }
+    )
+    foreach ($case in $cases) {
+        $arguments = $valid.Clone()
+        foreach ($field in $case.Fields.GetEnumerator()) {
+            $arguments[$field.Key] = $field.Value
+        }
+        if ($case['Omit']) { $arguments.Remove($case['Omit']) }
+
+        $scenario = $case.Scenario
+        $reply = Invoke-McpRequest $scenario 200 @call -Headers $Headers -ToolArguments $arguments
+        $invalidId = Assert-ToolError $reply $scenario 'INVALID_VALUE'
+        $ExpectedAudit.Add($invalidId, @('InvalidValue', $ClientId, 'GetVisualTree'))
+    }
 }
 
 function Read-AttachPrompt($Instance, [string]$ClientId, [int]$ProcessId, [datetime]$StartUtc) {
@@ -422,26 +469,26 @@ function Test-McpAttachConsent($Instance, [System.Diagnostics.Process]$Target, [
     Invoke-McpRequest 'Unauthenticated attach request' 401 @attach -ToolArguments $targetArgs
     $spoofed = Invoke-McpRequest 'Attach request with a self-reported client ID' 200 @attach -Headers $FirstHeaders `
         -ToolArguments ($targetArgs + @{ clientId = $OtherClientId })
-    $spoofedId = Assert-AttachResult $spoofed 'Self-reported client ID' 'INVALID_VALUE'
+    $spoofedId = Assert-ToolError $spoofed 'Self-reported client ID' 'INVALID_VALUE'
     $ExpectedAudit.Add($spoofedId, @('InvalidValue', $FirstClientId, 'RequestAttach'))
 
     $invalidArgs = $targetArgs.Clone()
     $invalidArgs.requestId = ('x' * 129)
     $invalid = Invoke-McpRequest 'Attach request with an oversized request ID' 200 @attach -Headers $FirstHeaders `
         -ToolArguments $invalidArgs
-    [void](Assert-AttachResult $invalid 'Oversized request ID' 'INVALID_VALUE')
+    [void](Assert-ToolError $invalid 'Oversized request ID' 'INVALID_VALUE')
 
     $staleArgs = $targetArgs.Clone()
     $staleArgs.processStartUtc = $startUtc.AddTicks(1).ToString('O', [System.Globalization.CultureInfo]::InvariantCulture)
     $stale = Invoke-McpRequest 'Attach request for a different process generation' 200 @attach -Headers $FirstHeaders `
         -ToolArguments $staleArgs
-    $staleId = Assert-AttachResult $stale 'Different process generation' 'TARGET_EXITED'
+    $staleId = Assert-ToolError $stale 'Different process generation' 'TARGET_EXITED'
     $ExpectedAudit.Add($staleId, @('TargetExited', $FirstClientId, 'RequestAttach'))
 
     $pending = Invoke-McpRequest 'Attach approval' 200 @attach -Headers $FirstHeaders -ToolArguments $targetArgs -Begin
     $approvalId = Read-AttachPrompt $Instance $FirstClientId $Target.Id $startUtc
     $busy = Invoke-McpRequest 'Concurrent attach request' 200 @attach -Headers $OtherHeaders -ToolArguments $targetArgs
-    $busyId = Assert-AttachResult $busy 'Concurrent attach request' 'CONSENT_BUSY'
+    $busyId = Assert-ToolError $busy 'Concurrent attach request' 'CONSENT_BUSY'
     $ExpectedAudit.Add($busyId, @('ConsentBusy', $OtherClientId, 'RequestAttach'))
     $staleCorrelation = [Guid]::NewGuid().ToString('N')
     Write-McpControlLine $Instance "ATTACH_RESULT1`t$staleCorrelation`tDenied"
@@ -452,11 +499,11 @@ function Test-McpAttachConsent($Instance, [System.Diagnostics.Process]$Target, [
         throw 'An approved request must begin a separate attachment and await its Probe.'
     }
     $launchBusy = Invoke-McpRequest 'Concurrent attach during Probe startup' 200 @attach -Headers $OtherHeaders -ToolArguments $targetArgs
-    $launchBusyId = Assert-AttachResult $launchBusy 'Concurrent attach during Probe startup' 'CONSENT_BUSY'
+    $launchBusyId = Assert-ToolError $launchBusy 'Concurrent attach during Probe startup' 'CONSENT_BUSY'
     $ExpectedAudit.Add($launchBusyId, @('ConsentBusy', $OtherClientId, 'RequestAttach'))
     Write-McpControlLine $Instance "ATTACH_LAUNCHED1`t$approvalId`tUnavailable"
     $unavailable = Complete-McpRequest $pending 'Approved attachment with no Probe' 200
-    [void](Assert-AttachResult $unavailable 'Approved attachment with no Probe' 'INSPECTOR_ERROR' -ExpectedCorrelation $approvalId)
+    [void](Assert-ToolError $unavailable 'Approved attachment with no Probe' 'INSPECTOR_ERROR' -ExpectedCorrelation $approvalId)
     Assert-AttachCancellation $Instance $approvalId
     $ExpectedAudit.Add($approvalId, @('InspectorError', $FirstClientId, 'RequestAttach'))
 
@@ -466,14 +513,14 @@ function Test-McpAttachConsent($Instance, [System.Diagnostics.Process]$Target, [
     $denialId = Read-AttachPrompt $Instance $OtherClientId $Target.Id $startUtc
     Write-McpControlLine $Instance "ATTACH_RESULT1`t$denialId`tDenied"
     $denied = Complete-McpRequest $pending 'Attach denial' 200
-    [void](Assert-AttachResult $denied 'Attach denial' 'PERMISSION_DENIED' -ExpectedCorrelation $denialId)
+    [void](Assert-ToolError $denied 'Attach denial' 'PERMISSION_DENIED' -ExpectedCorrelation $denialId)
     $ExpectedAudit.Add($denialId, @('Denied', $OtherClientId, 'RequestAttach'))
     Write-Host 'PASS MCP Host binds approval to the exact WPF target and refuses a session when the Probe cannot start'
 
     $pending = Invoke-McpRequest 'Unanswered attach request' 200 @attach -Headers $OtherHeaders -ToolArguments $targetArgs -Begin
     $expiredId = Read-AttachPrompt $Instance $OtherClientId $Target.Id $startUtc
     $expired = Complete-McpRequest $pending 'Unanswered attach request' 200
-    [void](Assert-AttachResult $expired 'Unanswered attach request' 'TIMEOUT' -ExpectedCorrelation $expiredId)
+    [void](Assert-ToolError $expired 'Unanswered attach request' 'TIMEOUT' -ExpectedCorrelation $expiredId)
     Assert-AttachCancellation $Instance $expiredId
     $ExpectedAudit.Add($expiredId, @('TimedOut', $OtherClientId, 'RequestAttach'))
     Write-Host 'PASS MCP Host expires an unanswered approval and withdraws the prompt'
@@ -500,7 +547,7 @@ function Test-McpAttachConsent($Instance, [System.Diagnostics.Process]$Target, [
     $revokedId = Read-AttachPrompt $Instance $FirstClientId $Target.Id $startUtc
     Assert-McpClientCommand $Instance "REMOVE1`t$FirstClientId" $FirstClientId 'Removed'
     $revoked = Complete-McpRequest $pending 'Revoke pending attach' 200
-    [void](Assert-AttachResult $revoked 'Revoke pending attach' 'CLIENT_DISCONNECTED' -ExpectedCorrelation $revokedId)
+    [void](Assert-ToolError $revoked 'Revoke pending attach' 'CLIENT_DISCONNECTED' -ExpectedCorrelation $revokedId)
     Assert-AttachCancellation $Instance $revokedId
     $ExpectedAudit.Add($revokedId, @('Cancelled', $FirstClientId, 'RequestAttach'))
     Write-McpControlLine $Instance "ATTACH_RESULT1`t$revokedId`tApproved"
@@ -634,12 +681,14 @@ try {
         $discovery['result']['capabilities']['tools'] -isnot [System.Collections.IDictionary]) {
         throw 'Discovery did not expose the expected protocol, host identity and tools capability.'
     }
-    $toolList = Invoke-McpRequest 'Discovery and explicit approval tool catalog' 200 -RpcMethod 'tools/list' -Headers $authorization
+    $toolList = Invoke-McpRequest 'MCP tool catalog' 200 -RpcMethod 'tools/list' -Headers $authorization
     $tools = @($toolList['result']['tools'])
     $listTool = @($tools | Where-Object { $_['name'] -ceq 'list_processes' })
     $attachTool = @($tools | Where-Object { $_['name'] -ceq 'request_attach' })
-    if ($toolList['id'] -ne 1 -or $tools.Count -ne 2 -or $listTool.Count -ne 1 -or $attachTool.Count -ne 1) {
-        throw 'The MCP Host must register list_processes and request_attach.'
+    $treeTool = @($tools | Where-Object { $_['name'] -ceq 'get_visual_tree' })
+    if ($toolList['id'] -ne 1 -or $tools.Count -ne 3 -or $listTool.Count -ne 1 -or
+        $attachTool.Count -ne 1 -or $treeTool.Count -ne 1) {
+        throw 'The MCP Host must register list_processes, request_attach and get_visual_tree.'
     }
     $tool = $listTool[0]
     $annotations = $tool['annotations']
@@ -663,7 +712,30 @@ try {
         @($attachInput['required']).Count -ne 3 -or @($attachFields | Where-Object { $attachInput['required'] -cnotcontains $_ }).Count -ne 0) {
         throw 'The attach approval tool did not require the exact target and request fields.'
     }
-    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes discovery and explicit attach approval'
+    $treeAnnotations = $treeTool[0]['annotations']
+    if ($treeAnnotations['readOnlyHint'] -ne $true -or $treeAnnotations['destructiveHint'] -ne $false -or
+        $treeAnnotations['openWorldHint'] -ne $false -or $treeAnnotations['idempotentHint'] -ne $false) {
+        throw 'The visual tree tool did not advertise its read-only, local annotations.'
+    }
+    $treeInput = $treeTool[0]['inputSchema']
+    $treeProperties = $treeInput['properties']
+    $treeRequired = @('attachmentId', 'depth', 'pageSize')
+    Assert-ObjectFields $treeProperties ($treeRequired + @('root', 'cursor')) 'The visual tree tool input schema'
+    if ($treeInput['type'] -cne 'object' -or $treeInput['additionalProperties'] -ne $false -or
+        @($treeInput['required']).Count -ne 3 -or @($treeRequired | Where-Object { $treeInput['required'] -cnotcontains $_ }).Count -ne 0 -or
+        $treeProperties['attachmentId']['type'] -cne 'string' -or
+        $treeProperties['depth']['type'] -cne 'integer' -or $treeProperties['depth']['minimum'] -ne 0 -or $treeProperties['depth']['maximum'] -ne 6 -or
+        $treeProperties['pageSize']['type'] -cne 'integer' -or $treeProperties['pageSize']['minimum'] -ne 1 -or $treeProperties['pageSize']['maximum'] -ne 250) {
+        throw 'The visual tree tool did not advertise the expected input constraints.'
+    }
+    foreach ($field in @(@{ Name = 'root'; MaxLength = 128 }, @{ Name = 'cursor'; MaxLength = 256 })) {
+        $shape = $treeProperties[$field.Name]
+        if (@($shape['type']).Count -ne 2 -or $shape['type'] -cnotcontains 'string' -or $shape['type'] -cnotcontains 'null' -or
+            $shape['minLength'] -ne 1 -or $shape['maxLength'] -ne $field.MaxLength) {
+            throw "The visual tree tool did not advertise a bounded nullable $($field.Name)."
+        }
+    }
+    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes discovery, explicit attach approval and read-only visual trees'
 
     $successId = ''
     $invalidId = ''
@@ -770,7 +842,8 @@ try {
     $privateValues += $replacementToken
     Assert-McpClientCommand $instance "ADD1`t$secondClientId`t$replacementToken" $secondClientId 'Added'
     Invoke-McpRequest 'Previous active credential after registering a replacement' 401 -Headers $secondAuthorization
-    [void](Invoke-McpRequest 'New credential after restart' 200 -Headers @{ Authorization = "Bearer $replacementToken" })
+    $replacementAuthorization = @{ Authorization = "Bearer $replacementToken" }
+    [void](Invoke-McpRequest 'New credential after restart' 200 -Headers $replacementAuthorization)
 
     $restartAudit = @{}
     if ($WpfFixturePath) {
@@ -794,7 +867,6 @@ try {
 
         $privateRequestId = 'audit-attach-' + [Guid]::NewGuid().ToString('N')
         $privateValues += $privateRequestId
-        $replacementAuthorization = @{ Authorization = "Bearer $replacementToken" }
         Test-McpAttachConsent $instance $firstFixture $clientId $reissuedAuthorization $secondClientId `
             $replacementAuthorization $privateRequestId $restartAudit
 
@@ -813,16 +885,22 @@ try {
         $secondFixture = $null
         Write-McpControlLine $instance "ATTACH_RESULT1`t$targetExitId`tApproved"
         $exited = Complete-McpRequest $targetExit 'Target exits before approval' 200
-        [void](Assert-AttachResult $exited 'Target exits before approval' 'TARGET_EXITED' -ExpectedCorrelation $targetExitId)
+        [void](Assert-ToolError $exited 'Target exits before approval' 'TARGET_EXITED' -ExpectedCorrelation $targetExitId)
         Assert-AttachCancellation $instance $targetExitId
         $restartAudit.Add($targetExitId, @('TargetExited', $secondClientId, 'RequestAttach'))
         Write-Host 'PASS MCP Host cancels an approval when its WPF process exits before launch'
     }
 
+    $treeAttachment = [Guid]::NewGuid().ToString('D')
+    $treeRoot = 'audit-tree-root-' + [Guid]::NewGuid().ToString('N')
+    $treeCursor = 'audit-tree-cursor-' + [Guid]::NewGuid().ToString('N')
+    $privateValues += @($treeAttachment, $treeRoot, $treeCursor)
+    Test-VisualTreeRead $replacementAuthorization $secondClientId $restartAudit $treeAttachment $treeRoot $treeCursor
     $instance.Process.StandardInput.Close()
     Assert-McpHostExited $instance $privateValues
     if ($instance.Process.ExitCode -ne 0) { throw 'Restarted MCP Host did not stop cleanly after stdin closed.' }
     Assert-McpAudit $instance $restartAudit
+    Write-Host 'PASS get_visual_tree requires a live attachment, rejects invalid input, and correlates redacted audit'
     Write-Host 'PASS MCP Host invalidates every prior credential after restart'
 } finally {
     if ($null -ne $secondFixture) { Remove-SmokeProcess $secondFixture }
