@@ -147,6 +147,7 @@ internal static partial class McpDashboardSmoke
                 var attachedId = VerifyConsentWindow(approvePrompt, client, target, approveCallerId);
                 Click(Find<Button>(approvePrompt, "McpAttachApproveButton"));
                 var attachmentId = VerifyAttachedProbe(ReadConsentResult(attached), targetId, targetStart, attachedId, expectedCapabilities);
+                Console.WriteLine("MCP packaged smoke: authenticated attachment ready.");
                 VerifyConsentAudit(audit, client, attachedId, "Mcp.Audit.Attached");
                 WaitFor(() => HasPackagedInspector(targetId, targetTitle)
                               && chooser.WindowInfos.CurrentItem is WindowInfo current && current.OwningProcessId == targetId
@@ -183,6 +184,7 @@ internal static partial class McpDashboardSmoke
                 if (propertiesAvailable)
                 {
                     WaitForMcpRateLimitRefill();
+                    Console.WriteLine("MCP packaged smoke: testing the default read-only policy.");
                     VerifyReadOnlyPropertyWrites(chooser, audit, client, otherClient, attachmentId, rootHandle);
                     WaitForMcpRateLimitRefill();
                     VerifyWriteRequestConsent(chooser, dashboard, endpoint, target, client, otherClient, attachmentId, root);

@@ -24,6 +24,7 @@ internal static partial class McpDashboardSmoke
         var before = ReadFixtureOpacity(owner, attachmentId, rootHandle);
         Require(toggle.IsChecked == false, "write requests start disabled");
         SetWriteRequests(toggle, enabled: true);
+        Console.WriteLine("MCP packaged smoke: write review mode enabled.");
         VerifyUnverifiedClientPolicy(chooser, dashboard, endpoint, target, owner, attachmentId, rootHandle);
 
         var foreign = ReadCallWithoutPrompt(() => otherClient.SendSetProperty(BuildOpacityWrite(attachmentId, rootHandle, Guid.NewGuid())));
@@ -32,6 +33,7 @@ internal static partial class McpDashboardSmoke
 
         var pending = BeginWriteReview(owner, attachmentId, rootHandle, out var callerId);
         var prompt = WaitForWriteConsent(chooser, pending);
+        Console.WriteLine("MCP packaged smoke: write review visible.");
         var requestId = VerifyWriteConsentWindow(prompt, owner, target, attachmentId, root, callerId);
         var overlappingWrite = ReadConsentResult(BeginWriteReview(owner, attachmentId, rootHandle, out _, proposedValue: 0.5));
         RequireProbeReadError(overlappingWrite, "CONSENT_BUSY", null, out var busyWriteId);
@@ -45,6 +47,7 @@ internal static partial class McpDashboardSmoke
         Click(Find<Button>(prompt, "McpWriteDenyButton"));
         VerifyWriteConsentError(pending, "PERMISSION_DENIED", requestId);
         VerifyProbeReadAudit(audit, owner, requestId, writeAction, "Mcp.Audit.Denied");
+        Console.WriteLine("MCP packaged smoke: write review denied with competing requests checked.");
 
         var closingCallerId = Guid.NewGuid();
         var closingArguments = BuildPropertyWrite(attachmentId, rootHandle, closingCallerId, "Tag", "string", "审批\n\t拒绝");
@@ -56,6 +59,7 @@ internal static partial class McpDashboardSmoke
         closingPrompt.Dispatcher.Invoke(closingPrompt.Close);
         VerifyWriteConsentError(closing, "PERMISSION_DENIED", closingId);
         VerifyProbeReadAudit(audit, owner, closingId, writeAction, "Mcp.Audit.Denied");
+        Console.WriteLine("MCP packaged smoke: string review dismissed.");
 
         var cancelling = BeginWriteReview(owner, attachmentId, rootHandle, out var cancellingCallerId);
         var cancellingPrompt = WaitForWriteConsent(chooser, cancelling);
@@ -64,6 +68,7 @@ internal static partial class McpDashboardSmoke
         VerifyWriteConsentError(cancelling, "CANCELLED", cancellingId);
         VerifyProbeReadAudit(audit, owner, cancellingId, writeAction, "Mcp.Audit.Cancelled");
         WaitFor(() => FindWriteConsent(chooser) is null, "disabling write requests closes the pending review");
+        Console.WriteLine("MCP packaged smoke: disabling mode cancelled the pending review.");
 
         var readOnlyAgain = ReadCallWithoutPrompt(() => owner.SendSetProperty(BuildOpacityWrite(attachmentId, rootHandle, Guid.NewGuid())));
         RequireProbeReadError(readOnlyAgain, "PERMISSION_DENIED", null, out var readOnlyId);
