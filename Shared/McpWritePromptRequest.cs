@@ -12,7 +12,8 @@ internal sealed class McpWritePromptRequest
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public McpWritePromptRequest(Guid requestId, Guid clientId, Guid attachmentId, int processId, long processCreationTime,
-        string elementHandle, string elementType, string? elementName, string property, string valueType, string valuePreview, string mode)
+        string elementHandle, string elementType, string? elementName, string property, string valueType, string valuePreview, string mode,
+        string? beforePreview = null)
     {
         this.RequestId = requestId;
         this.ClientId = clientId;
@@ -26,6 +27,7 @@ internal sealed class McpWritePromptRequest
         this.ValueType = valueType;
         this.ValuePreview = valuePreview;
         this.Mode = mode;
+        this.BeforePreview = beforePreview;
     }
 
     public Guid RequestId { get; }
@@ -52,12 +54,17 @@ internal sealed class McpWritePromptRequest
 
     public string Mode { get; }
 
+    public string? BeforePreview { get; }
+
     public string ToWireLine()
-        => string.Join("\t", PromptPrefix, this.RequestId.ToString("N"), this.ClientId.ToString("N"),
+    {
+        var line = string.Join("\t", PromptPrefix, this.RequestId.ToString("N"), this.ClientId.ToString("N"),
             this.AttachmentId.ToString("N"), this.ProcessId.ToString(CultureInfo.InvariantCulture),
             this.ProcessCreationTime.ToString(CultureInfo.InvariantCulture), this.ElementHandle,
             Pack(this.ElementType), Pack(this.ElementName ?? string.Empty), this.Property, this.ValueType,
             Pack(this.ValuePreview), this.Mode);
+        return this.BeforePreview is { } before ? line + "\t" + Pack(before) : line;
+    }
 
     public static McpWritePromptRequest? Parse(string line)
     {
@@ -67,7 +74,7 @@ internal sealed class McpWritePromptRequest
         }
 
         var fields = line.Split('\t');
-        if (fields.Length != 13
+        if (fields.Length is not (13 or 14)
             || !McpHostControl.TryParseId(fields[1], out var requestId)
             || !McpHostControl.TryParseId(fields[2], out var clientId)
             || !McpHostControl.TryParseId(fields[3], out var attachmentId)
@@ -86,8 +93,18 @@ internal sealed class McpWritePromptRequest
             return null;
         }
 
+        var beforePreview = string.Empty;
+        if (fields.Length == 14
+            && (elementType != "System.Windows.Controls.Button" || fields[9] != "Content"
+                || fields[10] != "string" || fields[12] != "preserve_binding"
+                || !TryUnpack(fields[13], McpWriteControl.MaximumValuePreviewLength, out beforePreview) || beforePreview.Length == 0))
+        {
+            return null;
+        }
+
         return new McpWritePromptRequest(requestId, clientId, attachmentId, pid, created, fields[6],
-            elementType, elementName.Length == 0 ? null : elementName, fields[9], fields[10], valuePreview, fields[12]);
+            elementType, elementName.Length == 0 ? null : elementName, fields[9], fields[10], valuePreview, fields[12],
+            beforePreview.Length > 0 ? beforePreview : null);
     }
 
     // Base64 keeps reviewed values and element labels from introducing control delimiters.

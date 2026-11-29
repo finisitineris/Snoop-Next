@@ -83,14 +83,15 @@ internal static partial class McpDashboardSmoke
         => BuildPropertyWrite(attachmentId, elementHandle, callerId, "Opacity", "double", proposedValue);
 
     private static string BuildPropertyWrite(
-        Guid attachmentId, string elementHandle, Guid callerId, string property, string valueType, object proposedValue)
+        Guid attachmentId, string elementHandle, Guid callerId, string property, string valueType, object proposedValue,
+        string mode = "overwrite_local")
         => new JavaScriptSerializer().Serialize(new
         {
             attachmentId = attachmentId.ToString("D"),
             elementHandle,
             property,
             value = new { type = valueType, value = proposedValue },
-            mode = "overwrite_local",
+            mode,
             requestId = callerId.ToString("N"),
         });
 
@@ -98,8 +99,8 @@ internal static partial class McpDashboardSmoke
     {
         var windows = Application.Current.Windows.Cast<Window>().Where(window => window.IsVisible).ToArray();
         var response = Task.Run(send);
-        WaitFor(() => response.IsCompleted || HasNewVisibleWindow(), "the MCP policy rejection");
-        Require(!HasNewVisibleWindow(), "a denied MCP request never opens a permission prompt");
+        WaitFor(() => response.IsCompleted || HasNewVisibleWindow(), "the MCP response without another permission prompt");
+        Require(!HasNewVisibleWindow(), "the MCP request never opens a permission prompt");
         return response.GetAwaiter().GetResult();
 
         bool HasNewVisibleWindow()

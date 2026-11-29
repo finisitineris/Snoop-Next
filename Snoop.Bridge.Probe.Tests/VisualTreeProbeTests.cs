@@ -20,6 +20,127 @@ using Snoop.Bridge.Contracts;
 public sealed class VisualTreeProbeTests
 {
     [Test]
+    public async Task ButtonContentPreflightDoesNotWriteAndApplyRecordsAReversibleEditOnTheOwner()
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var (root, button) = target.Invoke(() =>
+        {
+            var container = new Grid();
+            var element = new Button { Name = "SaveButton", Content = "Save" };
+            container.Children.Add(element);
+            return (container, element);
+        });
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, root));
+        var handle = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 1)))).Items.Single(node => node.Name == "SaveButton").Handle;
+        Action? undo = null;
+        var frame = ContentFrame(attachment, handle, "Done", "Save");
+        var unprepared = await Finish(probe.ChangeButtonContentAsync(frame, () => true, Apply));
+        Assert.That(unprepared.ErrorCode, Is.EqualTo(BridgeErrorCodes.TargetChanged));
+        var preflight = await Finish(probe.ChangeButtonContentAsync(ContentFrame(attachment, handle, "Done"), () => true, Apply));
+        var prepared = preflight.Change;
+        Assert.That(preflight.ErrorCode, Is.Null);
+        Assert.That(prepared?.Before, Is.EqualTo("Save"));
+        Assert.That(prepared?.After, Is.EqualTo("Save"));
+        Assert.That(prepared?.CanUndo, Is.False);
+        Assert.That(undo, Is.Null);
+        Assert.That(target.Invoke(() => button.Content), Is.EqualTo("Save"));
+
+        var foreignId = await Finish(probe.ChangeButtonContentAsync(
+            ContentFrame(attachment, handle, "Done", "Save", requestId: "edit-2"), () => true, Apply));
+        Assert.That(foreignId.ErrorCode, Is.EqualTo(BridgeErrorCodes.TargetChanged));
+        var otherContent = await Finish(probe.ChangeButtonContentAsync(
+            ContentFrame(attachment, handle, "Other", "Save"), () => true, Apply));
+        Assert.That(otherContent.ErrorCode, Is.EqualTo(BridgeErrorCodes.TargetChanged));
+
+        var applied = await Finish(probe.ChangeButtonContentAsync(frame, () => true, Apply));
+        Assert.That(applied.ErrorCode, Is.Null);
+        Assert.That(applied.Change?.After, Is.EqualTo("Done"));
+        Assert.That(applied.Change?.CanUndo, Is.True);
+        Assert.That(target.Invoke(() => button.Content), Is.EqualTo("Done"));
+        Assert.That(undo, Is.Not.Null);
+        target.Invoke(undo!);
+        Assert.That(target.Invoke(() => button.Content), Is.EqualTo("Save"));
+        var replay = await Finish(probe.ChangeButtonContentAsync(frame, () => true, Apply));
+        Assert.That(replay.ErrorCode, Is.EqualTo(BridgeErrorCodes.TargetChanged));
+        Assert.That(target.Invoke(() => button.Content), Is.EqualTo("Save"));
+
+        bool Apply(Button element, string before, string after, CancellationToken token, DateTimeOffset deadline)
+        {
+            Assert.That(element, Is.SameAs(button));
+            Assert.That(element.Dispatcher.CheckAccess(), Is.True);
+            Assert.That(token.IsCancellationRequested, Is.False);
+            Assert.That(deadline, Is.GreaterThan(DateTimeOffset.UtcNow));
+            element.SetValue(ContentControl.ContentProperty, after);
+            undo = () => element.SetValue(ContentControl.ContentProperty, before);
+            return true;
+        }
+    }
+
+    [Test]
+    public async Task ButtonContentApplyRefusesDivergenceBindingAndAnUnavailableHistory()
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var button = target.Invoke(() => new Button { Content = "Save" });
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, button));
+        var handle = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 0)))).Items.Single().Handle;
+        var applyCount = 0;
+        var frame = ContentFrame(attachment, handle, "Done", "Save");
+        var preparation = ContentFrame(attachment, handle, "Done");
+        Assert.That((await Finish(probe.ChangeButtonContentAsync(preparation, () => true, Apply))).ErrorCode, Is.Null);
+        var unavailable = await Finish(probe.ChangeButtonContentAsync(frame, () => false, Apply));
+        Assert.That(unavailable.ErrorCode, Is.EqualTo(BridgeErrorCodes.ReadOnlyProperty));
+
+        Assert.That((await Finish(probe.ChangeButtonContentAsync(preparation, () => true, Apply))).ErrorCode, Is.Null);
+        target.Invoke(() => button.Content = "App changed this");
+        var diverged = await Finish(probe.ChangeButtonContentAsync(frame, () => true, Apply));
+        Assert.That(diverged.ErrorCode, Is.EqualTo(BridgeErrorCodes.TargetChanged));
+        Assert.That(target.Invoke(() => button.Content), Is.EqualTo("App changed this"));
+
+        target.Invoke(() => button.Content = "Save");
+        Assert.That((await Finish(probe.ChangeButtonContentAsync(preparation, () => true, Apply))).ErrorCode, Is.Null);
+        target.Invoke(() => BindingOperations.SetBinding(button, ContentControl.ContentProperty, new Binding { Source = "Save" }));
+        var bound = await Finish(probe.ChangeButtonContentAsync(frame, () => true, Apply));
+        Assert.That(bound.ErrorCode, Is.EqualTo(BridgeErrorCodes.ReadOnlyProperty));
+        Assert.That(target.Invoke(() => BindingOperations.IsDataBound(button, ContentControl.ContentProperty)), Is.True);
+        Assert.That(target.Invoke(() => button.Content), Is.EqualTo("Save"));
+        Assert.That(applyCount, Is.Zero);
+
+        bool Apply(Button element, string before, string after, CancellationToken token, DateTimeOffset deadline)
+        {
+            applyCount++;
+            return true;
+        }
+    }
+
+    [Test]
+    public async Task ButtonContentApplyRefusesAHandleThatHasLeftTheApprovedTree()
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var (root, button) = target.Invoke(() =>
+        {
+            var container = new Grid();
+            var element = new Button { Name = "SaveButton", Content = "Save" };
+            container.Children.Add(element);
+            return (container, element);
+        });
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, root));
+        var handle = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 1)))).Items.Single(node => node.Name == "SaveButton").Handle;
+        var prepared = await Finish(probe.ChangeButtonContentAsync(ContentFrame(attachment, handle, "Done"), () => true, Apply));
+        Assert.That(prepared.ErrorCode, Is.Null);
+        target.Invoke(() => root.Children.Remove(button));
+
+        var result = await Finish(probe.ChangeButtonContentAsync(ContentFrame(attachment, handle, "Done", "Save"), () => true, Apply));
+        Assert.That(result.ErrorCode, Is.EqualTo(BridgeErrorCodes.StaleHandle));
+        Assert.That(target.Invoke(() => button.Content), Is.EqualTo("Save"));
+
+        static bool Apply(Button element, string before, string after, CancellationToken token, DateTimeOffset deadline)
+            => throw new InvalidOperationException("A stale handle reached the edit callback.");
+    }
+
+    [Test]
     public async Task ReadFromAnotherThreadTraversesTheOwnersVisualTreeInPreorder()
     {
         using var target = new DispatcherThread();
@@ -726,6 +847,10 @@ public sealed class VisualTreeProbeTests
 
     private static byte[] InspectFrame(Guid attachment, string handle)
         => ElementInspectRequestCodec.Encode(new ElementInspectRequest("inspect-1", attachment, DateTimeOffset.UtcNow.AddSeconds(20), handle));
+
+    private static byte[] ContentFrame(Guid attachment, string handle, string newContent, string? expectedBefore = null, string requestId = "edit-1")
+        => ButtonContentRequestCodec.Encode(new ButtonContentRequest(requestId, attachment, DateTimeOffset.UtcNow.AddSeconds(5),
+            handle, newContent, expectedBefore));
 
     private static byte[] PropertiesFrame(Guid attachment, string handle, string? filter = null, int pageSize = 16)
         => PropertiesReadRequestCodec.Encode(new PropertiesReadRequest("properties-1", attachment,

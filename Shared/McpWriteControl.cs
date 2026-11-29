@@ -9,6 +9,7 @@ internal enum McpWriteDecision
     Cancelled,
     Unavailable,
     TargetExited,
+    ApprovedOnce,
 }
 
 internal static class McpWriteControl

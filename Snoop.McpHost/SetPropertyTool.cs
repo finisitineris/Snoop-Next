@@ -11,9 +11,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Snoop.Bridge.Contracts;
 
 internal sealed record McpPropertyWriteRequest(
-    Guid AttachmentId, string ElementHandle, string Property, string ValueType, string ValuePreview, string Mode);
+    Guid AttachmentId, string ElementHandle, string Property, string ValueType, string ValuePreview, string Mode,
+    string CallerRequestId, string? StringValue);
 
 internal sealed class SetPropertyTool
 {
@@ -22,7 +24,7 @@ internal sealed class SetPropertyTool
     public static readonly Tool Definition = new()
     {
         Name = Name,
-        Description = "Request local review of a WPF property write. Read-only mode denies the request immediately.",
+        Description = "Request local review of a WPF property write. The Launcher can approve supported button text edits once.",
         InputSchema = JsonSerializer.Deserialize<JsonElement>(
             @"{""type"":""object"",""additionalProperties"":false,
                ""required"":[""attachmentId"",""elementHandle"",""property"",""value"",""mode"",""requestId""],
@@ -87,7 +89,21 @@ internal sealed class SetPropertyTool
                 McpAuditOutcome.InvalidValue);
         }
 
-        var code = await this.consent.RequestWriteAsync(requestId, clientId, principal, request, cancellationToken);
+        var result = await this.consent.RequestWriteAsync(requestId, clientId, principal, request, cancellationToken);
+        if (result.Data is ButtonContentChange change)
+        {
+            this.audit.Record(McpAuditAction.SetProperty, McpAuditOutcome.Succeeded, requestId, clientId);
+            return McpToolResult.Create(requestId, new
+            {
+                change.Before,
+                change.After,
+                valueSource = "Local",
+                bindingPreserved = true,
+                change.CanUndo,
+            }, error: null, request.AttachmentId);
+        }
+
+        var code = result.ErrorCode ?? BridgeErrorCodes.InspectorError;
         var (message, auditOutcome, retryable) = code switch
         {
             "PERMISSION_DENIED" => ("The property write request was denied.", McpAuditOutcome.Denied, false),
@@ -96,14 +112,19 @@ internal sealed class SetPropertyTool
             "TARGET_NOT_ATTACHED" => ("The attachment is unavailable to this client.", McpAuditOutcome.TargetNotAttached, false),
             "TARGET_EXITED" => ("The approved WPF target is no longer available.", McpAuditOutcome.TargetExited, false),
             "STALE_HANDLE" => ("The element handle is no longer available.", McpAuditOutcome.StaleHandle, false),
-            "NOT_SUPPORTED" => ("The Probe cannot verify elements for property review.", McpAuditOutcome.InspectorError, false),
+            "NOT_SUPPORTED" => ("The Probe cannot perform the requested property operation.", McpAuditOutcome.InspectorError, false),
+            BridgeErrorCodes.ReadOnlyProperty => ("The button no longer has writable local text.", McpAuditOutcome.Denied, false),
+            BridgeErrorCodes.TargetChanged => ("The current button text differs from the value shown for approval.", McpAuditOutcome.TargetChanged, false),
+            BridgeErrorCodes.InvalidValue => ("The property value does not match the operation or the original request.", McpAuditOutcome.InvalidValue, false),
             "CANCELLED" => ("The property write request was cancelled.", McpAuditOutcome.Cancelled, false),
             "TIMEOUT" => ("Property review timed out.", McpAuditOutcome.TimedOut, true),
-            "RATE_LIMITED" => ("The Probe cannot accept another request right now.", McpAuditOutcome.RateLimited, true),
-            _ => ("The property write request could not be reviewed.", McpAuditOutcome.InspectorError, true),
+            "RATE_LIMITED" => ("The property write could not be accepted within the current limits.", McpAuditOutcome.RateLimited, false),
+            _ => ("The property write result could not be confirmed.", McpAuditOutcome.InspectorError, false),
         };
         return this.Error(requestId, clientId, code, message, auditOutcome, retryable);
     }
+
+    internal static string FormatStringPreview(string text) => JsonSerializer.Serialize(text, PreviewJson);
 
     private static McpPropertyWriteRequest? ReadArguments(IDictionary<string, JsonElement>? arguments)
     {
@@ -114,7 +135,7 @@ internal sealed class SetPropertyTool
             || ReadText(arguments, "elementHandle") is not { } elementHandle || !McpWriteControl.IsToken(elementHandle)
             || ReadText(arguments, "property") is not { } property || !McpWriteControl.IsToken(property, allowDot: true)
             || ReadText(arguments, "mode") is not { } mode || !McpWriteControl.IsWriteMode(mode)
-            || !McpWriteControl.IsToken(ReadText(arguments, "requestId"), allowDot: true)
+            || ReadText(arguments, "requestId") is not { } callerRequestId || !McpWriteControl.IsToken(callerRequestId, allowDot: true)
             || !arguments.TryGetValue("value", out var typedValue) || typedValue.ValueKind != JsonValueKind.Object
             || typedValue.EnumerateObject().Count() != 2
             || !typedValue.TryGetProperty("type", out var type) || type.ValueKind != JsonValueKind.String
@@ -125,7 +146,8 @@ internal sealed class SetPropertyTool
             return null;
         }
 
-        return new McpPropertyWriteRequest(attachmentId, elementHandle, property, valueType, preview, mode);
+        return new McpPropertyWriteRequest(attachmentId, elementHandle, property, valueType, preview, mode,
+            callerRequestId, valueType == "string" ? value.GetString() : null);
     }
 
     private static string? ReadText(IDictionary<string, JsonElement> arguments, string name)
@@ -136,7 +158,7 @@ internal sealed class SetPropertyTool
         {
             "string" when value.ValueKind == JsonValueKind.String
                           && value.GetString() is { Length: <= McpWriteControl.MaximumStringValueLength } text
-                => JsonSerializer.Serialize(text, PreviewJson),
+                => FormatStringPreview(text),
             "double" when value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var number) && double.IsFinite(number)
                 => number.ToString("R", CultureInfo.InvariantCulture),
             "boolean" when value.ValueKind is JsonValueKind.True or JsonValueKind.False => value.GetRawText(),

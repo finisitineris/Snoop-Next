@@ -51,7 +51,7 @@ internal sealed partial class McpAttachConsent
         }
     }
 
-    public async Task<string> RequestWriteAsync(
+    public async Task<McpProbeReadResult> RequestWriteAsync(
         Guid requestId, Guid clientId, ClaimsPrincipal principal, McpPropertyWriteRequest request, CancellationToken cancellationToken)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -60,22 +60,27 @@ internal sealed partial class McpAttachConsent
         {
             if (this.GetWriteAvailabilityError(principal, cancellationToken) is { } unavailable)
             {
-                return unavailable;
+                return WriteFailure(unavailable);
             }
 
             if (!this.writeRequestsEnabled)
             {
-                return "PERMISSION_DENIED";
+                return WriteFailure("PERMISSION_DENIED");
             }
 
             if (this.FindProbeUnderGate(principal, request.AttachmentId) is not { } session)
             {
-                return BridgeErrorCodes.TargetNotAttached;
+                return WriteFailure(BridgeErrorCodes.TargetNotAttached);
             }
 
             if (this.HasPendingConsent)
             {
-                return "CONSENT_BUSY";
+                return WriteFailure("CONSENT_BUSY");
+            }
+
+            if (session.FindWriteReplay(request.CallerRequestId) is { } replay)
+            {
+                return replay.Request == request ? replay.Reply : WriteFailure(BridgeErrorCodes.InvalidValue);
             }
 
             current = new PendingWrite(requestId, session, lifetime);
@@ -91,39 +96,106 @@ internal sealed partial class McpAttachConsent
             {
                 if (this.GetPendingWriteError(current, cancellationToken) is { } expired)
                 {
-                    return expired;
+                    return WriteFailure(expired);
+                }
+            }
+
+            if (result.Data is not ElementSummary element)
+            {
+                return WriteFailure(result.ErrorCode ?? BridgeErrorCodes.InspectorError);
+            }
+
+            string? expectedBefore = null;
+            if (element.Type == "System.Windows.Controls.Button" && request.Property == "Content"
+                && request.Mode == "preserve_binding" && request.ValueType == "string" && request.StringValue is { } newContent)
+            {
+                var preflight = new ButtonContentRequest(requestId.ToString("N"), request.AttachmentId,
+                    DateTimeOffset.UtcNow.AddSeconds(5), request.ElementHandle, newContent);
+                var preview = await current.Session.ExchangeButtonContentAsync(preflight, lifetime.Token);
+                if (preview.Data is ButtonContentChange snapshot)
+                {
+                    expectedBefore = snapshot.Before != newContent ? snapshot.Before : null;
+                }
+                else if (preview.ErrorCode is not (BridgeErrorCodes.NotSupported or BridgeErrorCodes.ReadOnlyProperty))
+                {
+                    lock (this.gate)
+                    {
+                        return WriteFailure(this.GetPendingWriteError(current, cancellationToken)
+                            ?? preview.ErrorCode ?? BridgeErrorCodes.InspectorError);
+                    }
+                }
+            }
+
+            lock (this.gate)
+            {
+                if (this.GetPendingWriteError(current, cancellationToken) is { } expired)
+                {
+                    return WriteFailure(expired);
                 }
 
-                if (result.Data is not ElementSummary element)
+                if (expectedBefore is not null && !current.Session.HasWriteReplaySpace)
                 {
-                    return result.ErrorCode ?? BridgeErrorCodes.InspectorError;
+                    return WriteFailure(BridgeErrorCodes.RateLimited);
                 }
 
                 var target = current.Session.TargetProcess;
                 var prompt = new McpWritePromptRequest(requestId, clientId, request.AttachmentId,
                     target.ProcessId, target.CreationTime, element.ElementHandle, element.Type, element.Name,
-                    request.Property, request.ValueType, request.ValuePreview, request.Mode);
+                    request.Property, request.ValueType, request.ValuePreview, request.Mode,
+                    expectedBefore is null ? null : SetPropertyTool.FormatStringPreview(expectedBefore));
                 if (!this.output.TryWrite(prompt.ToWireLine()))
                 {
-                    return BridgeErrorCodes.InspectorError;
+                    return WriteFailure(BridgeErrorCodes.InspectorError);
                 }
 
+                current.ExpectedBefore = expectedBefore;
                 current.PromptStartedAt = Stopwatch.GetTimestamp();
             }
 
             var decision = await current.Decision.Task.WaitAsync(ConsentTimeout, lifetime.Token);
+            Task<McpProbeReadResult> applying;
             lock (this.gate)
             {
-                return this.GetPendingWriteError(current, cancellationToken) ?? GetWriteDecisionError(decision);
+                if (this.GetPendingWriteError(current, cancellationToken) is { } expired)
+                {
+                    return WriteFailure(expired);
+                }
+
+                if (decision != McpWriteDecision.ApprovedOnce || current.ExpectedBefore is not { } before
+                    || request.StringValue is not { } value)
+                {
+                    return WriteFailure(GetWriteDecisionError(decision));
+                }
+
+                var apply = new ButtonContentRequest(requestId.ToString("N"), request.AttachmentId,
+                    DateTimeOffset.UtcNow.AddSeconds(5), request.ElementHandle, value, before);
+                // Consume this approval before dispatch. A lost reply cannot permit a second mutation.
+                current.ApplyStarted = true;
+                current.Session.RememberWriteReply(request, WriteFailure(BridgeErrorCodes.InspectorError));
+                applying = current.Session.ExchangeButtonContentAsync(apply, lifetime.Token);
+            }
+
+            var reply = await applying;
+            if (reply.ErrorCode is BridgeErrorCodes.Timeout or BridgeErrorCodes.Cancelled)
+            {
+                reply = WriteFailure(BridgeErrorCodes.InspectorError);
+            }
+
+            lock (this.gate)
+            {
+                current.Session.RememberWriteReply(request, reply);
+                return ReferenceEquals(this.FindProbeUnderGate(principal, request.AttachmentId), current.Session)
+                    ? reply : WriteFailure(BridgeErrorCodes.InspectorError);
             }
         }
         catch (Exception exception) when (exception is IOException or TimeoutException or OperationCanceledException
-                                           or UnauthorizedAccessException or InvalidOperationException)
+                                           or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
             lock (this.gate)
             {
-                return this.GetPendingWriteError(current, cancellationToken)
-                    ?? (exception is TimeoutException ? BridgeErrorCodes.Timeout : BridgeErrorCodes.InspectorError);
+                return current.ApplyStarted ? WriteFailure(BridgeErrorCodes.InspectorError)
+                    : WriteFailure(this.GetPendingWriteError(current, cancellationToken)
+                        ?? (exception is TimeoutException ? BridgeErrorCodes.Timeout : BridgeErrorCodes.InspectorError));
             }
         }
         finally
@@ -148,10 +220,13 @@ internal sealed partial class McpAttachConsent
                 && Stopwatch.GetElapsedTime(startedAt) < ConsentTimeout
                 && this.GetPendingWriteError(current, CancellationToken.None) is null)
             {
-                current.Decision.TrySetResult(decision);
+                current.Decision.TrySetResult(decision == McpWriteDecision.ApprovedOnce && current.ExpectedBefore is null
+                    ? McpWriteDecision.Denied : decision);
             }
         }
     }
+
+    private static McpProbeReadResult WriteFailure(string errorCode) => new(Data: null, errorCode);
 
     private static string GetWriteDecisionError(McpWriteDecision decision)
         => decision switch
@@ -202,6 +277,10 @@ internal sealed partial class McpAttachConsent
         public CancellationTokenSource Lifetime { get; }
 
         public long? PromptStartedAt { get; set; }
+
+        public string? ExpectedBefore { get; set; }
+
+        public bool ApplyStarted { get; set; }
 
         public TaskCompletionSource<McpWriteDecision> Decision { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }

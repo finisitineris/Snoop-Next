@@ -1018,6 +1018,28 @@ public sealed partial class SnoopUI : INotifyPropertyChanged
         this.SetFilter(string.Empty);
     }
 
+    internal bool CanApplyMcpButtonContent()
+        => this.IsVisible && this.PropertyInspector.PropertyFilter.EditHistory.CanApplyLiteral;
+
+    internal bool TryApplyMcpButtonContent(Button button, string before, string after, CancellationToken cancellationToken,
+        DateTimeOffset deadline)
+    {
+        this.Dispatcher.VerifyAccess();
+        var property = ContentControl.ContentProperty;
+        var filter = this.PropertyInspector.PropertyFilter;
+        if (!this.IsVisible
+            || !filter.EditHistory.TryApplyLiteral(button, property, before, after, filter.WasEdited(button, property),
+                cancellationToken, deadline))
+        {
+            return false;
+        }
+
+        filter.SetEdited(button, property, edited: true);
+        this.PropertyInspector.PropertyGrid.MarkPropertyEditRows(button, property, edited: true);
+        this.HandleEditReplayed(button, property, after, edited: true);
+        return true;
+    }
+
     private void HandleEditReplayed(DependencyObject target, DependencyProperty property, object? value, bool edited)
     {
         var owner = ReferenceEquals(this.CurrentSelection?.Target, target) ? this.CurrentSelection : null;

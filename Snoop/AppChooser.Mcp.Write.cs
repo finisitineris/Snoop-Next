@@ -80,7 +80,18 @@ public partial class AppChooser
         dialog.Closed -= this.HandleMcpWriteDialogClosed;
         if (this.mcpHostController is { } controller)
         {
-            await controller.CompleteWriteConsentAsync(dialog.Request, McpWriteDecision.Denied);
+            var request = dialog.Request;
+            var decision = McpWriteDecision.Denied;
+            if (dialog.ApprovedOnce)
+            {
+                var target = controller.FindWriteTarget(request);
+                using var process = this.CanShowMcpWriteDialog && target is not null
+                    ? OpenMcpAttachTarget(target, request.ProcessId, request.ProcessCreationTime)
+                    : null;
+                decision = process is null ? McpWriteDecision.TargetExited : McpWriteDecision.ApprovedOnce;
+            }
+
+            await controller.CompleteWriteConsentAsync(request, decision);
         }
     }
 

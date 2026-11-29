@@ -182,8 +182,10 @@ public class PropertyFilter : INotifyPropertyChanged
         => (object?)row.DependencyProperty ?? row.Property?.Name;
 
     internal bool WasEdited(PropertyInformation row)
-        => row.Target is { } target && this.editedProperties.TryGetValue(target, out var keys)
-           && GetEditKey(row) is { } key && keys.Contains(key);
+        => row.Target is { } target && GetEditKey(row) is { } key && this.WasEdited(target, key);
+
+    internal bool WasEdited(object target, object key)
+        => this.editedProperties.TryGetValue(target, out var keys) && keys.Contains(key);
 
     internal void SetEdited(PropertyInformation row, bool edited)
     {

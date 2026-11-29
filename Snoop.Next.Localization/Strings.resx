@@ -148,6 +148,9 @@
   <data name="Mcp.Write.Property" xml:space="preserve"><value>Property</value></data>
   <data name="Mcp.Write.ValueType" xml:space="preserve"><value>Value type</value></data>
   <data name="Mcp.Write.Value" xml:space="preserve"><value>Requested value</value></data>
+  <data name="Mcp.Write.BeforeValue" xml:space="preserve"><value>Current value</value></data>
+  <data name="Mcp.Write.ApproveOnce" xml:space="preserve"><value>Allow once</value></data>
+  <data name="Mcp.Write.OnceHint" xml:space="preserve"><value>Allow once applies the displayed change and returns both values to this client. Undo is available in the Inspector.</value></data>
   <data name="Mcp.Write.Mode" xml:space="preserve"><value>Requested mode</value></data>
   <data name="Mcp.Audit.Title" xml:space="preserve"><value>Recent MCP activity</value></data>
   <data name="Mcp.Audit.Empty" xml:space="preserve"><value>No MCP activity yet.</value></data>
@@ -163,6 +166,7 @@
   <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>Invalid input</value></data>
   <data name="Mcp.Audit.StaleCursor" xml:space="preserve"><value>Stale cursor</value></data>
   <data name="Mcp.Audit.StaleHandle" xml:space="preserve"><value>Element handle or cursor unavailable</value></data>
+  <data name="Mcp.Audit.TargetChanged" xml:space="preserve"><value>Target value changed after review</value></data>
   <data name="Mcp.Audit.RateLimited" xml:space="preserve"><value>Rate limited</value></data>
   <data name="Mcp.Audit.InspectorError" xml:space="preserve"><value>Discovery failed</value></data>
   <data name="Mcp.Audit.TreeUnavailable" xml:space="preserve"><value>Visual tree unavailable</value></data>

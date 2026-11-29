@@ -25,9 +25,25 @@ internal partial class McpWriteConsentDialog
         this.McpWriteValueType.Text = request.ValueType;
         this.McpWriteValue.Text = request.ValuePreview;
         this.McpWriteMode.Text = request.Mode;
+        if (request.BeforePreview is { } before)
+        {
+            this.McpWriteBeforeValue.Text = before;
+            this.McpWriteBeforeValue.Visibility = Visibility.Visible;
+            this.McpWriteBeforeValueLabel.Visibility = Visibility.Visible;
+            this.McpWriteOnceHint.Visibility = Visibility.Visible;
+            this.McpWriteApproveOnceButton.Visibility = Visibility.Visible;
+        }
     }
 
     public McpWritePromptRequest Request { get; }
+
+    public bool ApprovedOnce { get; private set; }
+
+    private void HandleApproveOnce(object sender, RoutedEventArgs e)
+    {
+        this.ApprovedOnce = this.Request.BeforePreview is not null;
+        this.Close();
+    }
 
     private void HandleDeny(object sender, RoutedEventArgs e) => this.Close();
 

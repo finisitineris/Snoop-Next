@@ -2,6 +2,7 @@ namespace Snoop.Infrastructure;
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -14,6 +15,8 @@ internal sealed class PropertyEditHistory
     private bool replaying;
 
     internal bool IsClosed { get; private set; }
+
+    internal bool CanApplyLiteral => !this.IsClosed && !this.replaying;
 
     internal void EndSession()
     {
@@ -61,6 +64,53 @@ internal sealed class PropertyEditHistory
     }
 
     internal void Record(PropertyInformation row, object? before, object? after, bool previouslyEdited)
+        => this.Record(row.Target as DependencyObject, row.DependencyProperty, before, after, previouslyEdited);
+
+    internal bool TryApplyLiteral(DependencyObject target, DependencyProperty dp, string before, string after,
+        bool previouslyEdited, CancellationToken cancellationToken, DateTimeOffset deadline)
+    {
+        if (!this.CanApplyLiteral || !Equals(ReadLocalLiteral(target, dp), before) || Equals(before, after))
+        {
+            return false;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (DateTimeOffset.UtcNow >= deadline)
+        {
+            return false;
+        }
+
+        this.replaying = true;
+        try
+        {
+            try
+            {
+                target.SetValue(dp, after);
+            }
+            catch (Exception exception)
+            {
+                LogHelper.WriteWarning($"The inspected target rejected the property edit ({exception.GetType().Name}).");
+                this.Forget(target, dp);
+                return false;
+            }
+
+            if (this.IsClosed || !Equals(ReadLocalLiteral(target, dp), after))
+            {
+                this.Forget(target, dp);
+                return false;
+            }
+
+            this.Record(target, dp, before, after, previouslyEdited);
+            return true;
+        }
+        finally
+        {
+            this.replaying = false;
+            CommandManager.InvalidateRequerySuggested();
+        }
+    }
+
+    private void Record(DependencyObject? target, DependencyProperty? dp, object? before, object? after, bool previouslyEdited)
     {
         if (this.IsClosed)
         {
@@ -68,7 +118,7 @@ internal sealed class PropertyEditHistory
         }
 
         this.future.Clear();
-        if (row.Target is DependencyObject target && row.DependencyProperty is { } dp)
+        if (target is not null && dp is not null)
         {
             // A new edit can encounter outside changes to this same DP before a
             // command requery has had a chance to notice the divergent history.

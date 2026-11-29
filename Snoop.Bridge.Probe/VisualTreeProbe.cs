@@ -4,6 +4,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using System.Windows.Threading;
@@ -95,6 +96,28 @@ public sealed class VisualTreeProbe : IDisposable
         return this.RunReadAsync(now, request.DeadlineUtc,
             (token, stopBy) => this.reader.ReadProperties(request, token, stopBy),
             code => PropertiesReadResult.Failure(request.RequestId, request.AttachmentId, code), cancellationToken);
+    }
+
+    public Task<ButtonContentResult> ChangeButtonContentAsync(
+        byte[]? frame,
+        Func<bool> canRecordEdit,
+        Func<Button, string, string, CancellationToken, DateTimeOffset, bool> applyEdit,
+        CancellationToken cancellationToken = default)
+    {
+        if (Volatile.Read(ref this.disposed))
+        {
+            return Task.FromResult(ButtonContentResult.Failure(null, Guid.Empty, BridgeErrorCodes.TargetNotAttached));
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (!ButtonContentRequestCodec.TryDecode(frame, this.attachmentId, now, out var request, out var decodeError) || request is null)
+        {
+            return Task.FromResult(ButtonContentResult.Failure(null, Guid.Empty, decodeError ?? BridgeErrorCodes.InvalidValue));
+        }
+
+        return this.RunReadAsync(now, request.DeadlineUtc,
+            (token, stopBy) => this.reader.ChangeButtonContent(request, canRecordEdit, applyEdit, token, stopBy),
+            code => ButtonContentResult.Failure(request.RequestId, request.AttachmentId, code), cancellationToken);
     }
 
     public void Dispose()
