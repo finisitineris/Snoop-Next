@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Snoop Inspection Bridge 1.0 element properties request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocolVersion", "requestId", "attachmentId", "operation", "deadlineUtc", "payload"],
+  "properties": {
+    "protocolVersion": { "$ref": "ipc-envelope.schema.json#/properties/protocolVersion" },
+    "requestId": { "$ref": "ipc-envelope.schema.json#/properties/requestId" },
+    "attachmentId": { "$ref": "ipc-envelope.schema.json#/properties/attachmentId" },
+    "operation": { "const": "get_properties" },
+    "deadlineUtc": { "$ref": "ipc-envelope.schema.json#/properties/deadlineUtc" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["elementHandle"],
+      "properties": {
+        "elementHandle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "not": { "pattern": "[^A-Za-z0-9_-]" }
+        },
+        "filter": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 64,
+          "not": { "pattern": "[^A-Za-z0-9_]" }
+        },
+        "pageSize": { "type": "integer", "minimum": 1, "maximum": 32, "default": 16 }
+      }
+    }
+  }
+}

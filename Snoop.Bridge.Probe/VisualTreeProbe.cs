@@ -79,6 +79,24 @@ public sealed class VisualTreeProbe : IDisposable
             code => ElementInspectResult.Failure(request.RequestId, request.AttachmentId, code), cancellationToken);
     }
 
+    public Task<PropertiesReadResult> ReadPropertiesAsync(byte[]? frame, CancellationToken cancellationToken = default)
+    {
+        if (Volatile.Read(ref this.disposed))
+        {
+            return Task.FromResult(PropertiesReadResult.Failure(null, Guid.Empty, BridgeErrorCodes.TargetNotAttached));
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (!PropertiesReadRequestCodec.TryDecode(frame, this.attachmentId, now, out var request, out var decodeError) || request is null)
+        {
+            return Task.FromResult(PropertiesReadResult.Failure(null, Guid.Empty, decodeError ?? BridgeErrorCodes.InvalidValue));
+        }
+
+        return this.RunReadAsync(now, request.DeadlineUtc,
+            (token, stopBy) => this.reader.ReadProperties(request, token, stopBy),
+            code => PropertiesReadResult.Failure(request.RequestId, request.AttachmentId, code), cancellationToken);
+    }
+
     public void Dispose()
     {
         lock (this.gate)

@@ -3,11 +3,15 @@ namespace Snoop.Bridge.Probe.Tests;
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 using NUnit.Framework;
 using Snoop.Bridge.Contracts;
@@ -251,7 +255,7 @@ public sealed class VisualTreeProbeTests
     }
 
     [Test]
-    public async Task InspectionAcceptsEveryHandleIssuedAtTheSubtreeDepthLimit()
+    public async Task ElementReadsAcceptEveryHandleIssuedAtTheSubtreeDepthLimit()
     {
         using var target = new DispatcherThread();
         var attachment = Guid.NewGuid();
@@ -295,7 +299,204 @@ public sealed class VisualTreeProbeTests
 
         AssertFailure(await Finish(probe.ReadAsync(Frame(attachment, depth: 0, root: edge.Items[1].Handle))),
             BridgeErrorCodes.StaleHandle);
+        var properties = PropertiesPage(await Finish(probe.ReadPropertiesAsync(PropertiesFrame(attachment, edge.Items.Last().Handle))));
+        Assert.That(properties.ElementHandle, Is.EqualTo(edge.Items.Last().Handle));
+        Assert.That(properties.Items, Is.Empty, "ContainerVisual has none of the supported WPF element properties.");
+        Assert.That(properties.Partial, Is.False);
         GC.KeepAlive(root);
+    }
+
+    [Test]
+    public async Task PropertyReadUsesOrdinalFilteringAndReturnsOnlyTheBoundedAllowlist()
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var root = target.Invoke(() => new Border { Height = 21 });
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, root));
+        var handle = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 0)))).Items.Single().Handle;
+
+        var result = await Finish(probe.ReadPropertiesAsync(PropertiesFrame(attachment, handle, "hEiGhT", pageSize: 2)));
+
+        Assert.That(result.RequestId, Is.EqualTo("properties-1"));
+        Assert.That(result.AttachmentId, Is.EqualTo(attachment));
+        var page = PropertiesPage(result);
+        Assert.That(page.ElementHandle, Is.EqualTo(handle));
+        Assert.That(page.Partial, Is.True);
+        Assert.That(page.Items.Select(item => item.Name), Is.EqualTo(new[] { "ActualHeight", "Height" }));
+        Assert.That(page.Items[0].Value, Is.EqualTo(0d));
+        Assert.That(page.Items[0].IsWritable, Is.False);
+        Assert.That(page.Items[1].Value, Is.EqualTo(21d));
+        Assert.That(page.Items[1].ValueSource, Is.EqualTo("Local"));
+        Assert.That(page.Items[1].IsWritable, Is.True);
+
+        var complete = PropertiesPage(await Finish(probe.ReadPropertiesAsync(PropertiesFrame(attachment, handle, "HEIGHT"))));
+        Assert.That(complete.Partial, Is.False);
+        Assert.That(complete.Items.Select(item => item.Name), Is.EqualTo(new[] { "ActualHeight", "Height", "MaxHeight", "MinHeight" }));
+        Assert.That(complete.Items[2].Value, Is.Null, "WPF's infinite default is represented as null.");
+        Assert.That(complete.Items[2].ValueSource, Is.EqualTo("Default"));
+
+        var all = PropertiesPage(await Finish(probe.ReadPropertiesAsync(PropertiesFrame(attachment, handle, pageSize: 32))));
+        Assert.That(all.Items.Select(item => item.Name), Is.EqualTo(new[]
+        {
+            "ActualHeight", "ActualWidth", "ClipToBounds", "FlowDirection", "Height", "HorizontalAlignment",
+            "IsEnabled", "IsHitTestVisible", "IsVisible", "MaxHeight", "MaxWidth", "MinHeight", "MinWidth",
+            "Opacity", "SnapsToDevicePixels", "UseLayoutRounding", "VerticalAlignment", "Visibility", "Width",
+        }));
+        Assert.That(all.Partial, Is.False);
+        Assert.That(all.Items.Single(item => item.Name == "HorizontalAlignment").Value, Is.EqualTo("Stretch"));
+        Assert.That(all.Items.Single(item => item.Name == "ClipToBounds").Value, Is.EqualTo(false));
+        GC.KeepAlive(root);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task PropertyReadReportsBindingMetadataWithoutReadingTheSourceAgain(bool useStyle)
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var source = new PropertyBindingSource();
+        var root = target.Invoke(() =>
+        {
+            var border = new BindingTestBorder();
+            var binding = new Binding(nameof(PropertyBindingSource.PrivateWidth)) { Source = source, Mode = BindingMode.OneWay };
+            if (useStyle)
+            {
+                var style = new Style(typeof(Border));
+                style.Setters.Add(new Setter(FrameworkElement.WidthProperty, binding));
+                border.Style = style;
+            }
+            else
+            {
+                BindingOperations.SetBinding(border, FrameworkElement.WidthProperty, binding);
+            }
+
+            Assert.That(border.GetValue(FrameworkElement.WidthProperty), Is.EqualTo(31d));
+            return border;
+        });
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, root));
+        var handle = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 0)))).Items.Single().Handle;
+        var reads = target.Invoke(() => source.ReadCount);
+
+        var result = await Finish(probe.ReadPropertiesAsync(PropertiesFrame(attachment, handle, "Width")));
+
+        var width = PropertiesPage(result).Items.Single(item => item.Name == "Width");
+        Assert.That(width.Value, Is.EqualTo(31d));
+        Assert.That(width.IsDataBound, Is.True);
+        Assert.That(width.ValueSource, Is.EqualTo(useStyle ? "Style" : "Local"));
+        Assert.That(target.Invoke(() => source.ReadCount), Is.EqualTo(reads));
+        var wire = Encoding.UTF8.GetString(PropertiesReadResponseCodec.Encode(result));
+        Assert.That(wire, Does.Not.Contain(nameof(PropertyBindingSource.PrivateWidth)));
+        Assert.That(wire, Does.Not.Contain(nameof(PropertyBindingSource)));
+
+        var excluded = PropertiesPage(await Finish(probe.ReadPropertiesAsync(PropertiesFrame(attachment, handle, "Password"))));
+        Assert.That(excluded.Items, Is.Empty);
+        Assert.That(excluded.Partial, Is.False);
+        GC.KeepAlive(root);
+    }
+
+    [Test]
+    public async Task PropertyReadPreservesMetadataAndWithholdsDynamicResourcesAndAnimations()
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var root = target.Invoke(() =>
+        {
+            var border = new Border();
+            border.Resources["PrivateSize"] = 42d;
+            border.SetResourceReference(FrameworkElement.WidthProperty, "PrivateSize");
+            var animation = new DoubleAnimation(0.4, 0.4, TimeSpan.FromMinutes(1));
+            var clock = (AnimationClock)animation.CreateClock(hasControllableRoot: true);
+            border.ApplyAnimationClock(UIElement.OpacityProperty, clock);
+            clock.Controller!.SeekAlignedToLastTick(TimeSpan.FromSeconds(1), TimeSeekOrigin.BeginTime);
+            Assert.That(border.Width, Is.EqualTo(42d));
+            Assert.That(DependencyPropertyHelper.GetValueSource(border, UIElement.OpacityProperty).IsAnimated, Is.True);
+            return border;
+        });
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, root));
+        var handle = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 0)))).Items.Single().Handle;
+
+        var result = await Finish(probe.ReadPropertiesAsync(PropertiesFrame(attachment, handle, "Width")));
+
+        var width = PropertiesPage(result).Items.Single(item => item.Name == "Width");
+        Assert.That(width.Value, Is.Null);
+        Assert.That(width.IsDataBound, Is.False);
+        Assert.That(width.ValueSource, Is.EqualTo("Local"));
+        Assert.That(Encoding.UTF8.GetString(PropertiesReadResponseCodec.Encode(result)), Does.Not.Contain("PrivateSize"));
+        var opacity = PropertiesPage(await Finish(probe.ReadPropertiesAsync(PropertiesFrame(attachment, handle, "Opacity"))))
+            .Items.Single();
+        Assert.That(opacity.Value, Is.Null);
+        Assert.That(opacity.IsWritable, Is.True);
+        GC.KeepAlive(root);
+    }
+
+    [Test]
+    public async Task PropertyReadRespectsTheBuiltInOwnersOfSharedThreeDimensionalProperties()
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var root = target.Invoke(() =>
+        {
+            var viewport = new Viewport3D();
+            viewport.Children.Add(new ModelUIElement3D
+            {
+                IsEnabled = false,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Hidden,
+            });
+            viewport.Children.Add(new ModelVisual3D());
+            return viewport;
+        });
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, root));
+        var tree = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 2))));
+        var modelHandle = tree.Items.Single(node => node.Type == typeof(ModelUIElement3D).FullName).Handle;
+        var nonUiHandle = tree.Items.Single(node => node.Type == typeof(ModelVisual3D).FullName).Handle;
+
+        var model = PropertiesPage(await Finish(probe.ReadPropertiesAsync(PropertiesFrame(attachment, modelHandle))));
+        Assert.That(model.Items.Select(item => item.Name),
+            Is.EqualTo(new[] { "IsEnabled", "IsHitTestVisible", "IsVisible", "Visibility" }));
+        Assert.That(model.Items.Select(item => item.Value), Is.EqualTo(new object[] { false, false, false, "Hidden" }));
+        Assert.That(model.Items.Select(item => item.IsWritable), Is.EqualTo(new[] { true, true, false, true }));
+        Assert.That(model.Partial, Is.False);
+
+        var nonUi = PropertiesPage(await Finish(probe.ReadPropertiesAsync(PropertiesFrame(attachment, nonUiHandle))));
+        Assert.That(nonUi.Items, Is.Empty);
+        Assert.That(nonUi.Partial, Is.False);
+        GC.KeepAlive(root);
+    }
+
+    [Test]
+    public async Task PropertyReadRevalidatesAHandleAgainstTheApprovedVisualSubtree()
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var fixture = target.Invoke(() =>
+        {
+            var outside = new Grid();
+            var approved = new Grid();
+            var leaf = new Border { Width = 18 };
+            outside.Children.Add(approved);
+            approved.Children.Add(leaf);
+            return (Outside: outside, Approved: approved, Leaf: leaf);
+        });
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, fixture.Approved));
+        var handle = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 1)))).Items.Last().Handle;
+        var otherAttachment = Guid.NewGuid();
+        using var otherProbe = target.Invoke(() => new VisualTreeProbe(otherAttachment, fixture.Outside));
+
+        Assert.That((await Finish(otherProbe.ReadPropertiesAsync(PropertiesFrame(otherAttachment, handle)))).ErrorCode,
+            Is.EqualTo(BridgeErrorCodes.StaleHandle));
+
+        target.Invoke(() =>
+        {
+            fixture.Approved.Children.Remove(fixture.Leaf);
+            fixture.Outside.Children.Add(fixture.Leaf);
+        });
+        var moved = await Finish(probe.ReadPropertiesAsync(PropertiesFrame(attachment, handle)));
+        Assert.That(moved.ErrorCode, Is.EqualTo(BridgeErrorCodes.StaleHandle));
+        Assert.That(moved.RequestId, Is.EqualTo("properties-1"));
+        Assert.That(moved.AttachmentId, Is.EqualTo(attachment));
+        Assert.That(moved.Page, Is.Null);
+        GC.KeepAlive(fixture);
     }
 
     [Test]
@@ -526,6 +727,16 @@ public sealed class VisualTreeProbeTests
     private static byte[] InspectFrame(Guid attachment, string handle)
         => ElementInspectRequestCodec.Encode(new ElementInspectRequest("inspect-1", attachment, DateTimeOffset.UtcNow.AddSeconds(20), handle));
 
+    private static byte[] PropertiesFrame(Guid attachment, string handle, string? filter = null, int pageSize = 16)
+        => PropertiesReadRequestCodec.Encode(new PropertiesReadRequest("properties-1", attachment,
+            DateTimeOffset.UtcNow.AddSeconds(20), handle, filter, pageSize));
+
+    private static PropertiesReadPage PropertiesPage(PropertiesReadResult result)
+    {
+        Assert.That(result.Page, Is.Not.Null, result.ErrorCode);
+        return result.Page!;
+    }
+
     private static VisualTreePage Page(VisualTreeReadResult result)
     {
         Assert.That(result.IsSuccess, Is.True, result.ErrorCode);
@@ -583,6 +794,27 @@ public sealed class VisualTreeProbeTests
 
         protected override Visual GetVisualChild(int index)
             => index == 0 ? this.detached : throw new ArgumentOutOfRangeException(nameof(index));
+    }
+
+    private sealed class BindingTestBorder : Border
+    {
+        public new double Width => throw new InvalidOperationException("A CLR property wrapper must never be called by the probe.");
+
+        public string Password => throw new InvalidOperationException("An arbitrary CLR property must never be called by the probe.");
+    }
+
+    private sealed class PropertyBindingSource
+    {
+        public int ReadCount { get; private set; }
+
+        public double PrivateWidth
+        {
+            get
+            {
+                this.ReadCount++;
+                return 31;
+            }
+        }
     }
 
     private sealed class BlockingVisual : FrameworkElement

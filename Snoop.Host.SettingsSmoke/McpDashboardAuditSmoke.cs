@@ -151,6 +151,9 @@ internal static partial class McpDashboardSmoke
         public string SendInspectElement(string arguments)
             => this.Send(arguments, this.authorization, HttpStatusCode.OK, "inspect_element");
 
+        public string SendProperties(string arguments)
+            => this.Send(arguments, this.authorization, HttpStatusCode.OK, "get_properties");
+
         public string SendAttachConsent(int processId, DateTime processStartUtc, Guid callerRequestId)
         {
             var processStart = processStartUtc.ToString("O", CultureInfo.InvariantCulture);

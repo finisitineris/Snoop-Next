@@ -138,7 +138,7 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
         while ($null -ne ($line = $reader.ReadLine())) {
             $fields = $line -csplit '\t'
             if ($fields.Count -ne 6 -or $fields[0] -cne 'AUDIT2' -or
-                $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement') -or
+                $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement', 'GetProperties') -or
                 $fields[3] -cnotin @('Succeeded', 'Denied', 'InvalidValue', 'StaleCursor', 'RateLimited', 'InspectorError', 'Cancelled',
                     'Approved', 'ConsentBusy', 'TargetExited', 'TimedOut', 'TargetNotAttached', 'StaleHandle') -or
                 $fields[4] -cnotmatch '\A[0-9a-f]{32}\z' -or $fields[5] -cnotmatch '\A(?:[0-9a-f]{32}|-)\z') {
@@ -154,7 +154,7 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
                 if ($fields[5] -cne '-') { throw 'A rejected HTTP request was incorrectly attributed to a client.' }
                 $hasDenial = $true
             }
-            if ($fields[2] -cin @('ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement')) {
+            if ($fields[2] -cin @('ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement', 'GetProperties')) {
                 if ($records.ContainsKey($fields[4])) { throw 'MCP Host audited a tool call more than once.' }
                 $records.Add($fields[4], @($fields[3], $fields[5], $fields[2]))
             }
@@ -459,6 +459,35 @@ function Test-ElementInspection([hashtable]$Headers, [string]$ClientId, [hashtab
     }
 }
 
+function Test-PropertyRead([hashtable]$Headers, [string]$ClientId, [hashtable]$ExpectedAudit,
+                           [string]$Attachment, [string]$Handle, [string]$PrivateFilter) {
+    $call = @{ RpcMethod = 'tools/call'; ToolName = 'get_properties' }
+    $valid = @{ attachmentId = $Attachment.ToUpperInvariant(); elementHandle = $Handle }
+    Invoke-McpRequest 'Unauthenticated property read' 401 @call -ToolArguments $valid
+
+    foreach ($options in @(@{}, @{ filter = $null; pageSize = 1 }, @{ filter = $PrivateFilter; pageSize = 32 })) {
+        $reply = Invoke-McpRequest 'Property read without a live attachment' 200 @call -Headers $Headers -ToolArguments ($valid + $options)
+        $unattachedId = Assert-ToolError $reply 'Property read without a live attachment' 'TARGET_NOT_ATTACHED'
+        $ExpectedAudit.Add($unattachedId, @('TargetNotAttached', $ClientId, 'GetProperties'))
+    }
+
+    $cases = @(
+        @{ Scenario = 'Property read without a handle'; Arguments = @{ attachmentId = $Attachment } }
+        @{ Scenario = 'Empty property filter'; Arguments = ($valid + @{ filter = '' }) }
+        @{ Scenario = 'Punctuation in property filter'; Arguments = ($valid + @{ filter = "$PrivateFilter." }) }
+        @{ Scenario = 'Oversize property filter'; Arguments = ($valid + @{ filter = $PrivateFilter.PadRight(65, 'x') }) }
+        @{ Scenario = 'Property page size below the limit'; Arguments = ($valid + @{ pageSize = 0 }) }
+        @{ Scenario = 'Property page size above the limit'; Arguments = ($valid + @{ pageSize = 33 }) }
+        @{ Scenario = 'Property page size as a string'; Arguments = ($valid + @{ pageSize = '1' }) }
+        @{ Scenario = 'Extra property read argument'; Arguments = ($valid + @{ cursor = $Handle }) }
+    )
+    foreach ($case in $cases) {
+        $reply = Invoke-McpRequest $case.Scenario 200 @call -Headers $Headers -ToolArguments $case.Arguments
+        $invalidId = Assert-ToolError $reply $case.Scenario 'INVALID_VALUE'
+        $ExpectedAudit.Add($invalidId, @('InvalidValue', $ClientId, 'GetProperties'))
+    }
+}
+
 function Read-AttachPrompt($Instance, [string]$ClientId, [int]$ProcessId, [datetime]$StartUtc) {
     $fields = (Read-McpControlFrame $Instance) -csplit '\t'
     $culture = [System.Globalization.CultureInfo]::InvariantCulture
@@ -712,9 +741,10 @@ try {
     $attachTool = @($tools | Where-Object { $_['name'] -ceq 'request_attach' })
     $treeTool = @($tools | Where-Object { $_['name'] -ceq 'get_visual_tree' })
     $inspectTool = @($tools | Where-Object { $_['name'] -ceq 'inspect_element' })
-    if ($toolList['id'] -ne 1 -or $tools.Count -ne 4 -or $listTool.Count -ne 1 -or
-        $attachTool.Count -ne 1 -or $treeTool.Count -ne 1 -or $inspectTool.Count -ne 1) {
-        throw 'The MCP Host must register list_processes, request_attach, get_visual_tree and inspect_element.'
+    $propertyTool = @($tools | Where-Object { $_['name'] -ceq 'get_properties' })
+    if ($toolList['id'] -ne 1 -or $tools.Count -ne 5 -or $listTool.Count -ne 1 -or
+        $attachTool.Count -ne 1 -or $treeTool.Count -ne 1 -or $inspectTool.Count -ne 1 -or $propertyTool.Count -ne 1) {
+        throw 'The MCP Host must register list_processes, request_attach, get_visual_tree, inspect_element and get_properties.'
     }
     $tool = $listTool[0]
     $annotations = $tool['annotations']
@@ -774,7 +804,23 @@ try {
         $inspectInput['properties']['elementHandle']['minLength'] -ne 1 -or $inspectInput['properties']['elementHandle']['maxLength'] -ne 128) {
         throw 'The element inspection tool did not advertise its read-only scope and bounded input.'
     }
-    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes discovery, explicit attach approval, visual trees and element inspection'
+    $propertyAnnotations = $propertyTool[0]['annotations']
+    $propertyInput = $propertyTool[0]['inputSchema']
+    $propertyFields = $propertyInput['properties']
+    Assert-ObjectFields $propertyFields @('attachmentId', 'elementHandle', 'filter', 'pageSize') 'The property read tool input schema'
+    if ($propertyAnnotations['readOnlyHint'] -ne $true -or $propertyAnnotations['destructiveHint'] -ne $false -or
+        $propertyAnnotations['openWorldHint'] -ne $false -or $propertyInput['type'] -cne 'object' -or
+        $propertyInput['additionalProperties'] -ne $false -or @($propertyInput['required']).Count -ne 2 -or
+        @($inspectFields | Where-Object { $propertyInput['required'] -cnotcontains $_ }).Count -ne 0 -or
+        $propertyFields['attachmentId']['format'] -cne 'uuid' -or
+        $propertyFields['elementHandle']['type'] -cne 'string' -or $propertyFields['elementHandle']['maxLength'] -ne 128 -or
+        @($propertyFields['filter']['type']).Count -ne 2 -or $propertyFields['filter']['type'] -cnotcontains 'string' -or
+        $propertyFields['filter']['type'] -cnotcontains 'null' -or $propertyFields['filter']['minLength'] -ne 1 -or
+        $propertyFields['filter']['maxLength'] -ne 64 -or $propertyFields['pageSize']['type'] -cne 'integer' -or
+        $propertyFields['pageSize']['minimum'] -ne 1 -or $propertyFields['pageSize']['maximum'] -ne 32) {
+        throw 'The property read tool did not advertise its read-only scope and bounded input.'
+    }
+    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes discovery, explicit attach approval, visual trees, element inspection and property reads'
 
     $successId = ''
     $invalidId = ''
@@ -940,12 +986,17 @@ try {
     $elementHandle = 'audit-element-' + [Guid]::NewGuid().ToString('N')
     $privateValues += $elementHandle
     Test-ElementInspection $replacementAuthorization $secondClientId $restartAudit $treeAttachment $elementHandle
+    Start-Sleep -Milliseconds 1100
+    $privatePropertyFilter = 'audit_property_' + [Guid]::NewGuid().ToString('N')
+    $privateValues += $privatePropertyFilter
+    Test-PropertyRead $replacementAuthorization $secondClientId $restartAudit $treeAttachment $elementHandle $privatePropertyFilter
     $instance.Process.StandardInput.Close()
     Assert-McpHostExited $instance $privateValues
     if ($instance.Process.ExitCode -ne 0) { throw 'Restarted MCP Host did not stop cleanly after stdin closed.' }
     Assert-McpAudit $instance $restartAudit
     Write-Host 'PASS get_visual_tree requires a live attachment, rejects invalid input, and correlates redacted audit'
     Write-Host 'PASS inspect_element requires a live attachment, rejects invalid input, and correlates redacted audit'
+    Write-Host 'PASS get_properties requires a live attachment, rejects invalid input, and correlates redacted audit'
     Write-Host 'PASS MCP Host invalidates every prior credential after restart'
 } finally {
     if ($null -ne $secondFixture) { Remove-SmokeProcess $secondFixture }

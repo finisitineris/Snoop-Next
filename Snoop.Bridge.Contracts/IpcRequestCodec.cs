@@ -45,6 +45,27 @@ public static class IpcRequestCodec
         out string? errorCode)
         => TryDecodeRequest(frame, currentAttachmentId, utcNow, VisualTreeOperation, ReadVisualTreePayload, out request, out errorCode);
 
+    internal static bool IsOperation(byte[]? frame, string expectedOperation)
+    {
+        if (frame is null || frame.Length == 0 || frame.Length > MaxFrameBytes)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = BridgeJsonDocument.Parse(frame);
+            var envelope = document.RootElement;
+            return envelope.ValueKind == JsonValueKind.Object
+                   && BridgeWireValidation.TryReadString(envelope, "operation", out var operation)
+                   && operation == expectedOperation;
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     internal static byte[] EncodeRequest(
         string requestId, Guid attachmentId, DateTimeOffset deadline, string operation, Action<Utf8JsonWriter> writePayload)
     {
@@ -168,7 +189,7 @@ public static class IpcRequestCodec
                && element.TryGetInt32(out value);
     }
 
-    private static bool TryReadOptionalString(JsonElement element, out string? value)
+    internal static bool TryReadOptionalString(JsonElement element, out string? value)
     {
         value = null;
         if (element.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
