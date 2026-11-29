@@ -30,6 +30,20 @@ internal enum McpHostError
     StartFailed,
     UnexpectedExit,
     StopFailed,
+    ClientControlFailed,
+}
+
+internal sealed class McpClientConfiguration
+{
+    public McpClientConfiguration(Guid clientId, string configuration)
+    {
+        this.ClientId = clientId;
+        this.Configuration = configuration;
+    }
+
+    public Guid ClientId { get; }
+
+    public string Configuration { get; }
 }
 
 internal sealed class McpHostController : IDisposable
@@ -37,11 +51,13 @@ internal sealed class McpHostController : IDisposable
     public const int DefaultPort = McpHostControl.DefaultPort;
     private const int DotnetRuntimeNotFound = unchecked((int)0x80008083);
     private const int DotnetFrameworkNotFound = unchecked((int)0x80008096);
+    private static readonly TimeSpan ClientCommandTimeout = TimeSpan.FromSeconds(5);
 
     private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+    private readonly List<Guid> clients = new();
     private Process? host;
     private McpAuditReader? auditReader;
-    private string? credential;
+    private Process? clientOperation;
     private bool disposed;
 
     public event EventHandler? Changed;
@@ -57,6 +73,15 @@ internal sealed class McpHostController : IDisposable
     public string Endpoint => GetEndpoint(this.Port);
 
     public IReadOnlyList<McpAuditEntry> AuditEntries => this.auditReader?.Snapshot() ?? Array.Empty<McpAuditEntry>();
+
+    public IReadOnlyList<Guid> Clients => this.clients.ToArray();
+
+    public bool IsClientOperationPending => this.clientOperation is not null;
+
+    public bool CanPairClient => this.HasClientControl && this.clients.Count < McpHostControl.MaximumClients;
+
+    private bool HasClientControl => !this.disposed && !this.IsClientOperationPending
+                                     && this.State == McpHostState.Running && this.Error == McpHostError.None;
 
     public static string GetEndpoint(int port) => McpHostControl.GetEndpoint(port);
 
@@ -95,10 +120,6 @@ internal sealed class McpHostController : IDisposable
             return;
         }
 
-        using var random = RandomNumberGenerator.Create();
-        var key = new byte[32];
-        random.GetBytes(key);
-        var token = BitConverter.ToString(key).Replace("-", string.Empty).ToLowerInvariant();
         var candidate = new Process
         {
             StartInfo = new ProcessStartInfo(executable, port.ToString(CultureInfo.InvariantCulture))
@@ -118,7 +139,7 @@ internal sealed class McpHostController : IDisposable
             if (candidate.Start())
             {
                 this.host = candidate;
-                candidate.StandardInput.WriteLine(token);
+                candidate.StandardInput.WriteLine(McpHostControl.Start);
                 candidate.StandardInput.Flush();
                 var readiness = candidate.StandardOutput.ReadLineAsync();
                 if (await Task.WhenAny(readiness, Task.Delay(TimeSpan.FromSeconds(12))) == readiness)
@@ -136,7 +157,6 @@ internal sealed class McpHostController : IDisposable
                         var reader = new McpAuditReader(this.dispatcher);
                         this.SetAuditReader(reader);
                         reader.Start(candidate.StandardOutput);
-                        this.credential = token;
                         this.SetState(McpHostState.Running);
                         return;
                     }
@@ -177,18 +197,67 @@ internal sealed class McpHostController : IDisposable
             : Task.CompletedTask;
     }
 
-    public string? GetConfiguration()
+    public async Task<McpClientConfiguration?> PairClientAsync()
     {
         this.dispatcher.VerifyAccess();
-        return this.State == McpHostState.Running && this.credential is { } token
-            ? string.Join(
+        if (!this.CanPairClient || this.host is not { } current || this.auditReader is not { } reader)
+        {
+            return null;
+        }
+
+        var clientId = Guid.NewGuid();
+        var key = new byte[32];
+        using (var random = RandomNumberGenerator.Create())
+        {
+            random.GetBytes(key);
+        }
+
+        var token = BitConverter.ToString(key).Replace("-", string.Empty).ToLowerInvariant();
+        Array.Clear(key, 0, key.Length);
+        this.BeginClientOperation(current);
+        try
+        {
+            var command = string.Join("\t", McpHostControl.AddClient, clientId.ToString("N"), token);
+            if (!await this.SendClientCommandAsync(current, reader, clientId, command, McpClientResult.Added))
+            {
+                return null;
+            }
+
+            this.clients.Add(clientId);
+            return new McpClientConfiguration(clientId, string.Join(
                 Environment.NewLine,
                 "{",
                 "  \"transport\": \"streamable-http\",",
                 $"  \"url\": \"{this.Endpoint}\",",
                 $"  \"headers\": {{ \"Authorization\": \"Bearer {token}\" }}",
-                "}")
-            : null;
+                "}"));
+        }
+        finally
+        {
+            this.EndClientOperation(current);
+        }
+    }
+
+    public async Task<bool> RevokeClientAsync(Guid clientId)
+    {
+        this.dispatcher.VerifyAccess();
+        if (!this.HasClientControl || !this.clients.Contains(clientId)
+            || this.host is not { } current || this.auditReader is not { } reader)
+        {
+            return false;
+        }
+
+        this.BeginClientOperation(current);
+        try
+        {
+            var command = string.Join("\t", McpHostControl.RemoveClient, clientId.ToString("N"));
+            return await this.SendClientCommandAsync(current, reader, clientId, command, McpClientResult.Removed)
+                   && this.clients.Remove(clientId);
+        }
+        finally
+        {
+            this.EndClientOperation(current);
+        }
     }
 
     public void Dispose()
@@ -196,7 +265,7 @@ internal sealed class McpHostController : IDisposable
         this.dispatcher.VerifyAccess();
         this.disposed = true;
         this.SetAuditReader(null);
-        this.credential = null;
+        this.ClearClients();
         if (this.host is { } current)
         {
             this.host = null;
@@ -212,7 +281,7 @@ internal sealed class McpHostController : IDisposable
 
     private async Task StopCandidateAsync(Process candidate, McpHostState nextState, McpHostError error)
     {
-        this.credential = null;
+        this.ClearClients();
         this.SetState(McpHostState.Stopping);
         var exited = await Task.Run(() => TryStop(candidate));
         if (exited || this.disposed)
@@ -275,7 +344,7 @@ internal sealed class McpHostController : IDisposable
         {
             process.StandardInput.Close();
         }
-        catch (IOException)
+        catch (Exception exception) when (exception is IOException or InvalidOperationException)
         {
             // The host already closed its side of the pipe.
         }
@@ -290,10 +359,66 @@ internal sealed class McpHostController : IDisposable
                 stopped.Exited -= this.HandleUnexpectedExit;
                 stopped.Dispose();
                 this.host = null;
-                this.credential = null;
+                this.ClearClients();
                 this.SetState(McpHostState.Failed, McpHostError.UnexpectedExit);
             }
         }));
+    }
+
+    private async Task<bool> SendClientCommandAsync(
+        Process current, McpAuditReader reader, Guid clientId, string command, McpClientResult expected)
+    {
+        McpClientResult? reply = null;
+        try
+        {
+            var response = reader.ExpectClientReply(clientId);
+            await current.StandardInput.WriteLineAsync(command);
+            await current.StandardInput.FlushAsync();
+            if (await Task.WhenAny(response, Task.Delay(ClientCommandTimeout)) == response)
+            {
+                reply = await response;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException)
+        {
+            // The control stream closed during this command.
+        }
+
+        if (!ReferenceEquals(this.host, current) || !ReferenceEquals(this.clientOperation, current)
+            || this.State != McpHostState.Running || this.Error != McpHostError.None)
+        {
+            return false;
+        }
+
+        if (reply != expected)
+        {
+            // An unconfirmed change leaves the client registry's state unknown.
+            await this.StopCandidateAsync(current, McpHostState.Failed, McpHostError.ClientControlFailed);
+            return false;
+        }
+
+        return true;
+    }
+
+    private void BeginClientOperation(Process current)
+    {
+        this.clientOperation = current;
+        this.Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void EndClientOperation(Process current)
+    {
+        if (ReferenceEquals(this.clientOperation, current))
+        {
+            this.clientOperation = null;
+            this.Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void ClearClients()
+    {
+        this.clientOperation = null;
+        this.clients.Clear();
     }
 
     private void SetAuditReader(McpAuditReader? reader)

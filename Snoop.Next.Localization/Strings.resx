@@ -100,10 +100,18 @@
   <data name="Mcp.InvalidPort" xml:space="preserve"><value>Enter a port from 1 to 65535.</value></data>
   <data name="Mcp.Retry" xml:space="preserve"><value>Retry</value></data>
   <data name="Mcp.Stop" xml:space="preserve"><value>Stop</value></data>
-  <data name="Mcp.CopyConfiguration" xml:space="preserve"><value>Copy client configuration</value></data>
-  <data name="Mcp.CopyTooltip" xml:space="preserve"><value>The configuration includes the access token for this run.</value></data>
-  <data name="Mcp.ConfigurationCopied" xml:space="preserve"><value>Client configuration copied to the clipboard.</value></data>
-  <data name="Mcp.CopyFailed" xml:space="preserve"><value>Could not write to the clipboard. Try copying again.</value></data>
+  <data name="Mcp.CopyConfiguration" xml:space="preserve"><value>Pair client and copy configuration</value></data>
+  <data name="Mcp.CopyTooltip" xml:space="preserve"><value>The configuration contains a token for this client. The token expires when the service stops.</value></data>
+  <data name="Mcp.ConfigurationCopied" xml:space="preserve"><value>Paired the client and copied its configuration.</value></data>
+  <data name="Mcp.CopyFailed" xml:space="preserve"><value>Could not copy the configuration. Try again.</value></data>
+  <data name="Mcp.Clients.Title" xml:space="preserve"><value>Paired clients</value></data>
+  <data name="Mcp.Clients.Empty" xml:space="preserve"><value>No paired clients.</value></data>
+  <data name="Mcp.Clients.Revoke" xml:space="preserve"><value>Revoke access</value></data>
+  <data name="Mcp.Clients.Updating" xml:space="preserve"><value>Updating client access…</value></data>
+  <data name="Mcp.Clients.LimitReached" xml:space="preserve"><value>Revoke access for a client before pairing another.</value></data>
+  <data name="Mcp.Clients.PairFailed" xml:space="preserve"><value>Could not pair the client. Try again.</value></data>
+  <data name="Mcp.Clients.RevokeFailed" xml:space="preserve"><value>Could not revoke access for the selected client. Try again.</value></data>
+  <data name="Mcp.Clients.Revoked" xml:space="preserve"><value>Revoked the selected client's access.</value></data>
   <data name="Mcp.StateStopped" xml:space="preserve"><value>Stopped</value></data>
   <data name="Mcp.StateStarting" xml:space="preserve"><value>Starting…</value></data>
   <data name="Mcp.StateRunning" xml:space="preserve"><value>Running</value></data>
@@ -116,6 +124,7 @@
   <data name="Mcp.ErrorStopFailed" xml:space="preserve"><value>The MCP service could not stop. Try stopping it again.</value></data>
   <data name="Mcp.ErrorUnexpectedExit" xml:space="preserve"><value>The MCP service exited unexpectedly. Try starting it again.</value></data>
   <data name="Mcp.ErrorUnsupportedArchitecture" xml:space="preserve"><value>The MCP service is unavailable for this Windows architecture.</value></data>
+  <data name="Mcp.ErrorClientControlFailed" xml:space="preserve"><value>The connection to the MCP service was lost. Start the service again to pair clients.</value></data>
   <data name="Mcp.Audit.Title" xml:space="preserve"><value>Recent MCP activity</value></data>
   <data name="Mcp.Audit.Empty" xml:space="preserve"><value>No MCP activity yet.</value></data>
   <data name="Mcp.Audit.Request" xml:space="preserve"><value>MCP request</value></data>
@@ -128,6 +137,8 @@
   <data name="Mcp.Audit.InspectorError" xml:space="preserve"><value>Discovery failed</value></data>
   <data name="Mcp.Audit.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="Mcp.Audit.UnknownOutcome" xml:space="preserve"><value>Unknown outcome</value></data>
+  <data name="Mcp.Audit.Client" xml:space="preserve"><value>Client</value></data>
+  <data name="Mcp.Audit.UnverifiedClient" xml:space="preserve"><value>Unverified</value></data>
   <data name="Mcp.Audit.RequestId" xml:space="preserve"><value>Request ID</value></data>
-  <data name="Mcp.Audit.RowName" xml:space="preserve"><value>{0}, {1}, {2}. Request ID {3}.</value></data>
+  <data name="Mcp.Audit.RowName" xml:space="preserve"><value>{0}, {1}, {2}. Client {4}. Request ID {3}.</value></data>
 </root>

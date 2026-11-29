@@ -6,6 +6,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.Versioning;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -59,9 +60,15 @@ internal sealed class ListProcessesTool
     public ValueTask<CallToolResult> CallAsync(
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
     {
+        if (context.User is not { } principal || McpClientRegistry.GetClientId(principal) is not { } clientId)
+        {
+            this.audit.Record(McpAuditAction.Request, McpAuditOutcome.Denied);
+            throw new McpProtocolException("A paired client is required.", McpErrorCode.InvalidRequest);
+        }
+
         if (context.Params?.Name != ToolName)
         {
-            this.audit.Record(McpAuditAction.Request, McpAuditOutcome.InvalidValue);
+            this.audit.Record(McpAuditAction.Request, McpAuditOutcome.InvalidValue, clientId: clientId);
             throw new McpProtocolException("Unknown tool.", McpErrorCode.InvalidParams);
         }
 
@@ -69,31 +76,32 @@ internal sealed class ListProcessesTool
         {
             if (!TryReadArguments(context.Params.Arguments, out var query, out var pageSize, out var cursor))
             {
-                return ValueTask.FromResult(this.Error("INVALID_VALUE", "Expected a process query, page size from 1 to 100, and optional cursor."));
+                return ValueTask.FromResult(this.Error(clientId, "INVALID_VALUE", "Expected a process query, page size from 1 to 100, and optional cursor."));
             }
 
             cancellationToken.ThrowIfCancellationRequested();
             return ValueTask.FromResult(cursor is null
-                ? this.Capture(query ?? string.Empty, pageSize, cancellationToken)
-                : this.Continue(cursor, query, pageSize, cancellationToken));
+                ? this.Capture(principal, clientId, query ?? string.Empty, pageSize, cancellationToken)
+                : this.Continue(principal, clientId, cursor, query, pageSize, cancellationToken));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            this.audit.Record(McpAuditAction.ListProcesses, McpAuditOutcome.Cancelled);
+            this.audit.Record(McpAuditAction.ListProcesses, McpAuditOutcome.Cancelled, clientId: clientId);
             throw;
         }
         catch
         {
-            this.audit.Record(McpAuditAction.ListProcesses, McpAuditOutcome.InspectorError);
+            this.audit.Record(McpAuditAction.ListProcesses, McpAuditOutcome.InspectorError, clientId: clientId);
             throw;
         }
     }
 
-    private CallToolResult Capture(string query, int pageSize, CancellationToken cancellationToken)
+    private CallToolResult Capture(
+        ClaimsPrincipal principal, Guid clientId, string query, int pageSize, CancellationToken cancellationToken)
     {
         if (Interlocked.CompareExchange(ref this.capturing, 1, 0) != 0)
         {
-            return this.Error("RATE_LIMITED", "Process discovery is already running.", retryable: true);
+            return this.Error(clientId, "RATE_LIMITED", "Process discovery is already running.", retryable: true);
         }
 
         try
@@ -104,12 +112,13 @@ internal sealed class ListProcessesTool
             var capturedAt = Stopwatch.GetTimestamp();
             lock (this.gate)
             {
-                return this.Result(this.Page(new Continuation(query, snapshot, capturedUtc, capturedAt, 0), pageSize), error: null);
+                var continuation = new Continuation(principal, query, snapshot, capturedUtc, capturedAt, 0);
+                return this.Result(clientId, this.Page(continuation, pageSize), error: null);
             }
         }
         catch (Win32Exception)
         {
-            return this.Error("INSPECTOR_ERROR", "Windows process discovery is unavailable.", retryable: true);
+            return this.Error(clientId, "INSPECTOR_ERROR", "Windows process discovery is unavailable.", retryable: true);
         }
         finally
         {
@@ -117,21 +126,24 @@ internal sealed class ListProcessesTool
         }
     }
 
-    private CallToolResult Continue(string cursor, string? query, int pageSize, CancellationToken cancellationToken)
+    private CallToolResult Continue(
+        ClaimsPrincipal principal, Guid clientId, string cursor, string? query, int pageSize, CancellationToken cancellationToken)
     {
         lock (this.gate)
         {
             cancellationToken.ThrowIfCancellationRequested();
             this.RemoveExpiredCursors();
+            // Each registration has its own principal, even if a client ID is reissued.
             if (cursor.Length != 32
                 || !this.cursors.TryGetValue(cursor, out var continuation)
+                || !ReferenceEquals(continuation.Principal, principal)
                 || (query is not null && !string.Equals(query, continuation.Query, StringComparison.OrdinalIgnoreCase)))
             {
-                return this.Error("STALE_HANDLE", "The discovery cursor is unavailable for this query.");
+                return this.Error(clientId, "STALE_HANDLE", "The discovery cursor is unavailable for this request.");
             }
 
             this.cursors.Remove(cursor);
-            return this.Result(this.Page(continuation, pageSize), error: null);
+            return this.Result(clientId, this.Page(continuation, pageSize), error: null);
         }
     }
 
@@ -211,10 +223,10 @@ internal sealed class ListProcessesTool
         }
     }
 
-    private CallToolResult Error(string code, string message, bool retryable = false)
-        => this.Result(page: null, new ToolError(code, message, retryable));
+    private CallToolResult Error(Guid clientId, string code, string message, bool retryable = false)
+        => this.Result(clientId, page: null, new ToolError(code, message, retryable));
 
-    private CallToolResult Result(DiscoveryPage? page, ToolError? error)
+    private CallToolResult Result(Guid clientId, DiscoveryPage? page, ToolError? error)
     {
         var requestId = Guid.NewGuid();
         var output = JsonSerializer.SerializeToElement(new
@@ -233,7 +245,7 @@ internal sealed class ListProcessesTool
             "STALE_HANDLE" => McpAuditOutcome.StaleCursor,
             "RATE_LIMITED" => McpAuditOutcome.RateLimited,
             _ => McpAuditOutcome.InspectorError,
-        }, requestId);
+        }, requestId, clientId);
         return new CallToolResult
         {
             IsError = error is not null,
@@ -243,7 +255,7 @@ internal sealed class ListProcessesTool
     }
 
     private sealed record Continuation(
-        string Query, DiscoverySnapshot Snapshot, DateTimeOffset CapturedUtc, long CapturedAt, int Offset);
+        ClaimsPrincipal Principal, string Query, DiscoverySnapshot Snapshot, DateTimeOffset CapturedUtc, long CapturedAt, int Offset);
 
     private sealed record DiscoveryPage(
         IReadOnlyList<DiscoveryCandidate> Items, string? NextCursor, DateTimeOffset CapturedUtc, bool Partial);

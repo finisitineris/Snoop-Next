@@ -1,11 +1,9 @@
 namespace Snoop;
 
 using System;
-using System.Buffers;
 using System.Globalization;
 using System.IO;
 using System.Net;
-using System.Security.Cryptography;
 using System.Text;
 using System.Threading.RateLimiting;
 using System.Threading.Tasks;
@@ -35,23 +33,22 @@ internal static class Program
 
         // The .NET Framework launcher may write an encoding preamble to redirected stdin.
         using var control = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        string? credential;
+        string? startup;
         try
         {
-            credential = await Task.Run(control.ReadLine).WaitAsync(TimeSpan.FromSeconds(10));
+            startup = await Task.Run(control.ReadLine).WaitAsync(TimeSpan.FromSeconds(10));
         }
         catch (Exception exception) when (exception is IOException or TimeoutException)
         {
             return ReportStartupFailure(McpHostControl.StartFailed);
         }
 
-        if (!TryDecodeCredential(credential, out var key))
+        if (startup != McpHostControl.Start)
         {
             return ReportStartupFailure(McpHostControl.StartFailed);
         }
 
-        // The launcher owns the only writer. EOF also stops the host when the launcher exits unexpectedly.
-        var controlClosed = Task.Run(() => WaitForControlPipeToClose(control));
+        var clients = new McpClientRegistry();
         await using var audit = new McpAuditWriter();
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -72,9 +69,10 @@ internal static class Program
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.OnRejected = (_, _) =>
+            options.OnRejected = (rejection, _) =>
             {
-                audit.Record(McpAuditAction.Request, McpAuditOutcome.RateLimited);
+                audit.Record(McpAuditAction.Request, McpAuditOutcome.RateLimited,
+                    clientId: McpClientRegistry.GetClientId(rejection.HttpContext.User));
                 return ValueTask.CompletedTask;
             };
             options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(_ =>
@@ -103,14 +101,9 @@ internal static class Program
 
         await using var app = builder.Build();
         var authority = McpHostControl.GetAuthority(port);
-        app.Use((context, next) => AuthorizeRequestAsync(context, next, authority, key, audit));
+        app.Use((context, next) => AuthorizeRequestAsync(context, next, authority, clients, audit));
         app.UseRateLimiter();
         app.MapMcp(McpHostControl.Path);
-
-        if (controlClosed.IsCompleted)
-        {
-            return ReportStartupFailure(McpHostControl.StartFailed);
-        }
 
         try
         {
@@ -125,12 +118,10 @@ internal static class Program
             return ReportStartupFailure(McpHostControl.StartFailed);
         }
 
-        if (!controlClosed.IsCompleted)
-        {
-            Console.WriteLine(McpHostControl.Ready);
-            audit.Start();
-        }
-
+        Console.WriteLine(McpHostControl.Ready);
+        audit.Start();
+        // The launcher owns the only writer. EOF also stops the Host when the launcher exits unexpectedly.
+        var controlClosed = Task.Run(() => clients.ReadCommands(control));
         var stopped = app.WaitForShutdownAsync();
         if (await Task.WhenAny(controlClosed, stopped) == controlClosed)
         {
@@ -147,22 +138,8 @@ internal static class Program
         return 1;
     }
 
-    private static void WaitForControlPipeToClose(TextReader control)
-    {
-        try
-        {
-            while (control.Read() != -1)
-            {
-            }
-        }
-        catch (Exception exception) when (exception is IOException or ObjectDisposedException)
-        {
-            // A broken control pipe is equivalent to the launcher closing it.
-        }
-    }
-
     private static Task AuthorizeRequestAsync(
-        HttpContext context, RequestDelegate next, string authority, byte[] key, McpAuditWriter audit)
+        HttpContext context, RequestDelegate next, string authority, McpClientRegistry clients, McpAuditWriter audit)
     {
         var isMcpPath = string.Equals(context.Request.Path.Value, McpHostControl.Path, StringComparison.Ordinal);
         if (!string.Equals(context.Request.Host.Value, authority, StringComparison.Ordinal)
@@ -181,8 +158,7 @@ internal static class Program
         if (header.Count != 1
             || header[0] is not { } authorization
             || !authorization.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase)
-            || !TryDecodeCredential(authorization[BearerPrefix.Length..], out var supplied)
-            || !CryptographicOperations.FixedTimeEquals(supplied, key))
+            || clients.Authenticate(authorization[BearerPrefix.Length..]) is not { } principal)
         {
             if (isMcpPath)
             {
@@ -200,13 +176,7 @@ internal static class Program
             return Task.CompletedTask;
         }
 
+        context.User = principal;
         return next(context);
-    }
-
-    private static bool TryDecodeCredential(string? credential, out byte[] key)
-    {
-        key = new byte[32];
-        return credential is { Length: 64 }
-               && Convert.FromHexString(credential, key, out _, out _) == OperationStatus.Done;
     }
 }

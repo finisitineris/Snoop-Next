@@ -18,8 +18,9 @@ internal sealed class McpAuditWriter : IAsyncDisposable
 
     public void Start() => this.pump = Task.Run(this.DrainAsync);
 
-    public void Record(McpAuditAction action, McpAuditOutcome outcome, Guid? requestId = null)
-        => this.queue.Writer.TryWrite(new McpAuditEntry(DateTimeOffset.UtcNow, action, outcome, requestId ?? Guid.NewGuid()));
+    public void Record(McpAuditAction action, McpAuditOutcome outcome, Guid? requestId = null, Guid? clientId = null)
+        => this.queue.Writer.TryWrite(
+            new McpAuditEntry(DateTimeOffset.UtcNow, action, outcome, requestId ?? Guid.NewGuid(), clientId));
 
     public async ValueTask DisposeAsync()
     {

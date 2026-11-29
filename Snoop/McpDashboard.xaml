@@ -37,9 +37,39 @@
                         Click="HandleStart" />
                 <Button x:Name="McpHostStopButton" MinHeight="32" Padding="12,4" Margin="0,0,6,6"
                         Click="HandleStop" Content="{local:Loc Mcp.Stop}" />
+            </WrapPanel>
+            <TextBlock Margin="0,12,0,6" FontSize="14" FontWeight="SemiBold"
+                       Text="{local:Loc Mcp.Clients.Title}" />
+            <TextBlock x:Name="McpClientEmpty" TextWrapping="Wrap" Text="{local:Loc Mcp.Clients.Empty}"
+                       Foreground="{DynamicResource SnoopNext.Brush.TextSecondary}" />
+            <ListBox x:Name="McpClientList" MaxHeight="120" HorizontalContentAlignment="Stretch"
+                     SelectionChanged="HandleClientSelectionChanged"
+                     AutomationProperties.Name="{local:Loc Mcp.Clients.Title}"
+                     Background="{DynamicResource SnoopNext.Brush.Panel}"
+                     BorderBrush="{DynamicResource SnoopNext.Brush.Border}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="{x:Type ListBoxItem}" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                        <Setter Property="AutomationProperties.Name" Value="{Binding StringFormat={}{0:D}}" />
+                        <Setter Property="Padding" Value="8,4" />
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock FontFamily="Consolas" TextWrapping="Wrap" Text="{Binding StringFormat={}{0:D}}" />
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock x:Name="McpClientLimit" Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed"
+                       Text="{local:Loc Mcp.Clients.LimitReached}"
+                       Foreground="{DynamicResource SnoopNext.Brush.TextSecondary}" />
+            <WrapPanel Margin="0,8,0,0">
                 <Button x:Name="McpHostCopyButton" MinHeight="32" Padding="12,4" Margin="0,0,6,6"
                         Click="HandleCopyConfiguration" Content="{local:Loc Mcp.CopyConfiguration}"
                         ToolTip="{local:Loc Mcp.CopyTooltip}" />
+                <Button x:Name="McpClientRevokeButton" MinHeight="32" Padding="12,4" Margin="0,0,6,6"
+                        Click="HandleRevokeClient" Content="{local:Loc Mcp.Clients.Revoke}" />
             </WrapPanel>
             <TextBlock x:Name="McpHostCopyMessage" Margin="0,2,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
             <TextBlock Margin="0,12,0,6" FontSize="14" FontWeight="SemiBold"
@@ -72,6 +102,11 @@
                                 <TextBlock Margin="0,0,8,0" FontWeight="SemiBold" Text="{Binding Action}" />
                                 <TextBlock Text="{Binding Outcome}" />
                             </WrapPanel>
+                            <TextBlock Margin="0,2,0,0" TextWrapping="Wrap">
+                                <Run Text="{local:Loc Mcp.Audit.Client}" />
+                                <Run xml:space="preserve" Text=" " />
+                                <Run FontFamily="Consolas" Text="{Binding ClientId, Mode=OneWay}" />
+                            </TextBlock>
                             <TextBlock Margin="0,2,0,0" TextWrapping="Wrap">
                                 <Run Text="{local:Loc Mcp.Audit.RequestId}" />
                                 <Run xml:space="preserve" Text=" " />
