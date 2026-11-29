@@ -2,6 +2,7 @@ namespace Snoop.Host.SettingsSmoke;
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -144,6 +145,15 @@ internal static partial class McpDashboardSmoke
         public void SendRevoked()
             => this.Send("{\"query\":\"" + this.query + "\"}", this.authorization, HttpStatusCode.Unauthorized);
 
+        public string SendAttachConsent(int processId, DateTime processStartUtc, Guid callerRequestId)
+        {
+            var processStart = processStartUtc.ToString("O", CultureInfo.InvariantCulture);
+            var arguments = "{\"processId\":" + processId.ToString(CultureInfo.InvariantCulture)
+                            + ",\"processStartUtc\":\"" + processStart
+                            + "\",\"requestId\":\"" + callerRequestId.ToString("N") + "\"}";
+            return this.Send(arguments, this.authorization, HttpStatusCode.OK, "request_attach");
+        }
+
         public bool IsRedacted(string text)
             => text.IndexOf(this.authorization.Substring("Bearer ".Length), StringComparison.Ordinal) < 0
                && text.IndexOf(this.deniedAuthorization.Substring("Bearer ".Length), StringComparison.Ordinal) < 0
@@ -151,7 +161,7 @@ internal static partial class McpDashboardSmoke
                && text.IndexOf(this.invalidArgument, StringComparison.Ordinal) < 0
                && text.IndexOf(this.client, StringComparison.Ordinal) < 0;
 
-        private string Send(string arguments, string auth, HttpStatusCode expectedStatus)
+        private string Send(string arguments, string auth, HttpStatusCode expectedStatus, string tool = "list_processes")
         {
             var request = WebRequest.CreateHttp(this.endpoint);
             request.Method = "POST";
@@ -164,9 +174,9 @@ internal static partial class McpDashboardSmoke
             request.Headers.Add("Authorization", auth);
             request.Headers.Add("MCP-Protocol-Version", Protocol);
             request.Headers.Add("Mcp-Method", "tools/call");
-            request.Headers.Add("Mcp-Name", "list_processes");
+            request.Headers.Add("Mcp-Name", tool);
             var json = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{"
-                       + "\"name\":\"list_processes\",\"arguments\":" + arguments + ",\"_meta\":{"
+                       + "\"name\":\"" + tool + "\",\"arguments\":" + arguments + ",\"_meta\":{"
                        + "\"io.modelcontextprotocol/protocolVersion\":\"" + Protocol + "\","
                        + "\"io.modelcontextprotocol/clientInfo\":{\"name\":\"" + this.client + "\",\"version\":\"1.0\"},"
                        + "\"io.modelcontextprotocol/clientCapabilities\":{}}}}";
@@ -194,7 +204,7 @@ internal static partial class McpDashboardSmoke
             }
         }
 
-        private static Guid ReadCorrelation(string response)
+        public static Guid ReadCorrelation(string response)
         {
             // Anchor on the structured object to avoid matching the JSON-escaped text fallback.
             var match = Regex.Match(response, "\"structuredContent\"\\s*:\\s*\\{[^{}]*?\"requestId\"\\s*:\\s*\"(?<id>[0-9a-f-]{32,36})\"",

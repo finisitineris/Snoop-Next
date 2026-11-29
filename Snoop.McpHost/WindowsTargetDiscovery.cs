@@ -30,7 +30,14 @@ internal sealed class WindowsTargetDiscovery
     private static readonly TimeSpan ScanBudget = TimeSpan.FromMilliseconds(750);
     private static readonly long MaximumFileTime = DateTime.MaxValue.ToFileTimeUtc();
 
-    public DiscoverySnapshot Capture(string query, CancellationToken cancellationToken)
+    public DiscoveryCandidate? Find(int processId, long processCreationTime, CancellationToken cancellationToken)
+    {
+        var snapshot = this.Capture(string.Empty, cancellationToken, processId);
+        var candidate = snapshot.Candidates.Count == 1 ? snapshot.Candidates[0] : null;
+        return candidate?.ProcessStartUtc.UtcDateTime.ToFileTimeUtc() == processCreationTime ? candidate : null;
+    }
+
+    public DiscoverySnapshot Capture(string query, CancellationToken cancellationToken, int? targetProcess = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         cancellationToken.ThrowIfCancellationRequested();
@@ -67,6 +74,7 @@ internal sealed class WindowsTargetDiscovery
             windowsVisited++;
             if (NativeMethods.GetWindowThreadProcessId(window, out var pid) == 0
                 || pid <= 0
+                || (targetProcess.HasValue && pid != targetProcess.GetValueOrDefault())
                 || acceptedPids.Contains(pid)
                 || !IsVisibleWpfWindow(window, className))
             {

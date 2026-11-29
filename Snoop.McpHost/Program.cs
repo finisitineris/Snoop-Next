@@ -4,6 +4,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Threading.RateLimiting;
 using System.Threading.Tasks;
@@ -49,6 +50,10 @@ internal static class Program
         }
 
         var clients = new McpClientRegistry();
+        using var output = new McpControlWriter();
+        var consent = new McpAttachConsent(clients, output);
+        clients.ClientRevoked += consent.Revoke;
+        clients.ControlClosed += consent.Stop;
         await using var audit = new McpAuditWriter();
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -94,12 +99,12 @@ internal static class Program
         }).WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless);
         if (OperatingSystem.IsWindows())
         {
-            var listProcesses = new ListProcessesTool(audit);
-            mcp.WithListToolsHandler(ListProcessesTool.ListAsync)
-                .WithCallToolHandler(listProcesses.CallAsync);
+            RegisterWindowsTools(mcp, consent, clients, audit);
         }
 
         await using var app = builder.Build();
+        using var shutdown = app.Lifetime.ApplicationStopping.Register(consent.Stop);
+        output.Failed += app.Lifetime.StopApplication;
         var authority = McpHostControl.GetAuthority(port);
         app.Use((context, next) => AuthorizeRequestAsync(context, next, authority, clients, audit));
         app.UseRateLimiter();
@@ -119,9 +124,10 @@ internal static class Program
         }
 
         Console.WriteLine(McpHostControl.Ready);
+        output.Start();
         audit.Start();
         // The launcher owns the only writer. EOF also stops the Host when the launcher exits unexpectedly.
-        var controlClosed = Task.Run(() => clients.ReadCommands(control));
+        var controlClosed = Task.Run(() => clients.ReadCommands(control, output, consent.Complete));
         var stopped = app.WaitForShutdownAsync();
         if (await Task.WhenAny(controlClosed, stopped) == controlClosed)
         {
@@ -136,6 +142,21 @@ internal static class Program
     {
         Console.WriteLine(status);
         return 1;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void RegisterWindowsTools(IMcpServerBuilder mcp, McpAttachConsent consent, McpClientRegistry clients, McpAuditWriter audit)
+    {
+        var listProcesses = new ListProcessesTool(audit);
+        var requestAttach = new RequestAttachTool(consent, clients, audit);
+        mcp.WithListToolsHandler((_, _) => ValueTask.FromResult(new ListToolsResult
+            {
+                Tools = new[] { ListProcessesTool.Definition, RequestAttachTool.Definition },
+            }))
+            .WithCallToolHandler((context, cancellationToken) =>
+                context.Params?.Name == RequestAttachTool.Name
+                    ? requestAttach.CallAsync(context, cancellationToken)
+                    : listProcesses.CallAsync(context, cancellationToken));
     }
 
     private static Task AuthorizeRequestAsync(

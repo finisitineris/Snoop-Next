@@ -1,0 +1,63 @@
+<windows:SnoopBaseWindow x:Class="Snoop.Views.McpAttachConsentDialog"
+                         x:ClassModifier="internal"
+                         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                         xmlns:local="clr-namespace:Snoop.Next.Localization;assembly=Snoop.Next.Localization"
+                         xmlns:windows="clr-namespace:Snoop.Windows;assembly=Snoop.Core"
+                         Title="{local:Loc Mcp.Attach.Title}"
+                         Width="480" SizeToContent="Height" ResizeMode="NoResize"
+                         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+                         FontSize="{DynamicResource SnoopNext.FontSize.UI}"
+                         FontFamily="{DynamicResource SnoopNext.FontFamily.UI}"
+                         PreviewKeyDown="HandlePreviewKeyDown">
+    <Border Padding="20" Background="{DynamicResource SnoopNext.Brush.Background}">
+        <StackPanel KeyboardNavigation.TabNavigation="Cycle">
+            <TextBlock FontWeight="SemiBold" TextWrapping="Wrap" Text="{local:Loc Mcp.Attach.Prompt}" />
+            <Border Margin="0,12" Padding="12" CornerRadius="4"
+                    Background="{DynamicResource SnoopNext.Brush.Panel}"
+                    BorderBrush="{DynamicResource SnoopNext.Brush.Border}" BorderThickness="1">
+                <ScrollViewer MaxHeight="280" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="McpAttachProcessNameLabel" Margin="0,0,12,5" Text="{local:Loc Mcp.Attach.Process}" />
+                        <TextBlock x:Name="McpAttachProcessName" Grid.Column="1" Margin="0,0,0,5" TextWrapping="Wrap"
+                                   AutomationProperties.LabeledBy="{Binding ElementName=McpAttachProcessNameLabel}" />
+                        <TextBlock x:Name="McpAttachProcessIdLabel" Grid.Row="1" Margin="0,0,12,5" Text="{local:Loc Mcp.Attach.ProcessId}" />
+                        <TextBlock x:Name="McpAttachProcessId" Grid.Row="1" Grid.Column="1" Margin="0,0,0,5"
+                                   AutomationProperties.LabeledBy="{Binding ElementName=McpAttachProcessIdLabel}" />
+                        <TextBlock x:Name="McpAttachStartedUtcLabel" Grid.Row="2" Margin="0,0,12,5" Text="{local:Loc Mcp.Attach.StartedUtc}" />
+                        <TextBlock x:Name="McpAttachStartedUtc" Grid.Row="2" Grid.Column="1" Margin="0,0,0,5" TextWrapping="Wrap"
+                                   AutomationProperties.LabeledBy="{Binding ElementName=McpAttachStartedUtcLabel}" />
+                        <TextBlock x:Name="McpAttachProcessPathLabel" Grid.Row="3" Margin="0,0,12,5" Text="{local:Loc Mcp.Attach.ExecutablePath}" />
+                        <TextBlock x:Name="McpAttachProcessPath" Grid.Row="3" Grid.Column="1" Margin="0,0,0,5" TextWrapping="Wrap"
+                                   AutomationProperties.LabeledBy="{Binding ElementName=McpAttachProcessPathLabel}" />
+                        <TextBlock x:Name="McpAttachClientIdLabel" Grid.Row="4" Margin="0,0,12,5" Text="{local:Loc Mcp.Attach.ClientId}" />
+                        <TextBlock x:Name="McpAttachClientId" Grid.Row="4" Grid.Column="1" Margin="0,0,0,5" TextWrapping="Wrap" FontFamily="Consolas"
+                                   AutomationProperties.LabeledBy="{Binding ElementName=McpAttachClientIdLabel}" />
+                        <TextBlock x:Name="McpAttachRequestIdLabel" Grid.Row="5" Margin="0,0,12,0" Text="{local:Loc Mcp.Audit.RequestId}" />
+                        <TextBlock x:Name="McpAttachRequestId" Grid.Row="5" Grid.Column="1" TextWrapping="Wrap" FontFamily="Consolas"
+                                   AutomationProperties.LabeledBy="{Binding ElementName=McpAttachRequestIdLabel}" />
+                    </Grid>
+                </ScrollViewer>
+            </Border>
+            <TextBlock TextWrapping="Wrap" Text="{local:Loc Mcp.Attach.DecisionHint}" />
+            <WrapPanel Margin="0,16,0,0" HorizontalAlignment="Right">
+                <Button x:Name="McpAttachDenyButton" MinWidth="88" MinHeight="34" Margin="0,0,8,0"
+                        IsDefault="True" Content="{local:Loc Mcp.Attach.Deny}" Click="HandleDeny" />
+                <Button x:Name="McpAttachApproveButton" MinWidth="88" MinHeight="34"
+                        Content="{local:Loc Mcp.Attach.Approve}" Click="HandleApprove" />
+            </WrapPanel>
+        </StackPanel>
+    </Border>
+</windows:SnoopBaseWindow>

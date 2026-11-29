@@ -58,7 +58,12 @@ function Start-McpHost([int]$ListenPort, [string]$ControlVersion, [int]$ExtraCon
         } elseif (-not $KeepInputOpen) {
             $process.StandardInput.Close()
         }
-        return @{ Process = $process; Stderr = $stderr; Output = [System.Text.StringBuilder]::new() }
+        return @{
+            Process = $process
+            Stderr = $stderr
+            Output = [System.Text.StringBuilder]::new()
+            Cancellations = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        }
     } catch {
         if ($started) { Remove-SmokeProcess $process } else { $process.Dispose() }
         throw
@@ -79,8 +84,7 @@ function Write-McpControlLine($Instance, [string]$Line) {
     $Instance.Process.StandardInput.Flush()
 }
 
-function Assert-McpClientCommand($Instance, [string]$Command, [string]$ClientId, [string]$Expected) {
-    Write-McpControlLine $Instance $Command
+function Read-McpControlFrame($Instance) {
     $timeout = [System.Diagnostics.Stopwatch]::StartNew()
     while ($timeout.ElapsedMilliseconds -lt 5000) {
         $line = $Instance.Process.StandardOutput.ReadLineAsync()
@@ -89,12 +93,21 @@ function Assert-McpClientCommand($Instance, [string]$Command, [string]$ClientId,
             [void]$Instance.Output.AppendLine($line.Result)
             continue
         }
-        if ($line.Result -cne "CLIENT1`t$ClientId`t$Expected") {
-            throw "MCP Host returned an unexpected client control acknowledgment. Expected $Expected."
-        }
-        return
+        return $line.Result
     }
-    throw "MCP Host did not acknowledge the client control command with $Expected."
+    throw 'MCP Host did not send a control frame within 5 seconds.'
+}
+
+function Assert-McpClientCommand($Instance, [string]$Command, [string]$ClientId, [string]$Expected) {
+    Write-McpControlLine $Instance $Command
+    $line = Read-McpControlFrame $Instance
+    if ($line -cmatch '\AATTACH_CANCEL1\t([0-9a-f]{32})\z') {
+        if (-not $Instance.Cancellations.Add($Matches[1])) { throw 'MCP Host emitted a duplicate cancellation.' }
+        $line = Read-McpControlFrame $Instance
+    }
+    if ($line -cne "CLIENT1`t$ClientId`t$Expected") {
+        throw "MCP Host returned an unexpected client control acknowledgment. Expected $Expected."
+    }
 }
 
 function New-McpToken {
@@ -106,6 +119,7 @@ function Assert-McpHostExited($Instance, [string[]]$PrivateValues = @()) {
     if (-not $Instance.Process.WaitForExit(10000)) { throw 'MCP Host did not exit within 10 seconds.' }
     if (-not $Instance.Stderr.Wait(1000)) { throw 'MCP Host did not close stderr.' }
     if (-not $remainingOutput.Wait(1000)) { throw 'MCP Host did not close stdout.' }
+    if ($Instance.Cancellations.Count -ne 0) { throw 'MCP Host emitted an unexpected prompt cancellation.' }
     [void]$Instance.Output.Append($remainingOutput.Result)
     $stdout = $Instance.Output.ToString()
     foreach ($value in $PrivateValues) {
@@ -124,8 +138,9 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
         while ($null -ne ($line = $reader.ReadLine())) {
             $fields = $line -csplit '\t'
             if ($fields.Count -ne 6 -or $fields[0] -cne 'AUDIT2' -or
-                $fields[2] -cnotin @('Request', 'ListProcesses') -or
-                $fields[3] -cnotin @('Succeeded', 'Denied', 'InvalidValue', 'StaleCursor', 'RateLimited', 'InspectorError', 'Cancelled') -or
+                $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach') -or
+                $fields[3] -cnotin @('Succeeded', 'Denied', 'InvalidValue', 'StaleCursor', 'RateLimited', 'InspectorError', 'Cancelled',
+                    'Approved', 'ConsentBusy', 'TargetExited', 'TimedOut') -or
                 $fields[4] -cnotmatch '\A[0-9a-f]{32}\z' -or $fields[5] -cnotmatch '\A(?:[0-9a-f]{32}|-)\z') {
                 throw 'MCP Host emitted an invalid audit record.'
             }
@@ -139,9 +154,9 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
                 if ($fields[5] -cne '-') { throw 'A rejected HTTP request was incorrectly attributed to a client.' }
                 $hasDenial = $true
             }
-            if ($fields[2] -ceq 'ListProcesses') {
+            if ($fields[2] -cin @('ListProcesses', 'RequestAttach')) {
                 if ($records.ContainsKey($fields[4])) { throw 'MCP Host audited a tool call more than once.' }
-                $records.Add($fields[4], @($fields[3], $fields[5]))
+                $records.Add($fields[4], @($fields[3], $fields[5], $fields[2]))
             }
         }
     } finally {
@@ -151,8 +166,9 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
     if (-not $hasDenial) { throw 'MCP Host did not audit an unauthenticated request.' }
     foreach ($expected in $ExpectedRecords.GetEnumerator()) {
         $actual = $records[$expected.Key]
-        if ($null -eq $actual -or $actual[0] -cne $expected.Value[0] -or $actual[1] -cne $expected.Value[1]) {
-            throw 'MCP Host did not correlate a discovery call with its outcome and authenticated client.'
+        $action = if ($expected.Value.Count -eq 3) { $expected.Value[2] } else { 'ListProcesses' }
+        if ($null -eq $actual -or $actual[0] -cne $expected.Value[0] -or $actual[1] -cne $expected.Value[1] -or $actual[2] -cne $action) {
+            throw 'MCP Host did not correlate a tool call with its outcome and authenticated client.'
         }
     }
 }
@@ -186,7 +202,9 @@ function Invoke-McpRequest {
         [string]$ToolName,
         [hashtable]$ToolArguments = @{},
         [string]$ClientName = 'Snoop.McpHost.Smoke',
-        [switch]$ReadRpcError
+        [switch]$ReadRpcError,
+        [switch]$Begin,
+        [System.Threading.CancellationToken]$CancellationToken = [System.Threading.CancellationToken]::None
     )
 
     $request = [System.Net.Http.HttpRequestMessage]::new($HttpMethod, "http://127.0.0.1:$port$UriPath")
@@ -221,7 +239,20 @@ function Invoke-McpRequest {
             $request.Content = [System.Net.Http.StringContent]::new($message, [System.Text.Encoding]::UTF8, 'application/json')
         }
 
-        $response = $client.Send($request)
+        $response = $client.SendAsync($request, $CancellationToken)
+    } catch {
+        $request.Dispose()
+        throw
+    }
+
+    $pending = @{ Request = $request; Response = $response }
+    if ($Begin) { return $pending }
+    return Complete-McpRequest $pending $Scenario $ExpectedStatus -ReadRpcError:$ReadRpcError
+}
+
+function Complete-McpRequest($Pending, [string]$Scenario, [int]$ExpectedStatus, [switch]$ReadRpcError) {
+    try {
+        $response = $Pending.Response.GetAwaiter().GetResult()
         try {
             if ([int]$response.StatusCode -ne $ExpectedStatus) {
                 throw "$Scenario returned HTTP $([int]$response.StatusCode), expected $ExpectedStatus."
@@ -252,7 +283,7 @@ function Invoke-McpRequest {
             $response.Dispose()
         }
     } finally {
-        $request.Dispose()
+        $Pending.Request.Dispose()
     }
 }
 
@@ -335,6 +366,151 @@ function Invoke-ListProcesses([string]$Scenario, [hashtable]$ToolArguments, [str
     return $data
 }
 
+function Assert-AttachResult([object]$Reply, [string]$Scenario, [string]$ExpectedError,
+                             [int]$ProcessId = 0, [datetime]$StartUtc = [datetime]::MinValue,
+                             [string]$ExpectedCorrelation = '') {
+    if ($Reply['jsonrpc'] -cne '2.0' -or $Reply['id'] -ne 1 -or $Reply['error']) {
+        throw "$Scenario did not produce a successful JSON-RPC response."
+    }
+    $result = $Reply['result']
+    $envelope = $result['structuredContent']
+    Assert-ObjectFields $envelope @('schemaVersion', 'requestId', 'attachmentId', 'ok', 'data', 'error') $Scenario
+    if ($envelope['schemaVersion'] -cne '1.0' -or $envelope['requestId'] -cnotmatch '\A[0-9a-f]{32}\z' -or
+        ($ExpectedCorrelation -and $envelope['requestId'] -cne $ExpectedCorrelation) -or
+        $envelope['ok'] -isnot [bool] -or $null -ne $envelope['attachmentId']) {
+        throw "$Scenario returned invalid response metadata."
+    }
+    if ($ExpectedError) {
+        Assert-ObjectFields $envelope['error'] @('code', 'message', 'retryable') $Scenario
+        if ($result['isError'] -ne $true -or $envelope['ok'] -or $null -ne $envelope['data'] -or
+            $envelope['error']['code'] -cne $ExpectedError -or
+            [string]::IsNullOrWhiteSpace($envelope['error']['message']) -or $envelope['error']['retryable'] -isnot [bool]) {
+            throw "$Scenario did not return the expected $ExpectedError tool error."
+        }
+    } else {
+        $data = $envelope['data']
+        Assert-ObjectFields $data @('state', 'processId', 'processStartUtc') $Scenario
+        if ($result['isError'] -eq $true -or -not $envelope['ok'] -or $null -ne $envelope['error'] -or
+            $data['state'] -cne 'approved' -or
+            ($data['processId'] -isnot [long] -and $data['processId'] -isnot [int]) -or $data['processId'] -ne $ProcessId -or
+            (Read-McpUtc $data['processStartUtc'] $Scenario).ToFileTimeUtc() -ne $StartUtc.ToFileTimeUtc()) {
+            throw "$Scenario did not report approval of the exact requested target."
+        }
+    }
+    return $envelope['requestId']
+}
+
+function Read-AttachPrompt($Instance, [string]$ClientId, [int]$ProcessId, [datetime]$StartUtc) {
+    $fields = (Read-McpControlFrame $Instance) -csplit '\t'
+    $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    if ($fields.Count -ne 5 -or $fields[0] -cne 'ATTACH1' -or $fields[1] -cnotmatch '\A[0-9a-f]{32}\z' -or
+        $fields[2] -cne $ClientId -or $fields[3] -cne $ProcessId.ToString($culture) -or
+        $fields[4] -cne $StartUtc.ToFileTimeUtc().ToString($culture)) {
+        throw 'MCP Host did not prompt for the authenticated client and exact target instance.'
+    }
+    return $fields[1]
+}
+
+function Assert-AttachCancellation($Instance, [string]$Correlation) {
+    if (-not $Instance.Cancellations.Remove($Correlation) -and
+        (Read-McpControlFrame $Instance) -cne "ATTACH_CANCEL1`t$Correlation") {
+        throw 'MCP Host did not cancel the pending launcher prompt.'
+    }
+}
+
+function Test-McpAttachConsent($Instance, [System.Diagnostics.Process]$Target, [string]$FirstClientId,
+                               [hashtable]$FirstHeaders, [string]$OtherClientId, [hashtable]$OtherHeaders,
+                               [string]$PrivateRequestId, [hashtable]$ExpectedAudit) {
+    $startUtc = $Target.StartTime.ToUniversalTime()
+    $targetArgs = @{
+        processId = $Target.Id
+        processStartUtc = $startUtc.ToString('O', [System.Globalization.CultureInfo]::InvariantCulture)
+        requestId = $PrivateRequestId
+    }
+    $attach = @{
+        RpcMethod = 'tools/call'
+        ToolName = 'request_attach'
+        ClientName = $privateClient
+    }
+    Invoke-McpRequest 'Unauthenticated attach request' 401 @attach -ToolArguments $targetArgs
+    $spoofed = Invoke-McpRequest 'Attach request with a self-reported client ID' 200 @attach -Headers $FirstHeaders `
+        -ToolArguments ($targetArgs + @{ clientId = $OtherClientId })
+    $spoofedId = Assert-AttachResult $spoofed 'Self-reported client ID' 'INVALID_VALUE'
+    $ExpectedAudit.Add($spoofedId, @('InvalidValue', $FirstClientId, 'RequestAttach'))
+
+    $invalidArgs = $targetArgs.Clone()
+    $invalidArgs.requestId = ('x' * 129)
+    $invalid = Invoke-McpRequest 'Attach request with an oversized request ID' 200 @attach -Headers $FirstHeaders `
+        -ToolArguments $invalidArgs
+    [void](Assert-AttachResult $invalid 'Oversized request ID' 'INVALID_VALUE')
+
+    $staleArgs = $targetArgs.Clone()
+    $staleArgs.processStartUtc = $startUtc.AddTicks(1).ToString('O', [System.Globalization.CultureInfo]::InvariantCulture)
+    $stale = Invoke-McpRequest 'Attach request for a different process generation' 200 @attach -Headers $FirstHeaders `
+        -ToolArguments $staleArgs
+    $staleId = Assert-AttachResult $stale 'Different process generation' 'TARGET_EXITED'
+    $ExpectedAudit.Add($staleId, @('TargetExited', $FirstClientId, 'RequestAttach'))
+
+    $pending = Invoke-McpRequest 'Attach approval' 200 @attach -Headers $FirstHeaders -ToolArguments $targetArgs -Begin
+    $approvalId = Read-AttachPrompt $Instance $FirstClientId $Target.Id $startUtc
+    $busy = Invoke-McpRequest 'Concurrent attach request' 200 @attach -Headers $OtherHeaders -ToolArguments $targetArgs
+    $busyId = Assert-AttachResult $busy 'Concurrent attach request' 'CONSENT_BUSY'
+    $ExpectedAudit.Add($busyId, @('ConsentBusy', $OtherClientId, 'RequestAttach'))
+    $staleCorrelation = [Guid]::NewGuid().ToString('N')
+    Write-McpControlLine $Instance "ATTACH_RESULT1`t$staleCorrelation`tDenied"
+    Write-McpControlLine $Instance "ATTACH_RESULT1`t$approvalId`tApproved"
+    $approved = Complete-McpRequest $pending 'Attach approval' 200
+    [void](Assert-AttachResult $approved 'Attach approval' '' $Target.Id $startUtc $approvalId)
+    $ExpectedAudit.Add($approvalId, @('Approved', $FirstClientId, 'RequestAttach'))
+
+    $deniedArgs = $targetArgs.Clone()
+    $deniedArgs.processStartUtc = [DateTimeOffset]::new($startUtc).ToString('O', [System.Globalization.CultureInfo]::InvariantCulture)
+    $pending = Invoke-McpRequest 'Attach denial' 200 @attach -Headers $OtherHeaders -ToolArguments $deniedArgs -Begin
+    $denialId = Read-AttachPrompt $Instance $OtherClientId $Target.Id $startUtc
+    Write-McpControlLine $Instance "ATTACH_RESULT1`t$denialId`tDenied"
+    $denied = Complete-McpRequest $pending 'Attach denial' 200
+    [void](Assert-AttachResult $denied 'Attach denial' 'PERMISSION_DENIED' -ExpectedCorrelation $denialId)
+    $ExpectedAudit.Add($denialId, @('Denied', $OtherClientId, 'RequestAttach'))
+    Write-Host 'PASS MCP Host binds approval and denial to the exact WPF target, rejects spoofed or stale input, and preserves the original prompt'
+
+    $pending = Invoke-McpRequest 'Unanswered attach request' 200 @attach -Headers $OtherHeaders -ToolArguments $targetArgs -Begin
+    $expiredId = Read-AttachPrompt $Instance $OtherClientId $Target.Id $startUtc
+    $expired = Complete-McpRequest $pending 'Unanswered attach request' 200
+    [void](Assert-AttachResult $expired 'Unanswered attach request' 'TIMEOUT' -ExpectedCorrelation $expiredId)
+    Assert-AttachCancellation $Instance $expiredId
+    $ExpectedAudit.Add($expiredId, @('TimedOut', $OtherClientId, 'RequestAttach'))
+    Write-Host 'PASS MCP Host expires an unanswered approval and withdraws the prompt'
+
+    $abort = [System.Threading.CancellationTokenSource]::new()
+    try {
+        $pending = Invoke-McpRequest 'Abandoned attach request' 200 @attach -Headers $OtherHeaders -ToolArguments $targetArgs `
+            -CancellationToken $abort.Token -Begin
+        $abandonedId = Read-AttachPrompt $Instance $OtherClientId $Target.Id $startUtc
+        $abort.Cancel()
+        try {
+            [void](Complete-McpRequest $pending 'Abandoned attach request' 200)
+            throw 'The HTTP client unexpectedly received a response after abandoning the pending prompt.'
+        } catch [System.OperationCanceledException] {
+            Assert-AttachCancellation $Instance $abandonedId
+        }
+        $ExpectedAudit.Add($abandonedId, @('Cancelled', $OtherClientId, 'RequestAttach'))
+    } finally {
+        $abort.Dispose()
+    }
+
+    $pending = Invoke-McpRequest 'Revoke a client with a pending attach request' 200 @attach -Headers $FirstHeaders `
+        -ToolArguments $targetArgs -Begin
+    $revokedId = Read-AttachPrompt $Instance $FirstClientId $Target.Id $startUtc
+    Assert-McpClientCommand $Instance "REMOVE1`t$FirstClientId" $FirstClientId 'Removed'
+    $revoked = Complete-McpRequest $pending 'Revoke pending attach' 200
+    [void](Assert-AttachResult $revoked 'Revoke pending attach' 'CLIENT_DISCONNECTED' -ExpectedCorrelation $revokedId)
+    Assert-AttachCancellation $Instance $revokedId
+    $ExpectedAudit.Add($revokedId, @('Cancelled', $FirstClientId, 'RequestAttach'))
+    Write-McpControlLine $Instance "ATTACH_RESULT1`t$revokedId`tApproved"
+    Invoke-McpRequest 'A revoked client cannot request another attach' 401 @attach -Headers $FirstHeaders -ToolArguments $targetArgs
+    Write-Host 'PASS MCP Host clears prompts after caller disconnect or revocation and ignores a late approval'
+}
+
 function Start-WpfFixture([string]$Title) {
     $startInfo = [System.Diagnostics.ProcessStartInfo]::new($WpfFixturePath)
     $startInfo.ArgumentList.Add($Title)
@@ -363,7 +539,7 @@ $handler = [System.Net.Http.HttpClientHandler]::new()
 $handler.UseProxy = $false
 $handler.AllowAutoRedirect = $false
 $client = [System.Net.Http.HttpClient]::new($handler)
-$client.Timeout = [TimeSpan]::FromSeconds(10)
+$client.Timeout = [TimeSpan]::FromSeconds(45)
 $reservation = $null
 $extraReservation = $null
 $instance = $null
@@ -461,12 +637,14 @@ try {
         $discovery['result']['capabilities']['tools'] -isnot [System.Collections.IDictionary]) {
         throw 'Discovery did not expose the expected protocol, host identity and tools capability.'
     }
-    $toolList = Invoke-McpRequest 'Read-only tool catalog' 200 -RpcMethod 'tools/list' -Headers $authorization
+    $toolList = Invoke-McpRequest 'Discovery and explicit approval tool catalog' 200 -RpcMethod 'tools/list' -Headers $authorization
     $tools = @($toolList['result']['tools'])
-    if ($toolList['id'] -ne 1 -or $tools.Count -ne 1 -or $tools[0]['name'] -cne 'list_processes') {
-        throw 'The MCP Host must register exactly the list_processes tool.'
+    $listTool = @($tools | Where-Object { $_['name'] -ceq 'list_processes' })
+    $attachTool = @($tools | Where-Object { $_['name'] -ceq 'request_attach' })
+    if ($toolList['id'] -ne 1 -or $tools.Count -ne 2 -or $listTool.Count -ne 1 -or $attachTool.Count -ne 1) {
+        throw 'The MCP Host must register list_processes and request_attach.'
     }
-    $tool = $tools[0]
+    $tool = $listTool[0]
     $annotations = $tool['annotations']
     if ($annotations['readOnlyHint'] -ne $true -or $annotations['destructiveHint'] -ne $false -or
         $annotations['openWorldHint'] -ne $false) {
@@ -481,7 +659,14 @@ try {
         $properties['pageSize']['minimum'] -ne 1 -or $properties['pageSize']['maximum'] -ne 100) {
         throw 'The discovery tool did not advertise the expected input constraints.'
     }
-    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes list_processes'
+    $attachInput = $attachTool[0]['inputSchema']
+    $attachFields = @('processId', 'processStartUtc', 'requestId')
+    Assert-ObjectFields $attachInput['properties'] $attachFields 'The attach approval tool input schema'
+    if ($attachInput['type'] -cne 'object' -or $attachInput['additionalProperties'] -ne $false -or
+        @($attachInput['required']).Count -ne 3 -or @($attachFields | Where-Object { $attachInput['required'] -cnotcontains $_ }).Count -ne 0) {
+        throw 'The attach approval tool did not require the exact target and request fields.'
+    }
+    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes discovery and explicit attach approval'
 
     $successId = ''
     $invalidId = ''
@@ -590,6 +775,7 @@ try {
     Invoke-McpRequest 'Previous active credential after registering a replacement' 401 -Headers $secondAuthorization
     [void](Invoke-McpRequest 'New credential after restart' 200 -Headers @{ Authorization = "Bearer $replacementToken" })
 
+    $restartAudit = @{}
     if ($WpfFixturePath) {
         $freshToken = New-McpToken
         $reissuedToken = New-McpToken
@@ -603,16 +789,22 @@ try {
 
         Assert-McpClientCommand $instance "REMOVE1`t$clientId" $clientId 'Removed'
         Assert-McpClientCommand $instance "ADD1`t$clientId`t$reissuedToken" $clientId 'Added'
+        $reissuedAuthorization = @{ Authorization = "Bearer $reissuedToken" }
         Invoke-ListProcesses 'Re-pairing a client invalidates its prior cursor' @{ cursor = $oldCursor } 'STALE_HANDLE' `
-            -Headers @{ Authorization = "Bearer $reissuedToken" }
+            -Headers $reissuedAuthorization
         Invoke-McpRequest 'Prior credential after re-pairing the same client ID' 401 -Headers $freshAuthorization
         Write-Host 'PASS re-pairing a client ID invalidates its previous credential and discovery cursor'
+
+        $privateRequestId = 'audit-attach-' + [Guid]::NewGuid().ToString('N')
+        $privateValues += $privateRequestId
+        Test-McpAttachConsent $instance $firstFixture $clientId $reissuedAuthorization $secondClientId `
+            @{ Authorization = "Bearer $replacementToken" } $privateRequestId $restartAudit
     }
 
     $instance.Process.StandardInput.Close()
     Assert-McpHostExited $instance $privateValues
     if ($instance.Process.ExitCode -ne 0) { throw 'Restarted MCP Host did not stop cleanly after stdin closed.' }
-    Assert-McpAudit $instance @{}
+    Assert-McpAudit $instance $restartAudit
     Write-Host 'PASS MCP Host invalidates every prior credential after restart'
 } finally {
     if ($null -ne $secondFixture) { Remove-SmokeProcess $secondFixture }

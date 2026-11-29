@@ -173,7 +173,12 @@ internal partial class McpDashboard
         {
             var entry = entries[i];
             var time = entry.TimestampUtc.UtcDateTime.ToString("G", text.UICulture) + " UTC";
-            var action = text[entry.Action == McpAuditAction.ListProcesses ? "Mcp.Audit.ListProcesses" : "Mcp.Audit.Request"];
+            var action = text[entry.Action switch
+            {
+                McpAuditAction.ListProcesses => "Mcp.Audit.ListProcesses",
+                McpAuditAction.RequestAttach => "Mcp.Audit.RequestAttach",
+                _ => "Mcp.Audit.Request",
+            }];
             var outcome = text[entry.Outcome switch
             {
                 McpAuditOutcome.Succeeded => "Mcp.Audit.Succeeded",
@@ -181,8 +186,14 @@ internal partial class McpDashboard
                 McpAuditOutcome.InvalidValue => "Mcp.Audit.InvalidValue",
                 McpAuditOutcome.StaleCursor => "Mcp.Audit.StaleCursor",
                 McpAuditOutcome.RateLimited => "Mcp.Audit.RateLimited",
-                McpAuditOutcome.InspectorError => "Mcp.Audit.InspectorError",
+                McpAuditOutcome.InspectorError => entry.Action == McpAuditAction.RequestAttach
+                    ? "Mcp.Audit.ConsentUnavailable"
+                    : "Mcp.Audit.InspectorError",
                 McpAuditOutcome.Cancelled => "Mcp.Audit.Cancelled",
+                McpAuditOutcome.Approved => "Mcp.Audit.Approved",
+                McpAuditOutcome.ConsentBusy => "Mcp.Audit.ConsentBusy",
+                McpAuditOutcome.TargetExited => "Mcp.Audit.TargetExited",
+                McpAuditOutcome.TimedOut => "Mcp.Audit.TimedOut",
                 _ => "Mcp.Audit.UnknownOutcome",
             }];
             var requestId = entry.RequestId.ToString("D");

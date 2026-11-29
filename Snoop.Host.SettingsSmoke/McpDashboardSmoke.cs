@@ -138,11 +138,15 @@ internal static partial class McpDashboardSmoke
             Require(audit.Items.Count == 0 && auditEmpty.IsVisible, "empty audit history for a new service run");
             Require(clients.Items.Count == 0 && clientsEmpty.IsVisible && !revoke.IsEnabled, "empty paired-client view for a new service run");
             secondClient.SendRevoked();
-            chooser.Close();
+            VerifyAttachConsent(chooser, dashboard, testEndpoint);
+            Click(Find<Button>(dashboard, "McpHostStartButton"));
+            WaitFor(() => status.Text == localization["Mcp.StateRunning"], "running state before launcher cleanup");
+            VerifyLauncherCloseWithConsent(chooser, testEndpoint);
             WaitFor(() => !IsListening(testPort), "listener cleanup after closing the launcher");
             Console.WriteLine("PASS: MCP dashboard starts stopped, recovers from a loopback port conflict, and releases its listener on stop or launcher close");
             Console.WriteLine("PASS: MCP dashboard displays redacted, correlated audit outcomes, retains them after closing and stopping, and clears them on restart");
             Console.WriteLine("PASS: MCP dashboard shows distinct pairings and client audit IDs, revokes only the selected pairing, and invalidates remaining credentials on restart");
+            Console.WriteLine("PASS: MCP attach consent identifies the owned WPF target, audits approval and dismissal, and clears pending requests on revocation, Host stop or launcher close");
             return 0;
         }
         catch (Exception exception)

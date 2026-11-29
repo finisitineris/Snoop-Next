@@ -23,6 +23,10 @@ internal sealed class McpAuditReader
 
     public event EventHandler? Changed;
 
+    public event Action<McpAuditReader, McpAttachRequest>? AttachRequested;
+
+    public event Action<McpAuditReader, Guid>? AttachCancelled;
+
     public IReadOnlyList<McpAuditEntry> Snapshot()
     {
         lock (this.gate)
@@ -61,6 +65,14 @@ internal sealed class McpAuditReader
                     if (McpAuditEntry.Parse(line) is { } entry)
                     {
                         this.Add(entry);
+                    }
+                    else if (McpAttachRequest.Parse(line) is { } request)
+                    {
+                        _ = this.dispatcher.BeginInvoke(new Action(() => this.AttachRequested?.Invoke(this, request)));
+                    }
+                    else if (McpAttachRequest.TryParseCancel(line, out var requestId))
+                    {
+                        _ = this.dispatcher.BeginInvoke(new Action(() => this.AttachCancelled?.Invoke(this, requestId)));
                     }
                     else
                     {

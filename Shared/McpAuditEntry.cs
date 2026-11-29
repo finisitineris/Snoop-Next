@@ -7,6 +7,7 @@ internal enum McpAuditAction
 {
     Request,
     ListProcesses,
+    RequestAttach,
 }
 
 internal enum McpAuditOutcome
@@ -18,6 +19,10 @@ internal enum McpAuditOutcome
     RateLimited,
     InspectorError,
     Cancelled,
+    Approved,
+    ConsentBusy,
+    TargetExited,
+    TimedOut,
 }
 
 internal sealed class McpAuditEntry

@@ -24,7 +24,7 @@ internal sealed class ListProcessesTool
     private const int MaximumCursors = 16;
     private static readonly TimeSpan CursorLifetime = TimeSpan.FromSeconds(30);
 
-    private static readonly Tool Definition = new()
+    public static readonly Tool Definition = new()
     {
         Name = ToolName,
         Description = "List visible local WPF process candidates for the current Windows user and session.",
@@ -52,10 +52,6 @@ internal sealed class ListProcessesTool
     {
         this.audit = audit;
     }
-
-    public static ValueTask<ListToolsResult> ListAsync(
-        RequestContext<ListToolsRequestParams> context, CancellationToken cancellationToken)
-        => ValueTask.FromResult(new ListToolsResult { Tools = new[] { Definition } });
 
     public ValueTask<CallToolResult> CallAsync(
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
@@ -224,20 +220,11 @@ internal sealed class ListProcessesTool
     }
 
     private CallToolResult Error(Guid clientId, string code, string message, bool retryable = false)
-        => this.Result(clientId, page: null, new ToolError(code, message, retryable));
+        => this.Result(clientId, page: null, new McpToolError(code, message, retryable));
 
-    private CallToolResult Result(Guid clientId, DiscoveryPage? page, ToolError? error)
+    private CallToolResult Result(Guid clientId, DiscoveryPage? page, McpToolError? error)
     {
         var requestId = Guid.NewGuid();
-        var output = JsonSerializer.SerializeToElement(new
-        {
-            schemaVersion = "1.0",
-            requestId = requestId.ToString("N"),
-            attachmentId = (string?)null,
-            ok = error is null,
-            data = page,
-            error,
-        }, JsonSerializerOptions.Web);
         this.audit.Record(McpAuditAction.ListProcesses, error?.Code switch
         {
             null => McpAuditOutcome.Succeeded,
@@ -246,12 +233,7 @@ internal sealed class ListProcessesTool
             "RATE_LIMITED" => McpAuditOutcome.RateLimited,
             _ => McpAuditOutcome.InspectorError,
         }, requestId, clientId);
-        return new CallToolResult
-        {
-            IsError = error is not null,
-            StructuredContent = output,
-            Content = new[] { new TextContentBlock { Text = output.GetRawText() } },
-        };
+        return McpToolResult.Create(requestId, page, error);
     }
 
     private sealed record Continuation(
@@ -259,6 +241,4 @@ internal sealed class ListProcessesTool
 
     private sealed record DiscoveryPage(
         IReadOnlyList<DiscoveryCandidate> Items, string? NextCursor, DateTimeOffset CapturedUtc, bool Partial);
-
-    private sealed record ToolError(string Code, string Message, bool Retryable);
 }

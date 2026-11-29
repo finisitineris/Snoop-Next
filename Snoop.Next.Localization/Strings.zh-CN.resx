@@ -125,10 +125,21 @@
   <data name="Mcp.ErrorUnexpectedExit" xml:space="preserve"><value>MCP 服务异常退出，请尝试重新启动。</value></data>
   <data name="Mcp.ErrorUnsupportedArchitecture" xml:space="preserve"><value>此 Windows 架构暂不支持 MCP 服务。</value></data>
   <data name="Mcp.ErrorClientControlFailed" xml:space="preserve"><value>与 MCP 服务的连接已断开。请重新启动服务后配对客户端。</value></data>
+  <data name="Mcp.Attach.Title" xml:space="preserve"><value>MCP 附加请求</value></data>
+  <data name="Mcp.Attach.Prompt" xml:space="preserve"><value>一个已配对的 MCP 客户端请求附加到此进程。</value></data>
+  <data name="Mcp.Attach.Process" xml:space="preserve"><value>进程</value></data>
+  <data name="Mcp.Attach.ProcessId" xml:space="preserve"><value>进程 ID</value></data>
+  <data name="Mcp.Attach.StartedUtc" xml:space="preserve"><value>启动时间</value></data>
+  <data name="Mcp.Attach.ExecutablePath" xml:space="preserve"><value>可执行文件</value></data>
+  <data name="Mcp.Attach.ClientId" xml:space="preserve"><value>客户端 ID</value></data>
+  <data name="Mcp.Attach.DecisionHint" xml:space="preserve"><value>Snoop 会记录本次请求的审批结果。附加到进程是单独的操作。</value></data>
+  <data name="Mcp.Attach.Deny" xml:space="preserve"><value>拒绝</value></data>
+  <data name="Mcp.Attach.Approve" xml:space="preserve"><value>批准</value></data>
   <data name="Mcp.Audit.Title" xml:space="preserve"><value>最近的 MCP 活动</value></data>
   <data name="Mcp.Audit.Empty" xml:space="preserve"><value>暂无 MCP 活动。</value></data>
   <data name="Mcp.Audit.Request" xml:space="preserve"><value>MCP 请求</value></data>
   <data name="Mcp.Audit.ListProcesses" xml:space="preserve"><value>列出进程</value></data>
+  <data name="Mcp.Audit.RequestAttach" xml:space="preserve"><value>请求附加</value></data>
   <data name="Mcp.Audit.Succeeded" xml:space="preserve"><value>成功</value></data>
   <data name="Mcp.Audit.Denied" xml:space="preserve"><value>已拒绝</value></data>
   <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>参数无效</value></data>
@@ -136,6 +147,11 @@
   <data name="Mcp.Audit.RateLimited" xml:space="preserve"><value>请求受限</value></data>
   <data name="Mcp.Audit.InspectorError" xml:space="preserve"><value>发现失败</value></data>
   <data name="Mcp.Audit.Cancelled" xml:space="preserve"><value>已取消</value></data>
+  <data name="Mcp.Audit.Approved" xml:space="preserve"><value>已批准</value></data>
+  <data name="Mcp.Audit.ConsentBusy" xml:space="preserve"><value>有其他请求待审批</value></data>
+  <data name="Mcp.Audit.ConsentUnavailable" xml:space="preserve"><value>审批不可用</value></data>
+  <data name="Mcp.Audit.TargetExited" xml:space="preserve"><value>目标不可用</value></data>
+  <data name="Mcp.Audit.TimedOut" xml:space="preserve"><value>请求已超时</value></data>
   <data name="Mcp.Audit.UnknownOutcome" xml:space="preserve"><value>未知结果</value></data>
   <data name="Mcp.Audit.Client" xml:space="preserve"><value>客户端</value></data>
   <data name="Mcp.Audit.UnverifiedClient" xml:space="preserve"><value>未验证</value></data>
