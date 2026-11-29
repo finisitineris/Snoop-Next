@@ -532,6 +532,28 @@ function Test-ReadOnlyPropertyWrite($Instance, [string]$ClientId, [string]$Token
         $expectedAudit.Add($denialId, @('Denied', $ClientId, 'SetProperty'))
     }
 
+    $modeId = [Guid]::NewGuid().ToString('N')
+    Assert-McpClientCommand $Instance "WRITE_MODE1`t$modeId`t1" $modeId 'WriteRequestsAllowed'
+    $reviewCases = @(
+        @{ Scenario = 'Write review without owned target'; Arguments = $arguments; Code = 'TARGET_NOT_ATTACHED'; Outcome = 'TargetNotAttached' }
+        @{ Scenario = 'Incomplete arguments to write review'; Arguments = $malformed; Code = 'INVALID_VALUE'; Outcome = 'InvalidValue' }
+        @{ Scenario = 'Oversized property value'; Arguments = ($arguments.Clone()); Code = 'INVALID_VALUE'; Outcome = 'InvalidValue' }
+        @{ Scenario = 'Property type and value disagree'; Arguments = ($arguments.Clone()); Code = 'INVALID_VALUE'; Outcome = 'InvalidValue' }
+    )
+    $reviewCases[2].Arguments.value = @{ type = 'string'; value = ('x' * 257) }
+    $reviewCases[3].Arguments.value = @{ type = 'double'; value = $arguments.value.value }
+    foreach ($case in $reviewCases) {
+        $reply = Invoke-McpRequest $case.Scenario 200 @call -Headers $headers -ToolArguments $case.Arguments
+        $reviewId = Assert-ToolError $reply $case.Scenario $case.Code
+        $expectedAudit.Add($reviewId, @($case.Outcome, $ClientId, 'SetProperty'))
+    }
+
+    $modeId = [Guid]::NewGuid().ToString('N')
+    Assert-McpClientCommand $Instance "WRITE_MODE1`t$modeId`t0" $modeId 'ReadOnly'
+    $reply = Invoke-McpRequest 'Property write after returning to read-only' 200 @call -Headers $headers -ToolArguments $malformed
+    $denialId = Assert-ToolError $reply 'Property write after returning to read-only' 'PERMISSION_DENIED'
+    $expectedAudit.Add($denialId, @('Denied', $ClientId, 'SetProperty'))
+
     Assert-McpClientCommand $Instance "REMOVE1`t$ClientId" $ClientId 'Removed'
     Invoke-McpRequest 'Revoked credential property write' 401 @call -Headers $headers -ToolArguments $arguments
     $Instance.Process.StandardInput.Close()
@@ -1069,7 +1091,7 @@ try {
     Assert-StartupStatus $instance 'READY'
     Assert-McpClientCommand $instance "ADD1`t$clientId`t$token" $clientId 'Added'
     Test-ReadOnlyPropertyWrite $instance $clientId $token
-    Write-Host 'PASS set_property denies writes in read-only mode with fresh correlated audit and rejects unauthenticated or revoked credentials'
+    Write-Host 'PASS set_property enforces read-only mode, validates requests for review, and records correlated redacted audit'
 } finally {
     if ($null -ne $secondFixture) { Remove-SmokeProcess $secondFixture }
     if ($null -ne $firstFixture) { Remove-SmokeProcess $firstFixture }

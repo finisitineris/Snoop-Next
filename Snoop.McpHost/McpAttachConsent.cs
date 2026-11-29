@@ -13,7 +13,7 @@ internal sealed record McpAttachmentResult(
     McpAttachOutcome Outcome, Guid? AttachmentId = null, DiscoveryCandidate? Target = null,
     bool SupportsElementInspection = false, bool SupportsPropertyReads = false);
 
-internal sealed class McpAttachConsent
+internal sealed partial class McpAttachConsent
 {
     private static readonly TimeSpan ConsentTimeout = TimeSpan.FromSeconds(McpAttachRequest.ConsentTimeoutSeconds);
     private static readonly TimeSpan LaunchTimeout = TimeSpan.FromSeconds(20);
@@ -44,7 +44,7 @@ internal sealed class McpAttachConsent
                 return new(availability);
             }
 
-            if (this.pending is not null)
+            if (this.HasPendingConsent)
             {
                 return new(McpAttachOutcome.Busy);
             }
@@ -145,11 +145,7 @@ internal sealed class McpAttachConsent
     {
         lock (this.gate)
         {
-            return this.activeSession is { } session && session.AttachmentId == attachmentId
-                   && ReferenceEquals(session.Principal, principal) && !session.ConnectionClosed.IsCompleted
-                   && !this.stopped && this.clients.IsCurrent(principal)
-                ? session
-                : null;
+            return this.FindProbeUnderGate(principal, attachmentId);
         }
     }
 
@@ -161,6 +157,11 @@ internal sealed class McpAttachConsent
             if (this.pending is { } current && ReferenceEquals(current.Principal, principal))
             {
                 current.Lifetime.Cancel();
+            }
+
+            if (this.pendingWrite is { } write && ReferenceEquals(write.Session.Principal, principal))
+            {
+                write.Lifetime.Cancel();
             }
 
             if (this.activeSession is { } session && ReferenceEquals(session.Principal, principal))
@@ -180,6 +181,7 @@ internal sealed class McpAttachConsent
         {
             this.stopped = true;
             this.pending?.Lifetime.Cancel();
+            this.pendingWrite?.Lifetime.Cancel();
             retired = this.activeSession;
             this.activeSession = null;
         }
@@ -289,6 +291,13 @@ internal sealed class McpAttachConsent
             ? McpAttachOutcome.Cancelled
             : this.clients.IsCurrent(principal) ? McpAttachOutcome.Approved : McpAttachOutcome.ClientDisconnected;
 
+    private McpProbeSession? FindProbeUnderGate(ClaimsPrincipal principal, Guid attachmentId)
+        => this.activeSession is { } session && session.AttachmentId == attachmentId
+           && ReferenceEquals(session.Principal, principal) && !session.ConnectionClosed.IsCompleted
+           && !this.stopped && this.clients.IsCurrent(principal)
+            ? session
+            : null;
+
     private async Task ObserveSessionAsync(McpProbeSession session)
     {
         try
@@ -306,6 +315,11 @@ internal sealed class McpAttachConsent
                 if (ReferenceEquals(this.activeSession, session))
                 {
                     this.activeSession = null;
+                }
+
+                if (this.pendingWrite is { } write && ReferenceEquals(write.Session, session))
+                {
+                    write.Lifetime.Cancel();
                 }
             }
 

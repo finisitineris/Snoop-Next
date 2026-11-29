@@ -429,6 +429,7 @@ public partial class AppChooser
         {
             // WPF closes owned windows before OnClosed. Shutdown is not a user's denial.
             this.CloseMcpAttachDialog();
+            this.CloseMcpWriteDialog();
         }
     }
 

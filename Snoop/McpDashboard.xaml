@@ -38,6 +38,12 @@
                 <Button x:Name="McpHostStopButton" MinHeight="32" Padding="12,4" Margin="0,0,6,6"
                         Click="HandleStop" Content="{local:Loc Mcp.Stop}" />
             </WrapPanel>
+            <CheckBox x:Name="McpAllowWriteRequests" Margin="0,6,0,2" MinHeight="32" VerticalContentAlignment="Center"
+                      AutomationProperties.AutomationId="McpAllowWriteRequests"
+                      AutomationProperties.Name="{local:Loc Mcp.Write.AllowRequests}"
+                      ToolTip="{local:Loc Mcp.Write.ModeTooltip}" Click="HandleWriteRequestModeChanged">
+                <TextBlock Text="{local:Loc Mcp.Write.AllowRequests}" TextWrapping="Wrap" />
+            </CheckBox>
             <TextBlock Margin="0,12,0,6" FontSize="14" FontWeight="SemiBold"
                        Text="{local:Loc Mcp.Clients.Title}" />
             <TextBlock x:Name="McpClientEmpty" TextWrapping="Wrap" Text="{local:Loc Mcp.Clients.Empty}"

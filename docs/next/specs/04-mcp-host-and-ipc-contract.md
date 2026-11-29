@@ -13,7 +13,7 @@
 
 当前 Host 使用锁定的 `ModelContextProtocol.AspNetCore 2.4.0`，覆盖 2026-07-28 的无状态
 `server/discover`、只读 `list_processes`、经用户批准的 `request_attach`，以及附加后的只读 `get_visual_tree` 和
-`inspect_element`、`get_properties`。当前 Host 固定使用只读策略，`set_property` 调用会被拒绝并记录审计。
+`inspect_element`、`get_properties`。Host 每次启动默认为只读。用户可在 Launcher 面板开启“允许请求写入”，将合规的 `set_property` 请求交给本地审查。
 面板默认停止并预览
 `http://127.0.0.1:39001/mcp`。用户手动启动时可以更改端口。
 Windows 安装包和便携包包含 x86、x64、ARM64 Host，启用 MCP 需要对应架构的 ASP.NET Core Runtime 10。
@@ -75,7 +75,7 @@ MCP 会话字段与客户端自报元数据不参与授权。面板同时记录�
 | `get_properties` | Read | `attachmentId`, `elementHandle`, `filter?`, `pageSize?` | 允许读取的属性值、值源、可写性与绑定状态 | 仅布局、可见性与交互状态属性 |
 | `get_binding_diagnostics` | Read | `attachmentId`, `elementHandle?`, `limit?` | Binding 错误和来源 | 同步到 UI 诊断中心 |
 | `capture_element` | ReadSensitive | `attachmentId`, `elementHandle?`, `maxWidth?` | image metadata + image content | 截图可能含敏感内容；单独开关与频率限制 |
-| `set_property` | Write | `attachmentId`, `elementHandle`, `property`, `value`, `mode`, `requestId` | 当前返回 `PERMISSION_DENIED` | 只读策略在访问目标前拒绝写入 |
+| `set_property` | Write | `attachmentId`, `elementHandle`, `property`, `value`, `mode`, `requestId` | 默认返回 `PERMISSION_DENIED`，开启后可进入本地审查 | 审查支持拒绝或关闭，属性值与绑定保持 |
 | `invoke_element` | Write | `attachmentId`, `elementHandle`, `action`, `requestId` | 操作结果 | UI Automation 允许动作白名单；方法调用等高风险另开能力 |
 | `detach_target` | WriteControl | `attachmentId`, `requestId` | 断开状态 | 用户可撤销，AI 控制操作需单独许可 |
 
@@ -102,7 +102,7 @@ PID、启动时间、已认证客户端 ID 和 Host 生成的关联 ID。可执�
 撤销该客户端、停止服务、关闭检查器或目标退出都会关闭会话，检查器可在服务停止后继续供用户手动使用。
 
 每个启动器同一时间处理一项审批或附加，审批上限 30 秒，后续检查器与 Probe 启动上限 20 秒。
-并发请求收到 `CONSENT_BUSY`，原请求保持有效。
+待处理的附加与属性写入共用一个审批名额。并发的有效请求收到 `CONSENT_BUSY`，原请求保持有效。
 拒绝和关闭审批窗口都返回 `PERMISSION_DENIED`。客户端取消、凭据撤销、Host 停止和超时会撤下待办审批，
 已失效的目标实例返回 `TARGET_EXITED`。启动器不可见或最小化时不会弹出审批窗口。
 审计记录操作、结果、已认证客户端和 Host 生成的关联 ID。
@@ -257,8 +257,13 @@ Probe 只读取允许列表中适用于节点的 WPF 依赖属性。允许的属
 {"attachmentId":"ee0309aa-80d1-4ad1-a1d8-658e4219ef21","elementHandle":"opaque-handle","property":"Content","value":{"type":"string","value":"完成"},"mode":"preserve_binding","requestId":"9ff0f030-2fd8-4c04-878d-eb4019d0d405"}
 ```
 
-当前默认只读策略在处理参数、查找附加或联系 Probe 前返回 `PERMISSION_DENIED`，`attachmentId` 和 `data` 为 `null`，`retryable` 为 `false`。
-Host 生成新的关联 ID 供调用方查找审计。审计记录写入操作、拒绝结果、已配对客户端和该 ID。此路径保持目标属性和绑定不变。
+默认只读策略在处理参数、查找附加或联系 Probe 前返回 `PERMISSION_DENIED`，`attachmentId` 和 `data` 为 `null`，`retryable` 为 `false`。
+开启“允许请求写入”只影响本次 Host 运行，模式切换使用启动器私有控制通道并等待 Host 确认。
+
+开启后，Host 校验配对、会话归属和已签发元素句柄。审查值支持最长 256 字符的 `string`、有限 `double`、`boolean` 和 `null`。
+启动器核对已批准的 WPF 窗口实例，显示进程、已验证客户端、元素、属性、值类型、拟写入值、写入方式和 Host 关联 ID。
+拒绝、关闭窗口或按 Escape 会返回 `PERMISSION_DENIED`，保留目标属性和绑定。关闭写入请求模式、客户端撤销、Host 停止、目标会话失效或超时会撤下待审请求。
+审计仅记录操作、结果、认证客户端和 Host 关联 ID。拟写入值只通过启动器私有控制通道传送。
 
 后续获准执行的写入将返回 `before`、`after`、`valueSource`、`bindingPreserved`、`canUndo` 和可选的 `undoToken`。
 覆盖绑定或清除来源需要明确确认 `overwrite_local`，可无损回滚的情况应单独标记。

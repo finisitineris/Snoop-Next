@@ -9,6 +9,8 @@
     <ProjectReference Include="../Snoop.Bridge.Transport/Snoop.Bridge.Transport.csproj" />
     <Compile Include="../Shared/McpHostControl.cs" Link="McpHostControl.cs" />
     <Compile Include="../Shared/McpAttachRequest.cs" Link="McpAttachRequest.cs" />
+    <Compile Include="../Shared/McpWriteControl.cs" Link="McpWriteControl.cs" />
+    <Compile Include="../Shared/McpWritePromptRequest.cs" Link="McpWritePromptRequest.cs" />
     <Compile Include="../Shared/McpAuditEntry.cs" Link="McpAuditEntry.cs" />
     <Compile Include="../Shared/WpfWindowClass.cs" Link="WpfWindowClass.cs" />
   </ItemGroup>

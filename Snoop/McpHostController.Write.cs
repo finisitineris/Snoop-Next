@@ -1,0 +1,125 @@
+namespace Snoop;
+
+using System;
+using System.Diagnostics;
+using System.Threading.Tasks;
+
+internal sealed partial class McpHostController
+{
+    private Process? enablingWriteMode;
+
+    public event EventHandler? WriteConsentChanged;
+
+    public bool WriteRequestsAllowed { get; private set; }
+
+    public bool CanChangeWriteRequestMode => this.HasClientControl;
+
+    public McpWritePromptRequest? PendingWrite { get; private set; }
+
+    public async Task SetAllowWriteRequestsAsync(bool allow)
+    {
+        this.dispatcher.VerifyAccess();
+        if (!this.CanChangeWriteRequestMode || this.WriteRequestsAllowed == allow
+            || this.host is not { } current || this.auditReader is not { } reader)
+        {
+            return;
+        }
+
+        if (allow)
+        {
+            this.enablingWriteMode = current;
+        }
+        else
+        {
+            this.WriteRequestsAllowed = false;
+            this.SetPendingWrite(null);
+        }
+
+        this.BeginClientOperation(current);
+        try
+        {
+            var commandId = Guid.NewGuid();
+            var expected = allow ? McpClientResult.WriteRequestsAllowed : McpClientResult.ReadOnly;
+            if (await this.SendClientCommandAsync(current, reader, commandId, McpWriteControl.FormatMode(commandId, allow), expected))
+            {
+                this.WriteRequestsAllowed = allow;
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(this.enablingWriteMode, current))
+            {
+                this.enablingWriteMode = null;
+            }
+
+            this.EndClientOperation(current);
+        }
+    }
+
+    public WindowInfo? FindWriteTarget(McpWritePromptRequest request)
+    {
+        this.dispatcher.VerifyAccess();
+        return this.activeAttach is { } active && active.AttachmentId == request.AttachmentId
+               && active.Request.ClientId == request.ClientId && active.Request.ProcessId == request.ProcessId
+               && active.Request.ProcessCreationTime == request.ProcessCreationTime
+            ? active.Target
+            : null;
+    }
+
+    public Task<bool> CompleteWriteConsentAsync(McpWritePromptRequest request, McpWriteDecision decision)
+    {
+        this.dispatcher.VerifyAccess();
+        if (!ReferenceEquals(this.PendingWrite, request) || this.host is not { } current
+            || this.State != McpHostState.Running || !this.clients.Contains(request.ClientId))
+        {
+            return Task.FromResult(false);
+        }
+
+        this.SetPendingWrite(null);
+        return this.TryWriteControlAsync(current, McpWriteControl.FormatDecision(request.RequestId, decision));
+    }
+
+    private void SetPendingWrite(McpWritePromptRequest? request)
+    {
+        if (!ReferenceEquals(this.PendingWrite, request))
+        {
+            this.PendingWrite = request;
+            this.WriteConsentChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private async void HandleWriteRequested(McpAuditReader reader, McpWritePromptRequest request)
+    {
+        if (!ReferenceEquals(this.auditReader, reader) || this.host is not { } current
+            || this.State != McpHostState.Running || this.Error != McpHostError.None)
+        {
+            return;
+        }
+
+        // The private Host can enqueue its first prompt before the mode acknowledgement resumes on the dispatcher.
+        if ((!this.WriteRequestsAllowed && !ReferenceEquals(this.enablingWriteMode, current)) || !this.clients.Contains(request.ClientId))
+        {
+            await this.TryWriteControlAsync(current, McpWriteControl.FormatDecision(request.RequestId, McpWriteDecision.Cancelled));
+        }
+        else if (this.PendingWrite is not null || this.PendingAttach is not null || this.approvedAttach is not null)
+        {
+            await this.TryWriteControlAsync(current, McpWriteControl.FormatDecision(request.RequestId, McpWriteDecision.Busy));
+        }
+        else if (this.FindWriteTarget(request) is null)
+        {
+            await this.TryWriteControlAsync(current, McpWriteControl.FormatDecision(request.RequestId, McpWriteDecision.Unavailable));
+        }
+        else
+        {
+            this.SetPendingWrite(request);
+        }
+    }
+
+    private void HandleWriteCancelled(McpAuditReader reader, Guid requestId)
+    {
+        if (ReferenceEquals(this.auditReader, reader) && this.PendingWrite?.RequestId == requestId)
+        {
+            this.SetPendingWrite(null);
+        }
+    }
+}
