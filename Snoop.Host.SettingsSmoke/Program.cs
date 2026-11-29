@@ -32,6 +32,12 @@ internal static class Program
             return LauncherAttachFailureSmoke.RunHelper(args);
         }
 
+        if (args.Length == 3 && args[0] == WorkbenchHistoryRestartSmoke.FixtureArgument)
+        {
+            // The two fixture generations inherit the same settings root from the parent smoke.
+            return WorkbenchHistoryRestartSmoke.RunFixture(args[1], args[2]);
+        }
+
         const string settingsRootVariable = Snoop.Core.SettingsHelper.SNOOP_SETTINGS_PATH_ENV_VAR;
         var path = Path.Combine(Path.GetTempPath(), "SnoopHostSettings-" + Guid.NewGuid().ToString("N"));
         var file = Path.Combine(path, "SnoopSettings.xml");
@@ -68,6 +74,11 @@ internal static class Program
             if (args.Length == 1 && args[0] == WorkbenchDisconnectSmoke.Argument)
             {
                 return WorkbenchDisconnectSmoke.Run();
+            }
+
+            if (args.Length == 1 && args[0] == WorkbenchHistoryRestartSmoke.Argument)
+            {
+                return WorkbenchHistoryRestartSmoke.Run(path);
             }
 
             if (args.Length == 2 && args[0] == WorkbenchReturnToPickerSmoke.FixtureArgument)

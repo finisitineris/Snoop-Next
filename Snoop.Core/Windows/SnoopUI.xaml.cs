@@ -1025,13 +1025,16 @@ public sealed partial class SnoopUI : INotifyPropertyChanged
     }
 
     private void CopyPropertyChangesHandler(object sender, ExecutedRoutedEventArgs e)
+        => EditedPropertiesHelper.CopyReport(this.GetPropertyChangesReport());
+
+    internal string GetPropertyChangesReport()
     {
         if (this.CurrentSelection is not null)
         {
             this.SaveEditedProperties(this.CurrentSelection);
         }
 
-        EditedPropertiesHelper.DumpObjectsWithEditedProperties();
+        return EditedPropertiesHelper.FormatReportForScope(this.Dispatcher, this.PropertyInspector.PropertyFilter);
     }
 
     private void SelectItem(DependencyObject? item)
@@ -1982,8 +1985,10 @@ public static class EditedPropertiesHelper
     }
 
     public static void DumpObjectsWithEditedProperties()
+        => CopyReport(FormatReport());
+
+    internal static void CopyReport(string report)
     {
-        var report = FormatReport();
         LogHelper.WriteLine(report);
         ClipboardHelper.SetText(report);
     }
@@ -1992,47 +1997,63 @@ public static class EditedPropertiesHelper
     {
         lock (@lock)
         {
-            if (itemsWithEditedProperties.Count == 0)
-            {
-                return InspectorLocalization.Default["PropertyInspector.NoEditedProperties"];
-            }
-
-            var sb = new StringBuilder();
-            sb.AppendFormat(
-                "Snoop dump as of {0:yyyy-MM-dd HH:mm:ss}{1}--- OBJECTS WITH EDITED PROPERTIES ---{1}",
-                DateTime.Now,
-                Environment.NewLine);
-
-            var dispatcherCount = 1;
-
-            foreach (var dispatcherItemPair in itemsWithEditedProperties)
-            {
-                if (itemsWithEditedProperties.Count > 1)
-                {
-                    sb.AppendFormat("-- Dispatcher #{0} -- {1}", dispatcherCount++, Environment.NewLine);
-                }
-
-                foreach (var group in dispatcherItemPair.Value)
-                {
-                    sb.AppendFormat("Object: {0}{1}", group.Label, Environment.NewLine);
-                    foreach (var propInfo in group.Properties.Values)
-                    {
-                        sb.AppendFormat(
-                            "\tProperty: {0}, New Value: {1}{2}",
-                            propInfo.PropertyName,
-                            propInfo.PropertyValue,
-                            Environment.NewLine);
-                    }
-                }
-
-                if (itemsWithEditedProperties.Count > 1)
-                {
-                    sb.AppendLine();
-                }
-            }
-
-            return sb.ToString();
+            return FormatDispatcherReport(itemsWithEditedProperties.Values);
         }
+    }
+
+    internal static string FormatReportForScope(Dispatcher dispatcher, PropertyFilter scope)
+    {
+        lock (@lock)
+        {
+            var groups = itemsWithEditedProperties.TryGetValue(dispatcher, out var entries)
+                ? entries.FindAll(group => group.MatchesScope(scope))
+                : null;
+            return FormatDispatcherReport(groups is { Count: > 0 } ? new[] { groups } : Array.Empty<List<EditedObject>>());
+        }
+    }
+
+    private static string FormatDispatcherReport(IReadOnlyCollection<List<EditedObject>> groupsByDispatcher)
+    {
+        if (groupsByDispatcher.Count == 0)
+        {
+            return InspectorLocalization.Default["PropertyInspector.NoEditedProperties"];
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendFormat(
+            "Snoop dump as of {0:yyyy-MM-dd HH:mm:ss}{1}--- OBJECTS WITH EDITED PROPERTIES ---{1}",
+            DateTime.Now,
+            Environment.NewLine);
+
+        var dispatcherCount = 1;
+
+        foreach (var groups in groupsByDispatcher)
+        {
+            if (groupsByDispatcher.Count > 1)
+            {
+                sb.AppendFormat("-- Dispatcher #{0} -- {1}", dispatcherCount++, Environment.NewLine);
+            }
+
+            foreach (var group in groups)
+            {
+                sb.AppendFormat("Object: {0}{1}", group.Label, Environment.NewLine);
+                foreach (var propInfo in group.Properties.Values)
+                {
+                    sb.AppendFormat(
+                        "\tProperty: {0}, New Value: {1}{2}",
+                        propInfo.PropertyName,
+                        propInfo.PropertyValue,
+                        Environment.NewLine);
+                }
+            }
+
+            if (groupsByDispatcher.Count > 1)
+            {
+                sb.AppendLine();
+            }
+        }
+
+        return sb.ToString();
     }
 
     private sealed class EditedObject

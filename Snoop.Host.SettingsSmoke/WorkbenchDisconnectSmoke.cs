@@ -87,6 +87,12 @@ internal static class WorkbenchDisconnectSmoke
             var report = GetEditedReport();
             Require(report.Contains(firstValue) && report.Contains(secondValue),
                 "The report must contain the two workbenches' separate edits before disconnect.");
+            var firstReport = GetWorkbenchReport(first);
+            Require(firstReport.Contains(firstValue) && !firstReport.Contains(secondValue),
+                "The first workbench report must contain only the first workbench's edits.");
+            var secondReport = GetWorkbenchReport(second);
+            Require(secondReport.Contains(secondValue) && !secondReport.Contains(firstValue),
+                "The second workbench report must contain only the second workbench's edits.");
 
             Disconnect(first);
             Await(() => !first.IsVisible, "Disconnect must close its workbench.");
@@ -117,6 +123,10 @@ internal static class WorkbenchDisconnectSmoke
             Require(!reopenedRow.IsValueChangedByUser && !CanExecute(HistoryButton(reopenedProperties, "UndoPropertyEditButton"))
                     && !CanExecute(HistoryButton(reopenedProperties, "RedoPropertyEditButton")),
                 "Reopening the target must start with a fresh edit history.");
+            Require(GetWorkbenchReport(reopened) == localization["PropertyInspector.NoEditedProperties"],
+                "A reopened workbench must report an empty history while the other workbench remains active.");
+            Require(GetWorkbenchReport(second).Contains(secondValue),
+                "The other workbench must retain its own report after the target reopens.");
             Require(Equals(reopenedRow.Value, firstValue) && localization.LanguageTag == "en-US"
                     && settings.ThemeMode == Snoop.Core.ThemeMode.Dark
                     && Equals(((MenuItem)reopened.FindName("FileMenuItem")).Header, "File")
@@ -141,6 +151,7 @@ internal static class WorkbenchDisconnectSmoke
         }
 
         Console.WriteLine("PASS: workbench Disconnect and Close release inspected targets and edits without affecting another workbench or saved appearance.");
+        Console.WriteLine("PASS: each active workbench reports its own edits and a reopened workbench starts with an empty report.");
     }
 
     private static void Disconnect(SnoopUI inspector)
@@ -164,7 +175,7 @@ internal static class WorkbenchDisconnectSmoke
         Content = new StackPanel { Children = { button } }
     };
 
-    private static PropertyInformation Edit(SnoopUI inspector, Button button, string value)
+    internal static PropertyInformation Edit(SnoopUI inspector, Button button, string value)
     {
         var row = SelectContent(inspector, button);
         CommitText(SelectTextEditor(GetPropertyList(inspector), row), value);
@@ -173,7 +184,7 @@ internal static class WorkbenchDisconnectSmoke
         return row;
     }
 
-    private static PropertyInformation SelectContent(SnoopUI inspector, Button button)
+    internal static PropertyInformation SelectContent(SnoopUI inspector, Button button)
     {
         inspector.Target = button;
         var list = GetPropertyList(inspector);
@@ -190,19 +201,25 @@ internal static class WorkbenchDisconnectSmoke
 
     private static PropertyGrid2 GetPropertyGrid(PropertyInspector properties) => (PropertyGrid2)properties.FindName("PropertyGrid");
 
-    private static Button HistoryButton(PropertyInspector properties, string name) => (Button)properties.FindName(name);
+    internal static Button HistoryButton(PropertyInspector properties, string name) => (Button)properties.FindName(name);
 
-    private static bool CanExecute(Button button) => button.Command?.CanExecute(null) == true;
+    internal static bool CanExecute(Button button) => button.Command?.CanExecute(null) == true;
 
-    private static void Invoke(Button button)
+    internal static void Invoke(Button button)
     {
         var peer = UIElementAutomationPeer.CreatePeerForElement(button);
         ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
     }
 
-    private static void SaveEditedProperties(SnoopUI inspector)
+    internal static void SaveEditedProperties(SnoopUI inspector)
         => typeof(SnoopUI).GetMethod("SaveEditedProperties", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(inspector, new object?[] { inspector.CurrentSelection });
+
+    internal static string GetWorkbenchReport(SnoopUI inspector)
+    {
+        var method = typeof(SnoopUI).GetMethod("GetPropertyChangesReport", BindingFlags.Instance | BindingFlags.NonPublic);
+        return method is null ? GetEditedReport() : (string)method.Invoke(inspector, null)!;
+    }
 
     private static string GetEditedReport()
         => (string)typeof(EditedPropertiesHelper).GetMethod("FormatReport", BindingFlags.Static | BindingFlags.NonPublic)!
