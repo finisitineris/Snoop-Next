@@ -11,6 +11,9 @@ internal sealed class McpAuditReader
     private readonly Dispatcher dispatcher;
     private readonly object gate = new();
     private readonly Queue<McpAuditEntry> entries = new(McpAuditEntry.Capacity);
+    private TaskCompletionSource<McpClientResult?>? pendingReply;
+    private Guid pendingClientId;
+    private bool closed;
     private bool refreshQueued;
 
     public McpAuditReader(Dispatcher dispatcher)
@@ -32,6 +35,21 @@ internal sealed class McpAuditReader
 
     public void Start(StreamReader output) => _ = Task.Run(() => this.ReadAsync(output));
 
+    public Task<McpClientResult?> ExpectClientReply(Guid clientId)
+    {
+        lock (this.gate)
+        {
+            if (this.closed)
+            {
+                return Task.FromResult<McpClientResult?>(null);
+            }
+
+            this.pendingClientId = clientId;
+            this.pendingReply = new TaskCompletionSource<McpClientResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            return this.pendingReply.Task;
+        }
+    }
+
     private async Task ReadAsync(StreamReader output)
     {
         using (output)
@@ -44,11 +62,49 @@ internal sealed class McpAuditReader
                     {
                         this.Add(entry);
                     }
+                    else
+                    {
+                        this.HandleClientReply(line);
+                    }
                 }
             }
             catch (Exception exception) when (exception is IOException or InvalidOperationException)
             {
                 // The process or launcher closed the private control stream.
+            }
+            finally
+            {
+                lock (this.gate)
+                {
+                    this.closed = true;
+                    this.pendingReply?.TrySetResult(null);
+                    this.pendingReply = null;
+                }
+            }
+        }
+    }
+
+    private void HandleClientReply(string line)
+    {
+        if (line.Length > 64 || !line.StartsWith(McpHostControl.ClientReply + "\t", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var fields = line.Split('\t');
+        if (fields.Length != 3 || !McpHostControl.TryParseId(fields[1], out var clientId)
+            || !Enum.TryParse<McpClientResult>(fields[2], out var result) || fields[2] != result.ToString()
+            || !Enum.IsDefined(typeof(McpClientResult), result))
+        {
+            return;
+        }
+
+        lock (this.gate)
+        {
+            if (this.pendingClientId == clientId)
+            {
+                this.pendingReply?.TrySetResult(result);
+                this.pendingReply = null;
             }
         }
     }

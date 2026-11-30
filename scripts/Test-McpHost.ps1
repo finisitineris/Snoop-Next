@@ -30,7 +30,7 @@ function New-LoopbackListener([int]$ListenPort) {
     return $listener
 }
 
-function Start-McpHost([int]$ListenPort, [string]$StartupToken, [int]$ExtraConfiguredPort = 0,
+function Start-McpHost([int]$ListenPort, [string]$ControlVersion, [int]$ExtraConfiguredPort = 0,
                       [switch]$KeepInputOpen, [switch]$IncludeInputPreamble) {
     $process = [System.Diagnostics.Process]::new()
     $process.StartInfo.FileName = $hostExecutable
@@ -52,13 +52,13 @@ function Start-McpHost([int]$ListenPort, [string]$StartupToken, [int]$ExtraConfi
         $started = $process.Start()
         if (-not $started) { throw 'MCP Host process could not be started.' }
         $stderr = $process.StandardError.ReadToEndAsync()
-        if ($StartupToken) {
-            $process.StandardInput.WriteLine($StartupToken)
+        if ($ControlVersion) {
+            $process.StandardInput.WriteLine($ControlVersion)
             $process.StandardInput.Flush()
         } elseif (-not $KeepInputOpen) {
             $process.StandardInput.Close()
         }
-        return @{ Process = $process; Stderr = $stderr }
+        return @{ Process = $process; Stderr = $stderr; Output = [System.Text.StringBuilder]::new() }
     } catch {
         if ($started) { Remove-SmokeProcess $process } else { $process.Dispose() }
         throw
@@ -72,38 +72,61 @@ function Assert-StartupStatus($Instance, [string]$Expected) {
         $actual = if ($line.Result -cin @('READY', 'PORT_IN_USE', 'START_FAILED')) { $line.Result } else { 'missing or unrecognized' }
         throw "Expected startup status $Expected, received $actual."
     }
-    # Drain the pipe while the Host is running. Its audit output is asynchronous.
-    $Instance['RemainingOutput'] = $Instance.Process.StandardOutput.ReadToEndAsync()
 }
 
-function Assert-McpHostExited($Instance, [string]$TokenToCheck = '') {
+function Write-McpControlLine($Instance, [string]$Line) {
+    $Instance.Process.StandardInput.WriteLine($Line)
+    $Instance.Process.StandardInput.Flush()
+}
+
+function Assert-McpClientCommand($Instance, [string]$Command, [string]$ClientId, [string]$Expected) {
+    Write-McpControlLine $Instance $Command
+    $timeout = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($timeout.ElapsedMilliseconds -lt 5000) {
+        $line = $Instance.Process.StandardOutput.ReadLineAsync()
+        if (-not $line.Wait([Math]::Max(0, 5000 - [int]$timeout.ElapsedMilliseconds)) -or $null -eq $line.Result) { break }
+        if ($line.Result.StartsWith("AUDIT2`t", [StringComparison]::Ordinal)) {
+            [void]$Instance.Output.AppendLine($line.Result)
+            continue
+        }
+        if ($line.Result -cne "CLIENT1`t$ClientId`t$Expected") {
+            throw "MCP Host returned an unexpected client control acknowledgment. Expected $Expected."
+        }
+        return
+    }
+    throw "MCP Host did not acknowledge the client control command with $Expected."
+}
+
+function New-McpToken {
+    return [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+}
+
+function Assert-McpHostExited($Instance, [string[]]$PrivateValues = @()) {
+    $remainingOutput = $Instance.Process.StandardOutput.ReadToEndAsync()
     if (-not $Instance.Process.WaitForExit(10000)) { throw 'MCP Host did not exit within 10 seconds.' }
     if (-not $Instance.Stderr.Wait(1000)) { throw 'MCP Host did not close stderr.' }
-    if (-not $Instance.RemainingOutput.Wait(1000)) { throw 'MCP Host did not close stdout.' }
-    $remainingOutput = $Instance.RemainingOutput.Result
-    if ($TokenToCheck -and ($remainingOutput.Contains($TokenToCheck) -or $Instance.Stderr.Result.Contains($TokenToCheck))) {
-        throw 'MCP Host logged its bearer credential.'
+    if (-not $remainingOutput.Wait(1000)) { throw 'MCP Host did not close stdout.' }
+    [void]$Instance.Output.Append($remainingOutput.Result)
+    $stdout = $Instance.Output.ToString()
+    foreach ($value in $PrivateValues) {
+        if ($value -and ($stdout.Contains($value, [StringComparison]::OrdinalIgnoreCase) -or
+                $Instance.Stderr.Result.Contains($value, [StringComparison]::OrdinalIgnoreCase))) {
+            throw 'MCP Host exposed a bearer credential or private request or process metadata.'
+        }
     }
 }
 
-function Assert-McpAudit($Instance, [string]$SuccessId, [string]$InvalidId, [string[]]$PrivateValues) {
-    $stdout = $Instance.RemainingOutput.Result
-    foreach ($privateValue in $PrivateValues) {
-        if ($stdout.Contains($privateValue) -or $Instance.Stderr.Result.Contains($privateValue)) {
-            throw 'MCP Host audit exposed private request or process metadata.'
-        }
-    }
-
+function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords) {
     $records = @{}
     $hasDenial = $false
-    $reader = [System.IO.StringReader]::new($stdout)
+    $reader = [System.IO.StringReader]::new($Instance.Output.ToString())
     try {
         while ($null -ne ($line = $reader.ReadLine())) {
             $fields = $line -csplit '\t'
-            if ($fields.Count -ne 5 -or $fields[0] -cne 'AUDIT1' -or
+            if ($fields.Count -ne 6 -or $fields[0] -cne 'AUDIT2' -or
                 $fields[2] -cnotin @('Request', 'ListProcesses') -or
                 $fields[3] -cnotin @('Succeeded', 'Denied', 'InvalidValue', 'StaleCursor', 'RateLimited', 'InspectorError', 'Cancelled') -or
-                $fields[4] -cnotmatch '\A[0-9a-f]{32}\z') {
+                $fields[4] -cnotmatch '\A[0-9a-f]{32}\z' -or $fields[5] -cnotmatch '\A(?:[0-9a-f]{32}|-)\z') {
                 throw 'MCP Host emitted an invalid audit record.'
             }
             $timestamp = [DateTimeOffset]::MinValue
@@ -112,10 +135,13 @@ function Assert-McpAudit($Instance, [string]$SuccessId, [string]$InvalidId, [str
                     [System.Globalization.CultureInfo]::InvariantCulture, $utcStyles, [ref]$timestamp)) {
                 throw 'MCP Host emitted an invalid audit timestamp.'
             }
-            if ($fields[2] -ceq 'Request' -and $fields[3] -ceq 'Denied') { $hasDenial = $true }
+            if ($fields[2] -ceq 'Request' -and $fields[3] -ceq 'Denied') {
+                if ($fields[5] -cne '-') { throw 'A rejected HTTP request was incorrectly attributed to a client.' }
+                $hasDenial = $true
+            }
             if ($fields[2] -ceq 'ListProcesses') {
                 if ($records.ContainsKey($fields[4])) { throw 'MCP Host audited a tool call more than once.' }
-                $records.Add($fields[4], $fields[3])
+                $records.Add($fields[4], @($fields[3], $fields[5]))
             }
         }
     } finally {
@@ -123,8 +149,11 @@ function Assert-McpAudit($Instance, [string]$SuccessId, [string]$InvalidId, [str
     }
 
     if (-not $hasDenial) { throw 'MCP Host did not audit an unauthenticated request.' }
-    if ($records[$SuccessId] -cne 'Succeeded' -or $records[$InvalidId] -cne 'InvalidValue') {
-        throw 'MCP Host did not correlate successful and invalid discovery calls with their audit outcomes.'
+    foreach ($expected in $ExpectedRecords.GetEnumerator()) {
+        $actual = $records[$expected.Key]
+        if ($null -eq $actual -or $actual[0] -cne $expected.Value[0] -or $actual[1] -cne $expected.Value[1]) {
+            throw 'MCP Host did not correlate a discovery call with its outcome and authenticated client.'
+        }
     }
 }
 
@@ -249,12 +278,13 @@ function Read-McpUtc([object]$Value, [string]$Scenario) {
 }
 
 function Invoke-ListProcesses([string]$Scenario, [hashtable]$ToolArguments, [string]$ExpectedError,
-                              [ref]$RequestId, [string]$ClientName = 'Snoop.McpHost.Smoke') {
+                              [ref]$RequestId, [string]$ClientName = 'Snoop.McpHost.Smoke',
+                              [hashtable]$Headers = $authorization) {
     $parameters = @{
         Scenario = $Scenario
         ExpectedStatus = 200
         RpcMethod = 'tools/call'
-        Headers = $authorization
+        Headers = $Headers
         ToolName = 'list_processes'
         ToolArguments = $ToolArguments
         ClientName = $ClientName
@@ -348,27 +378,34 @@ try {
     $reservation.Stop()
     $reservation = $null
 
+    $token = New-McpToken
+    $secondToken = New-McpToken
+    $clientId = [Guid]::NewGuid().ToString('N')
+    $secondClientId = [Guid]::NewGuid().ToString('N')
+    $authorization = @{ Authorization = "Bearer $token" }
+    $secondAuthorization = @{ Authorization = "Bearer $secondToken" }
+
     $invalidStartups = @(
-        @{ Token = ''; KeepInputOpen = $false }
-        @{ Token = 'invalid-token'; KeepInputOpen = $false }
-        @{ Token = ''; KeepInputOpen = $true }
+        @{ Line = $token; KeepInputOpen = $false }
+        @{ Line = ''; KeepInputOpen = $false }
+        @{ Line = 'invalid-control-version'; KeepInputOpen = $false }
+        @{ Line = ''; KeepInputOpen = $true }
     )
     foreach ($invalidStartup in $invalidStartups) {
-        $instance = Start-McpHost $port $invalidStartup.Token -KeepInputOpen:$invalidStartup.KeepInputOpen
+        $instance = Start-McpHost $port $invalidStartup.Line -KeepInputOpen:$invalidStartup.KeepInputOpen
         Assert-StartupStatus $instance 'START_FAILED'
-        Assert-McpHostExited $instance $invalidStartup.Token
+        Assert-McpHostExited $instance @($invalidStartup.Line)
         $instance.Process.Dispose()
         $instance = $null
         if (@(Get-McpListeners $port).Count -ne 0) { throw 'Rejected startup left a listener running.' }
     }
-    Write-Host 'PASS MCP Host refuses to start without a valid credential'
+    Write-Host 'PASS MCP Host requires the private launcher control handshake'
 
-    $token = [Convert]::ToHexString([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
     $reservation = New-LoopbackListener $port
     # .NET Framework redirects stdin using the launcher's console encoding, which can emit a BOM.
-    $instance = Start-McpHost $port $token -IncludeInputPreamble
+    $instance = Start-McpHost $port 'CONTROL1' -IncludeInputPreamble
     Assert-StartupStatus $instance 'PORT_IN_USE'
-    Assert-McpHostExited $instance $token
+    Assert-McpHostExited $instance
     $instance.Process.Dispose()
     $instance = $null
     $reservation.Stop()
@@ -376,7 +413,7 @@ try {
 
     $extraReservation.Stop()
     $extraReservation = $null
-    $instance = Start-McpHost $port $token $extraPort -IncludeInputPreamble
+    $instance = Start-McpHost $port 'CONTROL1' $extraPort -IncludeInputPreamble
     Assert-StartupStatus $instance 'READY'
     $listeners = @(Get-McpListeners $port)
     if ($listeners.Count -ne 1 -or -not $listeners[0].Address.Equals([System.Net.IPAddress]::Loopback)) {
@@ -388,8 +425,20 @@ try {
     $privateQuery = 'audit-query-' + [Guid]::NewGuid().ToString('N')
     $privateClient = 'audit-client-' + [Guid]::NewGuid().ToString('N')
     $privateSession = 'audit-session-' + [Guid]::NewGuid().ToString('N')
-    $privateValues = @($privateQuery, $privateClient, $privateSession)
-    $authorization = @{ Authorization = "Bearer $token" }
+    $privateValues = @($token, $secondToken, $privateQuery, $privateClient, $privateSession)
+    Invoke-McpRequest 'A credential has no access before registration' 401 -Headers $authorization
+    Write-McpControlLine $instance "ADD1`t$clientId`t$token`textra"
+    Invoke-McpRequest 'A malformed registration leaves the credential inactive' 401 -Headers $authorization
+    Assert-McpClientCommand $instance "ADD1`t$clientId`t$token" $clientId 'Added'
+    Assert-McpClientCommand $instance "ADD1`t$secondClientId`t$secondToken" $secondClientId 'Added'
+    $duplicateToken = New-McpToken
+    $duplicateId = [Guid]::NewGuid().ToString('N')
+    $privateValues += $duplicateToken
+    Assert-McpClientCommand $instance "ADD1`t$clientId`t$duplicateToken" $clientId 'Rejected'
+    Assert-McpClientCommand $instance "ADD1`t$duplicateId`t$secondToken" $duplicateId 'Rejected'
+    Invoke-McpRequest 'A rejected replacement credential has no access' 401 -Headers @{ Authorization = "Bearer $duplicateToken" }
+    Write-Host 'PASS MCP Host requires explicit credential registration and rejects duplicate client IDs and tokens'
+
     Invoke-McpRequest 'Missing credential with a session ID' 401 -Headers @{ 'Mcp-Session-Id' = $privateSession }
     Invoke-McpRequest 'Wrong credential' 401 -Headers @{ Authorization = "Bearer $('0' * 64)" }
     Invoke-McpRequest 'Malformed credential' 401 -Headers @{ Authorization = "Basic $token" }
@@ -436,6 +485,7 @@ try {
 
     $successId = ''
     $invalidId = ''
+    $secondSuccessId = ''
     $empty = Invoke-ListProcesses 'No executable name matches' @{ query = $privateQuery } `
         -RequestId ([ref]$successId) -ClientName $privateClient
     if ($empty['items'].Count -ne 0 -or $null -ne $empty['nextCursor'] -or $empty['partial']) {
@@ -446,6 +496,14 @@ try {
     Invoke-ListProcesses 'Query above the length bound' @{ query = $privateQuery + ('x' * 129) } 'INVALID_VALUE' `
         -RequestId ([ref]$invalidId)
     Invoke-ListProcesses 'Unknown discovery cursor' @{ cursor = [Guid]::NewGuid().ToString('N') } 'STALE_HANDLE'
+    $secondHeaders = $secondAuthorization + @{ 'Mcp-Session-Id' = $privateSession }
+    [void](Invoke-ListProcesses 'Second credential with the same client metadata' @{ query = $privateQuery } `
+        -RequestId ([ref]$secondSuccessId) -ClientName $privateClient -Headers $secondHeaders)
+    $expectedAudit = @{
+        $successId = @('Succeeded', $clientId)
+        $invalidId = @('InvalidValue', $clientId)
+        $secondSuccessId = @('Succeeded', $secondClientId)
+    }
     Write-Host 'PASS list_processes enforces input bounds and returns structured results'
 
     if ($WpfFixturePath) {
@@ -462,15 +520,21 @@ try {
             throw 'A page size of one must return one owned process and a continuation.'
         }
         $cursor = $firstPage['nextCursor']
+        $crossClientId = ''
+        $continuedId = ''
+        Invoke-ListProcesses 'A different credential cannot resume the first client cursor' @{ cursor = $cursor } 'STALE_HANDLE' `
+            -RequestId ([ref]$crossClientId) -ClientName $privateClient -Headers $secondHeaders
         Invoke-ListProcesses 'Cursor paired with a different query' @{ query = $titleMarker; cursor = $cursor } 'STALE_HANDLE'
         $secondPage = Invoke-ListProcesses 'Continuation of real WPF targets' @{
             pageSize = 2
             cursor = $cursor
-        }
+        } -RequestId ([ref]$continuedId) -ClientName $privateClient
         if ($secondPage['items'].Count -ne 1 -or $null -ne $secondPage['nextCursor'] -or $secondPage['partial']) {
             throw 'The final page must contain the remaining owned process and no continuation.'
         }
         Invoke-ListProcesses 'Already consumed discovery cursor' @{ query = $nameQuery; cursor = $cursor } 'STALE_HANDLE'
+        $expectedAudit.Add($crossClientId, @('StaleCursor', $secondClientId))
+        $expectedAudit.Add($continuedId, @('Succeeded', $clientId))
 
         $items = @($firstPage['items'] + $secondPage['items'])
         foreach ($fixture in @($firstFixture, $secondFixture)) {
@@ -485,18 +549,71 @@ try {
         }
         $titleQuery = Invoke-ListProcesses 'Window title is excluded from executable search' @{ query = $titleMarker }
         if ($titleQuery['items'].Count -ne 0) { throw 'Window titles must not be discoverable through the process query.' }
-        Write-Host 'PASS list_processes pages over owned WPF windows without exposing titles, paths, or arguments'
+        Write-Host 'PASS list_processes scopes continuation to the authenticated client and redacts window metadata'
     }
 
+    for ($i = 2; $i -lt 16; $i++) {
+        $extraClientId = [Guid]::NewGuid().ToString('N')
+        $extraToken = New-McpToken
+        $privateValues += $extraToken
+        Assert-McpClientCommand $instance "ADD1`t$extraClientId`t$extraToken" $extraClientId 'Added'
+    }
+    $overflowId = [Guid]::NewGuid().ToString('N')
+    $overflowToken = New-McpToken
+    $privateValues += $overflowToken
+    Assert-McpClientCommand $instance "ADD1`t$overflowId`t$overflowToken" $overflowId 'Rejected'
+    Invoke-McpRequest 'A seventeenth credential has no access' 401 -Headers @{ Authorization = "Bearer $overflowToken" }
+    # The valid command still has to remove an active client after the malformed line.
+    Write-McpControlLine $instance "REMOVE1`t$clientId`textra"
+    Assert-McpClientCommand $instance "REMOVE1`t$clientId" $clientId 'Removed'
+    Invoke-McpRequest 'Revoked credential' 401 -Headers $authorization
+    [void](Invoke-McpRequest 'Second credential after revoking the first' 200 -Headers $secondAuthorization)
+    Assert-McpClientCommand $instance "ADD1`t$overflowId`t$overflowToken" $overflowId 'Added'
+    Write-Host 'PASS MCP Host limits active registrations and revokes one client without disrupting other clients'
+
     $instance.Process.StandardInput.Close()
-    Assert-McpHostExited $instance $token
+    Assert-McpHostExited $instance $privateValues
     if ($instance.Process.ExitCode -ne 0) { throw 'MCP Host did not stop cleanly after stdin closed.' }
-    Assert-McpAudit $instance $successId $invalidId $privateValues
-    Write-Host 'PASS MCP Host emits correlated, redacted audit records for allowed, invalid, and denied requests'
+    Assert-McpAudit $instance $expectedAudit
+    Write-Host 'PASS MCP Host correlates redacted discovery audit with each authenticated client'
     $instance.Process.Dispose()
     $instance = $null
     if (@(Get-McpListeners $port).Count -ne 0) { throw 'MCP Host retained its listener after exiting.' }
     Write-Host 'PASS MCP Host exits and releases the port when its launcher closes stdin'
+
+    $instance = Start-McpHost $port 'CONTROL1'
+    Assert-StartupStatus $instance 'READY'
+    Invoke-McpRequest 'Previous active credential after restart' 401 -Headers $secondAuthorization
+    $replacementToken = New-McpToken
+    $privateValues += $replacementToken
+    Assert-McpClientCommand $instance "ADD1`t$secondClientId`t$replacementToken" $secondClientId 'Added'
+    Invoke-McpRequest 'Previous active credential after registering a replacement' 401 -Headers $secondAuthorization
+    [void](Invoke-McpRequest 'New credential after restart' 200 -Headers @{ Authorization = "Bearer $replacementToken" })
+
+    if ($WpfFixturePath) {
+        $freshToken = New-McpToken
+        $reissuedToken = New-McpToken
+        $privateValues += @($freshToken, $reissuedToken)
+        Assert-McpClientCommand $instance "ADD1`t$clientId`t$freshToken" $clientId 'Added'
+        $freshAuthorization = @{ Authorization = "Bearer $freshToken" }
+        $page = Invoke-ListProcesses 'First page before re-pairing a client' @{ query = $nameQuery; pageSize = 1 } `
+            -Headers $freshAuthorization
+        $oldCursor = $page['nextCursor']
+        if (-not $oldCursor) { throw 'The original credential did not receive a discovery cursor.' }
+
+        Assert-McpClientCommand $instance "REMOVE1`t$clientId" $clientId 'Removed'
+        Assert-McpClientCommand $instance "ADD1`t$clientId`t$reissuedToken" $clientId 'Added'
+        Invoke-ListProcesses 'Re-pairing a client invalidates its prior cursor' @{ cursor = $oldCursor } 'STALE_HANDLE' `
+            -Headers @{ Authorization = "Bearer $reissuedToken" }
+        Invoke-McpRequest 'Prior credential after re-pairing the same client ID' 401 -Headers $freshAuthorization
+        Write-Host 'PASS re-pairing a client ID invalidates its previous credential and discovery cursor'
+    }
+
+    $instance.Process.StandardInput.Close()
+    Assert-McpHostExited $instance $privateValues
+    if ($instance.Process.ExitCode -ne 0) { throw 'Restarted MCP Host did not stop cleanly after stdin closed.' }
+    Assert-McpAudit $instance @{}
+    Write-Host 'PASS MCP Host invalidates every prior credential after restart'
 } finally {
     if ($null -ne $secondFixture) { Remove-SmokeProcess $secondFixture }
     if ($null -ne $firstFixture) { Remove-SmokeProcess $firstFixture }

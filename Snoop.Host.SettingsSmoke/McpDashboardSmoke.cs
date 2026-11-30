@@ -38,10 +38,14 @@ internal static partial class McpDashboardSmoke
             var start = Find<Button>(dashboard, "McpHostStartButton");
             var stop = Find<Button>(dashboard, "McpHostStopButton");
             var copy = Find<Button>(dashboard, "McpHostCopyButton");
+            var clients = Find<ListBox>(dashboard, "McpClientList");
+            var clientsEmpty = Find<FrameworkElement>(dashboard, "McpClientEmpty");
+            var revoke = Find<Button>(dashboard, "McpClientRevokeButton");
             var audit = Find<ItemsControl>(dashboard, "McpAuditList");
             var auditEmpty = Find<FrameworkElement>(dashboard, "McpAuditEmpty");
             WaitFor(() => status.Text == localization["Mcp.StateStopped"], "initial stopped state in Chinese");
             Require(audit.Items.Count == 0 && auditEmpty.IsVisible, "initial empty audit view");
+            Require(clients.Items.Count == 0 && clientsEmpty.IsVisible && !revoke.IsEnabled, "initial empty paired-client view");
             Require(port.Text == "39001" && endpoint.Text == "http://127.0.0.1:39001/mcp", "default loopback endpoint");
             Require(start.IsEnabled && !stop.IsEnabled && !copy.IsEnabled && IsListening(39001) == defaultListener,
                 "opening the dashboard must keep the listener state unchanged");
@@ -74,43 +78,71 @@ internal static partial class McpDashboardSmoke
             WaitFor(() => status.Text == localization["Mcp.StateRunning"], "running state after retry");
             Require(IsListening(testPort) && stop.IsEnabled && copy.IsEnabled && !port.IsEnabled,
                 "retry must run the service and expose stop and explicit configuration copy");
-            var auditRequest = new AuditRequest(chooser, testEndpoint);
-            var successfulRequestId = auditRequest.SendSuccess();
+            var firstClient = new AuditRequest(chooser, testEndpoint);
+            var secondClient = new AuditRequest(chooser, testEndpoint);
+            Require(firstClient.HasDistinctCredential(secondClient), "distinct identities and credentials for separate pairings");
+            WaitFor(() => clients.Items.Count == 2 && !clientsEmpty.IsVisible, "both pairings in the client view");
+            VerifyPairedClients(clients, firstClient, secondClient);
+            var successfulRequestId = firstClient.SendSuccess();
             WaitFor(() => audit.Items.Count == 1 && !auditEmpty.IsVisible, "successful discovery in the open audit view");
             dashboard.Close();
             Require(IsListening(testPort), "closing the panel must leave the launcher-owned service running");
-            var invalidRequestId = auditRequest.SendInvalid();
-            auditRequest.SendDenied();
+            var invalidRequestId = secondClient.SendInvalid();
+            secondClient.SendDenied();
 
             dashboard = OpenDashboard(chooser, dashboardButton);
             status = Find<TextBlock>(dashboard, "McpHostStatus");
             endpoint = Find<TextBlock>(dashboard, "McpHostEndpoint");
             stop = Find<Button>(dashboard, "McpHostStopButton");
             copy = Find<Button>(dashboard, "McpHostCopyButton");
+            clients = Find<ListBox>(dashboard, "McpClientList");
+            clientsEmpty = Find<FrameworkElement>(dashboard, "McpClientEmpty");
+            revoke = Find<Button>(dashboard, "McpClientRevokeButton");
             Require(status.Text == localization["Mcp.StateRunning"] && endpoint.Text == testEndpoint
                     && stop.IsEnabled && copy.IsEnabled, "reopening must restore the running service state");
+            VerifyPairedClients(clients, firstClient, secondClient);
             audit = Find<ItemsControl>(dashboard, "McpAuditList");
             auditEmpty = Find<FrameworkElement>(dashboard, "McpAuditEmpty");
             WaitFor(() => audit.Items.Count == 3 && !auditEmpty.IsVisible, "audit history after reopening the dashboard");
-            VerifyAuditRows(audit, successfulRequestId, invalidRequestId, auditRequest);
+            VerifyAuditRows(audit, successfulRequestId, invalidRequestId, firstClient, secondClient);
             localization.SetLanguage("zh-CN");
-            WaitFor(() => ReadAuditCell(audit.Items[0], "Outcome") == "已拒绝", "live Chinese audit outcome");
+            WaitFor(() => ReadAuditCell(audit.Items[0], "Outcome") == "已拒绝"
+                          && ReadAuditCell(audit.Items[0], "ClientId") == "未验证", "live Chinese audit outcome and unverified client");
             Require(ReadAuditCell(audit.Items[1], "Action") == "列出进程", "live Chinese audit action");
             localization.SetLanguage("en-US");
+
+            clients.SelectedItem = firstClient.ClientId;
+            WaitFor(() => revoke.IsEnabled, "the selected paired client can be revoked");
+            Click(revoke);
+            WaitFor(() => clients.Items.Count == 1 && Equals(clients.Items[0], secondClient.ClientId),
+                "revocation removes only the selected pairing");
+            firstClient.SendRevoked();
+            var remainingRequestId = secondClient.SendSuccess();
+            WaitFor(() => audit.Items.Count == 5, "audit for revoked and remaining clients");
+            Require(ReadAuditCell(audit.Items[0], "RequestId") == remainingRequestId.ToString("D")
+                    && ReadAuditCell(audit.Items[0], "ClientId") == secondClient.ClientId.ToString("D")
+                    && ReadAuditCell(audit.Items[1], "Outcome") == "Denied"
+                    && ReadAuditCell(audit.Items[1], "ClientId") == "Unverified",
+                "the remaining pairing authenticates independently and the revoked bearer is unverified");
+
             Click(stop);
             Require(status.Text == localization["Mcp.StateStopping"] && !stop.IsEnabled && !copy.IsEnabled,
                 "stop must display its pending state and disable configuration copy");
             WaitFor(() => status.Text == localization["Mcp.StateStopped"], "stopped state after explicit Stop");
             Require(!IsListening(testPort) && !stop.IsEnabled && !copy.IsEnabled, "stop must release the loopback listener");
-            Require(audit.Items.Count == 3 && !auditEmpty.IsVisible, "audit history retained after stopping the service");
+            Require(audit.Items.Count == 5 && !auditEmpty.IsVisible, "audit history retained after stopping the service");
+            Require(clients.Items.Count == 0 && clientsEmpty.IsVisible && !revoke.IsEnabled, "pairings cleared when stopping the service");
 
             Click(Find<Button>(dashboard, "McpHostStartButton"));
             WaitFor(() => status.Text == localization["Mcp.StateRunning"], "running state before closing the launcher");
             Require(audit.Items.Count == 0 && auditEmpty.IsVisible, "empty audit history for a new service run");
+            Require(clients.Items.Count == 0 && clientsEmpty.IsVisible && !revoke.IsEnabled, "empty paired-client view for a new service run");
+            secondClient.SendRevoked();
             chooser.Close();
             WaitFor(() => !IsListening(testPort), "listener cleanup after closing the launcher");
             Console.WriteLine("PASS: MCP dashboard starts stopped, recovers from a loopback port conflict, and releases its listener on stop or launcher close");
             Console.WriteLine("PASS: MCP dashboard displays redacted, correlated audit outcomes, retains them after closing and stopping, and clears them on restart");
+            Console.WriteLine("PASS: MCP dashboard shows distinct pairings and client audit IDs, revokes only the selected pairing, and invalidates remaining credentials on restart");
             return 0;
         }
         catch (Exception exception)

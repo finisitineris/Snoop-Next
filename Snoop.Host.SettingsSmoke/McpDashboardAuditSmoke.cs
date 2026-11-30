@@ -8,6 +8,7 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -17,16 +18,19 @@ using Snoop;
 internal static partial class McpDashboardSmoke
 {
     private static void VerifyAuditRows(
-        ItemsControl audit, Guid successfulRequestId, Guid invalidRequestId, AuditRequest request)
+        ItemsControl audit, Guid successfulRequestId, Guid invalidRequestId, AuditRequest firstClient, AuditRequest secondClient)
     {
         Require(ReadAuditCell(audit.Items[0], "Action") == "MCP request"
-                && ReadAuditCell(audit.Items[0], "Outcome") == "Denied",
+                && ReadAuditCell(audit.Items[0], "Outcome") == "Denied"
+                && ReadAuditCell(audit.Items[0], "ClientId") == "Unverified",
             "the newest unverified request is reported as denied without using its caller-supplied action");
         Require(ReadAuditCell(audit.Items[1], "Action") == "List processes"
-                && ReadAuditCell(audit.Items[1], "Outcome") == "Invalid input",
+                && ReadAuditCell(audit.Items[1], "Outcome") == "Invalid input"
+                && ReadAuditCell(audit.Items[1], "ClientId") == secondClient.ClientId.ToString("D"),
             "the authenticated invalid discovery outcome");
         Require(ReadAuditCell(audit.Items[2], "Action") == "List processes"
-                && ReadAuditCell(audit.Items[2], "Outcome") == "Succeeded",
+                && ReadAuditCell(audit.Items[2], "Outcome") == "Succeeded"
+                && ReadAuditCell(audit.Items[2], "ClientId") == firstClient.ClientId.ToString("D"),
             "the authenticated successful discovery outcome");
         var deniedId = ReadAuditCell(audit.Items[0], "RequestId");
         Require(Guid.TryParseExact(deniedId, "D", out var deniedRequestId)
@@ -39,16 +43,31 @@ internal static partial class McpDashboardSmoke
         audit.UpdateLayout();
         var rendered = ReadVisualText(audit).ToArray();
         Require(rendered.Contains("Denied", StringComparer.Ordinal)
+                && rendered.Any(text => text.IndexOf("Unverified", StringComparison.Ordinal) >= 0)
+                && rendered.Any(text => text.IndexOf(secondClient.ClientId.ToString("D"), StringComparison.Ordinal) >= 0)
                 && rendered.Any(text => text.IndexOf(deniedId, StringComparison.Ordinal) >= 0)
                 && rendered.Any(text => text.EndsWith(" UTC", StringComparison.Ordinal)),
-            "rendered denial outcome, UTC time and correlation ID");
+            "rendered denial outcome, UTC time, client attribution and correlation ID");
 
         var visibleValues = audit.Items.Cast<object>()
-                                 .SelectMany(row => new[] { "Time", "Action", "Outcome", "RequestId" }
+                                 .SelectMany(row => new[] { "Time", "Action", "Outcome", "RequestId", "ClientId" }
                                      .Select(property => ReadAuditCell(row, property)))
                                  .Concat(rendered);
-        Require(visibleValues.All(request.IsRedacted),
+        Require(visibleValues.All(text => firstClient.IsRedacted(text) && secondClient.IsRedacted(text)),
             "audit values exclude bearer credentials, search arguments and client-supplied identity");
+    }
+
+    private static void VerifyPairedClients(ListBox clients, AuditRequest firstClient, AuditRequest secondClient)
+    {
+        Require(clients.Items.Count == 2
+                && clients.Items.Contains(firstClient.ClientId) && clients.Items.Contains(secondClient.ClientId),
+            "the client view contains both connection IDs");
+        clients.UpdateLayout();
+        var rendered = ReadVisualText(clients).ToArray();
+        Require(rendered.Contains(firstClient.ClientId.ToString("D"), StringComparer.Ordinal)
+                && rendered.Contains(secondClient.ClientId.ToString("D"), StringComparer.Ordinal)
+                && rendered.All(text => firstClient.IsRedacted(text) && secondClient.IsRedacted(text)),
+            "the client rows display both IDs with their credentials redacted");
     }
 
     private static string ReadAuditCell(object row, string property)
@@ -89,14 +108,29 @@ internal static partial class McpDashboardSmoke
         public AuditRequest(AppChooser chooser, string endpoint)
         {
             this.endpoint = endpoint;
-            // Use only the known smoke-owned launcher and its existing configuration method. Leave the real clipboard untouched.
+            // Pair via the smoke-owned launcher without altering the system clipboard.
             var controller = typeof(AppChooser).GetField("mcpHostController", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(chooser);
-            var configuration = controller?.GetType().GetMethod("GetConfiguration")?.Invoke(controller, null) as string;
+            var pairing = chooser.Dispatcher.Invoke(() =>
+                controller?.GetType().GetMethod("PairClientAsync")?.Invoke(controller, null) as Task
+                ?? throw new InvalidOperationException("Missing MCP client pairing operation."));
+            WaitFor(() => pairing.IsCompleted, "a completed MCP client pairing operation");
+            pairing.GetAwaiter().GetResult();
+            var pairedClient = pairing.GetType().GetProperty("Result")?.GetValue(pairing)
+                               ?? throw new InvalidOperationException("Missing paired client configuration.");
+            this.ClientId = pairedClient.GetType().GetProperty("ClientId")?.GetValue(pairedClient) is Guid id && id != Guid.Empty
+                ? id
+                : throw new InvalidOperationException("Missing paired client ID.");
+            var configuration = pairedClient.GetType().GetProperty("Configuration")?.GetValue(pairedClient) as string;
             var match = Regex.Match(configuration ?? string.Empty, "\"Authorization\"\\s*:\\s*\"(?<bearer>Bearer [0-9a-f]{64})\"",
                 RegexOptions.CultureInvariant);
             Require(match.Success, "a test credential from the running launcher controller");
             this.authorization = match.Groups["bearer"].Value;
         }
+
+        public Guid ClientId { get; }
+
+        public bool HasDistinctCredential(AuditRequest other)
+            => this.ClientId != other.ClientId && !string.Equals(this.authorization, other.authorization, StringComparison.Ordinal);
 
         public Guid SendSuccess()
             => ReadCorrelation(this.Send("{\"query\":\"" + this.query + "\"}", this.authorization, HttpStatusCode.OK));
@@ -106,6 +140,9 @@ internal static partial class McpDashboardSmoke
 
         public void SendDenied()
             => this.Send("{\"query\":\"" + this.query + "\"}", this.deniedAuthorization, HttpStatusCode.Unauthorized);
+
+        public void SendRevoked()
+            => this.Send("{\"query\":\"" + this.query + "\"}", this.authorization, HttpStatusCode.Unauthorized);
 
         public bool IsRedacted(string text)
             => text.IndexOf(this.authorization.Substring("Bearer ".Length), StringComparison.Ordinal) < 0

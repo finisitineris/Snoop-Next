@@ -4,14 +4,17 @@ using System;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using Snoop.Next.Localization;
 
 internal partial class McpDashboard
 {
     private readonly McpHostController controller;
-    private string? copyMessageKey;
+    private string? clientMessageKey;
+    private bool closed;
 
     public McpDashboard(McpHostController controller)
     {
@@ -22,12 +25,14 @@ internal partial class McpDashboard
         this.controller.Changed += this.HandleHostChanged;
         this.controller.AuditChanged += this.HandleAuditChanged;
         LocalizationManager.Default.PropertyChanged += this.HandleLanguageChanged;
+        this.RefreshClients();
         this.RefreshControls();
         this.RefreshAudit();
     }
 
     protected override void OnClosed(EventArgs e)
     {
+        this.closed = true;
         this.controller.Changed -= this.HandleHostChanged;
         this.controller.AuditChanged -= this.HandleAuditChanged;
         LocalizationManager.Default.PropertyChanged -= this.HandleLanguageChanged;
@@ -54,31 +59,70 @@ internal partial class McpDashboard
         }
     }
 
-    private void HandleCopyConfiguration(object sender, RoutedEventArgs e)
+    private async void HandleCopyConfiguration(object sender, RoutedEventArgs e)
     {
-        if (this.McpHostCopyButton.IsEnabled && this.controller.GetConfiguration() is { } configuration)
+        if (!this.McpHostCopyButton.IsEnabled)
         {
-            try
-            {
-                using var excludeFromHistory = new MemoryStream(new byte[] { 1 }, writable: false);
-                var data = new DataObject(DataFormats.UnicodeText, configuration, autoConvert: false);
-                // The registered Windows format also excludes this item from cloud sync.
-                data.SetData("ExcludeClipboardContentFromMonitorProcessing", excludeFromHistory, autoConvert: false);
-                Clipboard.SetDataObject(data, copy: true);
-                this.copyMessageKey = "Mcp.ConfigurationCopied";
-            }
-            catch (ExternalException)
-            {
-                this.copyMessageKey = "Mcp.CopyFailed";
-            }
+            return;
+        }
 
+        var client = await this.controller.PairClientAsync();
+        if (client is null)
+        {
+            this.ShowClientMessage("Mcp.Clients.PairFailed");
+            return;
+        }
+
+        if (this.closed)
+        {
+            await this.controller.RevokeClientAsync(client.ClientId);
+            return;
+        }
+
+        if (!this.controller.Clients.Contains(client.ClientId))
+        {
+            return;
+        }
+
+        try
+        {
+            using var excludeFromHistory = new MemoryStream(new byte[] { 1 }, writable: false);
+            var data = new DataObject(DataFormats.UnicodeText, client.Configuration, autoConvert: false);
+            // The registered Windows format also excludes this item from cloud sync.
+            data.SetData("ExcludeClipboardContentFromMonitorProcessing", excludeFromHistory, autoConvert: false);
+            Clipboard.SetDataObject(data, copy: true);
+            this.McpClientList.SelectedItem = client.ClientId;
+            this.ShowClientMessage("Mcp.ConfigurationCopied");
+        }
+        catch (ExternalException)
+        {
+            await this.controller.RevokeClientAsync(client.ClientId);
+            this.ShowClientMessage("Mcp.CopyFailed");
+        }
+    }
+
+    private async void HandleRevokeClient(object sender, RoutedEventArgs e)
+    {
+        if (this.McpClientRevokeButton.IsEnabled && this.McpClientList.SelectedItem is Guid clientId)
+        {
+            var revoked = await this.controller.RevokeClientAsync(clientId);
+            this.ShowClientMessage(revoked ? "Mcp.Clients.Revoked" : "Mcp.Clients.RevokeFailed");
+        }
+    }
+
+    private void ShowClientMessage(string key)
+    {
+        if (!this.closed && this.controller.State == McpHostState.Running && this.controller.Error == McpHostError.None)
+        {
+            this.clientMessageKey = key;
             this.RefreshControls();
         }
     }
 
     private void HandleHostChanged(object? sender, EventArgs e)
     {
-        this.copyMessageKey = null;
+        this.clientMessageKey = null;
+        this.RefreshClients();
         this.RefreshControls();
     }
 
@@ -92,6 +136,31 @@ internal partial class McpDashboard
     }
 
     private void HandleAuditChanged(object? sender, EventArgs e) => this.RefreshAudit();
+
+    private void HandleClientSelectionChanged(object sender, SelectionChangedEventArgs e) => this.RefreshRevokeButton();
+
+    private void RefreshClients()
+    {
+        var clients = this.controller.Clients;
+        if (!this.McpClientList.Items.Cast<Guid>().SequenceEqual(clients))
+        {
+            var selected = this.McpClientList.SelectedItem;
+            this.McpClientList.ItemsSource = clients.ToArray();
+            this.McpClientList.SelectedItem = selected;
+        }
+
+        this.McpClientEmpty.Visibility = clients.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        this.McpClientList.Visibility = clients.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        this.McpClientLimit.Visibility = clients.Count >= McpHostControl.MaximumClients ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void RefreshRevokeButton()
+    {
+        this.McpClientRevokeButton.IsEnabled = this.controller.State == McpHostState.Running
+                                              && this.controller.Error == McpHostError.None
+                                              && !this.controller.IsClientOperationPending
+                                              && this.McpClientList.SelectedItem is Guid;
+    }
 
     private void RefreshAudit()
     {
@@ -117,7 +186,9 @@ internal partial class McpDashboard
                 _ => "Mcp.Audit.UnknownOutcome",
             }];
             var requestId = entry.RequestId.ToString("D");
-            var row = new AuditRow(time, action, outcome, requestId, text.Format("Mcp.Audit.RowName", time, action, outcome, requestId));
+            var clientId = entry.ClientId?.ToString("D") ?? text["Mcp.Audit.UnverifiedClient"];
+            var row = new AuditRow(time, action, outcome, requestId, clientId,
+                text.Format("Mcp.Audit.RowName", time, action, outcome, requestId, clientId));
             rows[i] = row;
             if (requestId == selectedId)
             {
@@ -145,7 +216,8 @@ internal partial class McpDashboard
         this.McpHostStartButton.IsEnabled = canEdit && validPort;
         this.McpHostStartButton.Content = text[state == McpHostState.Failed ? "Mcp.Retry" : "Mcp.Start"];
         this.McpHostStopButton.IsEnabled = running;
-        this.McpHostCopyButton.IsEnabled = running && error == McpHostError.None;
+        this.McpHostCopyButton.IsEnabled = this.controller.CanPairClient;
+        this.RefreshRevokeButton();
         this.McpHostStatus.Text = text[state switch
         {
             McpHostState.Starting => "Mcp.StateStarting",
@@ -164,22 +236,25 @@ internal partial class McpDashboard
             McpHostError.StopFailed => "Mcp.ErrorStopFailed",
             McpHostError.UnexpectedExit => "Mcp.ErrorUnexpectedExit",
             McpHostError.UnsupportedArchitecture => "Mcp.ErrorUnsupportedArchitecture",
+            McpHostError.ClientControlFailed => "Mcp.ErrorClientControlFailed",
             _ => null,
         };
         this.McpHostErrorMessage.Text = errorKey is null ? string.Empty : text[errorKey];
         this.McpHostErrorMessage.Visibility = errorKey is null ? Visibility.Collapsed : Visibility.Visible;
-        this.McpHostCopyMessage.Text = this.copyMessageKey is null ? string.Empty : text[this.copyMessageKey];
-        this.McpHostCopyMessage.Visibility = this.copyMessageKey is null ? Visibility.Collapsed : Visibility.Visible;
+        var clientStatus = this.controller.IsClientOperationPending ? "Mcp.Clients.Updating" : this.clientMessageKey;
+        this.McpHostCopyMessage.Text = clientStatus is null ? string.Empty : text[clientStatus];
+        this.McpHostCopyMessage.Visibility = clientStatus is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private sealed class AuditRow
     {
-        public AuditRow(string time, string action, string outcome, string requestId, string accessibleName)
+        public AuditRow(string time, string action, string outcome, string requestId, string clientId, string accessibleName)
         {
             this.Time = time;
             this.Action = action;
             this.Outcome = outcome;
             this.RequestId = requestId;
+            this.ClientId = clientId;
             this.AccessibleName = accessibleName;
         }
 
@@ -190,6 +265,8 @@ internal partial class McpDashboard
         public string Outcome { get; }
 
         public string RequestId { get; }
+
+        public string ClientId { get; }
 
         public string AccessibleName { get; }
     }
