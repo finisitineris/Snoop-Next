@@ -24,6 +24,7 @@
   <ItemGroup>
     <Compile Include="..\Snoop.InjectorLauncher\InjectorLauncherCommandLineOptions.cs" Link="InjectorLauncherCommandLineOptions.cs" />
     <Compile Include="../Shared/McpHostControl.cs" Link="McpHostControl.cs" />
+    <Compile Include="../Shared/WpfWindowClass.cs" Link="WpfWindowClass.cs" />
   </ItemGroup>
 
   <ItemGroup>

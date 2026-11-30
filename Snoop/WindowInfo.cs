@@ -6,7 +6,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Linq;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Snoop.Data;
 using Snoop.Infrastructure;
@@ -14,9 +13,6 @@ using Snoop.Infrastructure;
 public class WindowInfo
 {
     private static readonly ConcurrentDictionary<IntPtr, WindowInfo> windowInfoCache = new();
-
-    // we have to match "HwndWrapper[{0};{1};{2}]" which is used at https://referencesource.microsoft.com/#WindowsBase/Shared/MS/Win32/HwndWrapper.cs,2a8e13c293bb3f8c
-    private static readonly Regex windowClassNameRegex = new(@"^HwndWrapper\[.*;.*;.*\]$", RegexOptions.Compiled);
 
     private ProcessInfo? owningProcessInfo;
     private readonly long processCreationTime;
@@ -107,7 +103,7 @@ public class WindowInfo
                 else
                 {
                     // WPF-Windows have a defined class name
-                    if (windowClassNameRegex.IsMatch(this.ClassName))
+                    if (WpfWindowClass.IsMatch(this.ClassName))
                     {
                         this.isValidProcess = true;
                     }

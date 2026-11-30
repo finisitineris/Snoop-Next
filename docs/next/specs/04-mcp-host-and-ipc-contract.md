@@ -12,7 +12,7 @@
 - Host 不加载目标进程的 `Visual`、`DependencyObject` 或 Snoop UI 控件程序集；IPC 用基本 JSON DTO。
 
 当前 Host 使用锁定的 `ModelContextProtocol.AspNetCore 2.4.0`，覆盖 2026-07-28 的无状态
-`server/discover`。面板默认停止并预览 `http://127.0.0.1:39001/mcp`。用户手动启动时可以更改端口。
+`server/discover` 和只读 `list_processes`。面板默认停止并预览 `http://127.0.0.1:39001/mcp`。用户手动启动时可以更改端口。
 Windows 安装包和便携包包含 x86、x64、ARM64 Host，启用 MCP 需要对应架构的 ASP.NET Core Runtime 10。
 启动器通过进程专用的匿名标准输入管道传递本次启动生成的凭据。用户主动复制连接配置后，本机客户端可携带
 `Authorization: Bearer …` 访问。Host 拒绝带 Origin 的请求和非预期的 Host，且在控制管道关闭后停止。
@@ -21,7 +21,7 @@ Windows 安装包和便携包包含 x86、x64、ARM64 Host，启用 MCP 需要�
 官方参考：
 - <https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/transports/streamable-http.mdx>
 - <https://csharp.sdk.modelcontextprotocol.io/concepts/getting-started.html>
-- <https://csharp.sdk.modelcontextprotocol.io/v1/concepts/transports/transports.html>
+- <https://csharp.sdk.modelcontextprotocol.io/v2/concepts/transports/transports.html>
 
 ## 2. 会话、身份与句柄模型
 
@@ -55,7 +55,7 @@ ElementHandle
 
 | Tool | 权限 | 关键参数 | 结果 | 行为 |
 |---|---|---|---|---|
-| `list_processes` | Discovery | `query?`, `runtime?`, `pageSize?` | 进程摘要及分页 | 不自动附加，按 OS 权限与进程可见性过滤 |
+| `list_processes` | Discovery | `query?`, `pageSize?`, `cursor?` | 进程摘要及分页 | 不自动附加，按 OS 权限与进程可见性过滤 |
 | `request_attach` | Approval | `processId`, `processStartUtc`, `requestId` | 已审批且附加的 targetSession，或 DENIED | 无论是否已被 UI 附加，AI 新目标请求均需用户确认 |
 | `get_visual_tree` | Read | `attachmentId`, `root?`, `depth`, `pageSize`, `cursor?` | 部分节点 + opaque handles | 有界返回，避免完整树倾倒 |
 | `get_logical_tree` | Read | 同上 | 逻辑树节点列表 | 与 WPF 逻辑树一致 |
@@ -69,6 +69,12 @@ ElementHandle
 | `detach_target` | WriteControl | `attachmentId`, `requestId` | 断开状态 | 用户可撤销，AI 控制操作需单独许可 |
 
 工具参数和能力见上表。`screenshot`、`get_events`、`get_triggers`、`get_resources` 视 P4 工程能力扩展。
+
+当前 `list_processes` 支持可选的 `query`、`pageSize`（默认 25，最大 100）和 `cursor`。它检查
+当前桌面可见、未被 DWM 隐藏的标准 WPF 顶层窗口，并按 Windows 用户 SID 和会话筛选。每个候选返回
+`pid`、可执行文件基本名 `name`、`processStartUtc` 和 `architecture`。架构无法确认时为 `unknown`。
+搜索匹配进程名且忽略大小写。续页读取按 PID 排序的有限快照，游标绑定搜索词、一次使用、30 秒有效。省略搜索词时沿用原搜索条件。
+CLR 类型过滤留待有低权限来源时接入。
 
 ## 4. 统一结果与错误模型
 

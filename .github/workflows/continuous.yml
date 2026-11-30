@@ -85,7 +85,10 @@ jobs:
           ./.build/AssertMsiPayload.ps1 -MsiPath $packages[0].FullName -PortableZipPath $portable[0].FullName
           $portableSmoke = Join-Path $env:RUNNER_TEMP 'snoop-portable-smoke'
           Expand-Archive -LiteralPath $portable[0].FullName -DestinationPath $portableSmoke
-          ./scripts/Test-McpHost.ps1 -HostPath (Join-Path $portableSmoke 'McpHost/x64/Snoop.McpHost.exe')
+          dotnet build Snoop.Host.SettingsSmoke.Fixture/Snoop.Host.SettingsSmoke.Fixture.csproj -c Release -f net10.0-windows --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'MCP discovery fixture compilation failed' }
+          $fixture = 'bin/Release/net462/fixtures/net10.0-windows/Snoop.Host.SettingsSmoke.Fixture.exe'
+          ./scripts/Test-McpHost.ps1 -HostPath (Join-Path $portableSmoke 'McpHost/x64/Snoop.McpHost.exe') -WpfFixturePath $fixture
       - uses: actions/upload-artifact@v7
         with:
           name: test-results
