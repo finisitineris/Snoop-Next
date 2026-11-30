@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Threading;
 
 internal static class Program
@@ -27,6 +28,12 @@ internal static class Program
             Source = 0.75,
             Mode = BindingMode.OneWay,
         });
+        if (args.Length == 2 && args[1] == "--focus-save")
+        {
+            save.IsEnabled = true;
+            window.Loaded += (_, _) => FocusManager.SetFocusedElement(window, save);
+        }
+
         window.SourceInitialized += (_, _) => Console.Error.WriteLine("Created the WPF window handle.");
         var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
         timeout.Tick += (_, _) => window.Close();
