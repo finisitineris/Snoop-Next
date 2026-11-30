@@ -20,7 +20,8 @@ public partial class AppChooser
 
     private DispatcherOperation? targetObservationUpdate;
     private TargetObservation? observedTarget;
-    private WindowInfo? pendingExitedTarget;
+    private WindowInfo? pendingUnavailableTarget;
+    private bool pendingTargetProcessExited;
 
     public bool HasTargetExitNotice => (bool)this.GetValue(HasTargetExitNoticePropertyKey.DependencyProperty);
 
@@ -42,14 +43,14 @@ public partial class AppChooser
     private void ObserveCurrentTarget()
     {
         var window = this.WindowInfos.CurrentItem as WindowInfo;
-        var watchedWindow = this.observedTarget?.Window ?? this.pendingExitedTarget;
+        var watchedWindow = this.observedTarget?.Window ?? this.pendingUnavailableTarget;
         if (ReferenceEquals(window, watchedWindow))
         {
             return;
         }
 
         this.StopObservingTarget();
-        this.pendingExitedTarget = null;
+        this.pendingUnavailableTarget = null;
         if (window is null || this.isClosed)
         {
             return;
@@ -59,22 +60,32 @@ public partial class AppChooser
         var processId = window.OwningProcessId;
         if (processId <= 0)
         {
+            this.InvalidateSelectedTarget(window, processExited: false);
             return;
         }
 
-        NativeMethods.GetWindowThreadProcessId(window.HWnd, out var ownerId);
-        if (ownerId != processId)
+        if (!IsTargetWindowAvailable(window, processId))
         {
-            this.CheckMissingTargetProcess(window, processId);
+            this.CheckUnavailableTarget(window, processId, windowUnavailable: true);
             return;
         }
 
         var process = NativeMethods.OpenProcess(NativeMethods.ProcessAccessFlags.Synchronize, false, processId);
-        NativeMethods.GetWindowThreadProcessId(window.HWnd, out ownerId);
-        if (process.IsInvalid || (ownerId != processId && NativeMethods.WaitForSingleObject(process, 0) != NativeMethods.WaitResult.WAIT_OBJECT_0))
+        var windowUnavailable = !IsTargetWindowAvailable(window, processId);
+        if (process.IsInvalid || windowUnavailable)
         {
+            var processExited = !process.IsInvalid
+                && NativeMethods.WaitForSingleObject(process, 0) == NativeMethods.WaitResult.WAIT_OBJECT_0;
             process.Dispose();
-            this.CheckMissingTargetProcess(window, processId);
+            if (processExited)
+            {
+                this.InvalidateSelectedTarget(window, processExited: true);
+            }
+            else
+            {
+                this.CheckUnavailableTarget(window, processId, windowUnavailable);
+            }
+
             return;
         }
 
@@ -82,38 +93,40 @@ public partial class AppChooser
         this.targetExitTimer.Start();
     }
 
-    private void CheckMissingTargetProcess(WindowInfo window, int processId)
+    private static bool IsTargetWindowAvailable(WindowInfo window, int processId)
+        => NativeMethods.GetWindowThreadProcessId(window.HWnd, out var ownerId) != 0 && ownerId == processId;
+
+    private void CheckUnavailableTarget(WindowInfo window, int processId, bool windowUnavailable)
     {
-        // A window can also disappear while its process is still running.
+        var processExited = false;
         try
         {
             using var process = Process.GetProcessById(processId);
-            if (!process.HasExited)
-            {
-                return;
-            }
+            processExited = process.HasExited;
         }
         catch (ArgumentException)
         {
-            // The process ID is no longer present.
+            processExited = true;
         }
         catch (Win32Exception ex)
         {
             LogHelper.WriteWarning(ex);
-            return;
         }
 
-        this.ApplyConfirmedTargetExit(window);
+        if (windowUnavailable || processExited)
+        {
+            this.InvalidateSelectedTarget(window, processExited);
+        }
     }
 
     private void HandleTargetExitTick(object? sender, EventArgs e)
-        => this.CheckSelectedTargetExit();
+        => this.ReconcileSelectedTarget();
 
-    private WindowInfo? CheckSelectedTargetExit()
+    private WindowInfo? ReconcileSelectedTarget()
     {
-        if (this.pendingExitedTarget is { } exitedTarget)
+        if (this.pendingUnavailableTarget is { } unavailableTarget)
         {
-            return this.ApplyConfirmedTargetExit(exitedTarget);
+            return this.InvalidateSelectedTarget(unavailableTarget, this.pendingTargetProcessExited);
         }
 
         if (this.observedTarget is not { } target)
@@ -128,12 +141,14 @@ public partial class AppChooser
         }
 
         this.StopObservingTarget();
-        return wait == NativeMethods.WaitResult.WAIT_OBJECT_0 ? this.ApplyConfirmedTargetExit(target.Window) : null;
+        return wait == NativeMethods.WaitResult.WAIT_OBJECT_0
+            ? this.InvalidateSelectedTarget(target.Window, processExited: true)
+            : null;
     }
 
-    private WindowInfo? ApplyConfirmedTargetExit(WindowInfo target)
+    private WindowInfo? InvalidateSelectedTarget(WindowInfo target, bool processExited)
     {
-        this.pendingExitedTarget = null;
+        this.pendingUnavailableTarget = null;
         if (!ReferenceEquals(this.WindowInfos.CurrentItem, target))
         {
             return null;
@@ -141,16 +156,17 @@ public partial class AppChooser
 
         if (this.IsAttaching)
         {
-            this.pendingExitedTarget = target;
+            this.pendingUnavailableTarget = target;
+            this.pendingTargetProcessExited = processExited;
             return null;
         }
 
         this.WindowInfos.MoveCurrentToPosition(-1);
-        this.SetValue(HasTargetExitNoticePropertyKey, true);
+        this.SetValue(HasTargetExitNoticePropertyKey, processExited);
         WindowInfo.ClearCachedWindowHandleInfo();
         this.Refresh(selectSingleTarget: false);
         CommandManager.InvalidateRequerySuggested();
-        return target;
+        return processExited ? target : null;
     }
 
     private void StopObservingTarget()

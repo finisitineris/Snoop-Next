@@ -22,9 +22,9 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == LauncherSearchSmoke.FixtureArgument)
+        if (args.Length is 1 or 2 && args[0] == LauncherSearchSmoke.FixtureArgument)
         {
-            return LauncherSearchSmoke.RunFixture();
+            return LauncherSearchSmoke.RunFixture(args.Length == 2 ? args[1] : null);
         }
 
         if (LauncherAttachFailureSmoke.IsTestHelper())

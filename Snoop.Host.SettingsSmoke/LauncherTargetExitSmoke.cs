@@ -3,8 +3,10 @@ namespace Snoop.Host.SettingsSmoke;
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using Snoop.Infrastructure;
 using Snoop.Next.Localization;
 using static Snoop.Host.SettingsSmoke.PropertyOriginFilterSmoke;
 
@@ -91,6 +93,59 @@ internal static class LauncherTargetExitSmoke
                 StopFixture(earlyExit);
             }
 
+            var exitSignalName = $@"Local\SnoopLauncherWindowGap-{Guid.NewGuid():N}";
+            using var exitSignal = new EventWaitHandle(false, EventResetMode.ManualReset, exitSignalName);
+            using var windowClosesFirst = StartFixture(exitSignalName);
+            try
+            {
+                AwaitWindow(windowClosesFirst);
+                var processId = windowClosesFirst.Id;
+                var handle = windowClosesFirst.MainWindowHandle;
+                AppChooser.RefreshCommand.Execute(null, chooser);
+                Await(() => FindTarget(processId)?.HWnd == handle && FindTarget(survivor.Id) is not null,
+                    "The launcher must discover the original fixture window and the surviving target.");
+
+                using (chooser.Dispatcher.DisableProcessing())
+                {
+                    var row = FindTarget(processId);
+                    picker.SelectedItem = row;
+                    Require(ReferenceEquals(chooser.WindowInfos.CurrentItem, row) && CanAttachAndMagnify(),
+                        "The launcher must select the original window before it closes.");
+                    Require(windowClosesFirst.CloseMainWindow(), "The fixture must receive the window-close request.");
+                    Require(SpinWait.SpinUntil(() => NativeMethods.GetWindowThreadProcessId(handle, out _) == 0, 5000)
+                            && !windowClosesFirst.HasExited,
+                        "The original window must close before observation while its process stays alive.");
+                }
+
+                AwaitExitRefresh(processId, "A window that closes before observation must clear the stale row and selection.");
+                Require(!windowClosesFirst.HasExited && !chooser.HasTargetExitNotice && pickerPeer.GetItemStatus() != chinese,
+                    "Closing the window must remove its row without reporting that the live process exited.");
+                Require(chooser.TargetSearch == sharedTitle, "Removing the closed window must preserve the active filter.");
+
+                SelectSurvivor();
+                var survivorRow = picker.SelectedItem;
+                exitSignal.Set();
+                Await(() => windowClosesFirst.HasExited, "The fixture must exit after the selected window is gone.");
+                Require(windowClosesFirst.ExitCode == 0, "The fixture must exit normally after its release signal.");
+                var observation = Stopwatch.StartNew();
+                Await(() =>
+                {
+                    Require(ReferenceEquals(picker.SelectedItem, survivorRow) && CanAttachAndMagnify()
+                            && !chooser.HasTargetExitNotice && pickerPeer.GetItemStatus() != chinese,
+                        "The old process's delayed exit must not disturb the newly selected target or display an exit notice.");
+                    return observation.Elapsed >= TimeSpan.FromMilliseconds(500);
+                }, "The launcher must process any delayed notifications after the old process exits.");
+                Console.WriteLine("PASS: Launcher clears a stale selected window before process exit and preserves the new selection afterward.");
+            }
+            finally
+            {
+                exitSignal.Set();
+                if (!windowClosesFirst.WaitForExit(2000))
+                {
+                    StopFixture(windowClosesFirst);
+                }
+            }
+
             void AwaitStatus(string expected)
             {
                 Require(expected != ExitStatusKey, "The target exit status must have a localized resource.");
@@ -125,12 +180,15 @@ internal static class LauncherTargetExitSmoke
                            && !AppChooser.MagnifyCommand.CanExecute(null, chooser), message);
     }
 
-    private static Process StartFixture()
-        => Process.Start(new ProcessStartInfo(typeof(LauncherTargetExitSmoke).Assembly.Location, LauncherSearchSmoke.FixtureArgument)
+    private static Process StartFixture(string? exitSignalName = null)
+    {
+        var arguments = exitSignalName is null ? LauncherSearchSmoke.FixtureArgument : $"{LauncherSearchSmoke.FixtureArgument} {exitSignalName}";
+        return Process.Start(new ProcessStartInfo(typeof(LauncherTargetExitSmoke).Assembly.Location, arguments)
         {
             UseShellExecute = false,
             CreateNoWindow = true,
         }) ?? throw new InvalidOperationException("Could not start the WPF target for the launcher exit smoke.");
+    }
 
     private static void AwaitWindow(Process fixture)
         => Await(() =>
