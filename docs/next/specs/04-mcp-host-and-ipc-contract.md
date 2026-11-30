@@ -12,7 +12,8 @@
 - Host 不加载目标进程的 `Visual`、`DependencyObject` 或 Snoop UI 控件程序集；IPC 用基本 JSON DTO。
 
 当前 Host 使用锁定的 `ModelContextProtocol.AspNetCore 2.4.0`，覆盖 2026-07-28 的无状态
-`server/discover` 和只读 `list_processes`。面板默认停止并预览 `http://127.0.0.1:39001/mcp`。用户手动启动时可以更改端口。
+`server/discover`、只读 `list_processes` 以及 `request_attach` 的审批阶段。面板默认停止并预览
+`http://127.0.0.1:39001/mcp`。用户手动启动时可以更改端口。
 Windows 安装包和便携包包含 x86、x64、ARM64 Host，启用 MCP 需要对应架构的 ASP.NET Core Runtime 10。
 服务启动时没有可用的客户端凭据。用户每次点击「配对客户端并复制配置」，启动器生成独立客户端 ID 和 32 字节随机令牌，
 通过进程专用的匿名标准输入管道注册，收到确认后复制连接配置。本机客户端在每次请求中携带
@@ -57,14 +58,14 @@ ElementHandle
 每条记录仅含 UTC 时间、固定操作、固定结果、Host 生成的请求 ID，以及通过认证时对应的客户端 ID。
 未通过认证的请求显示为未验证。工具响应的 `requestId` 可用于对照对应记录。
 停止服务或关闭面板后仍可查看本次记录。再次启动或退出启动器会清空记录。Host 与启动器之间的审计队列有容量限制。
-MCP 会话字段与客户端自报元数据不参与授权。目标附加授权及后续工具权限仍由第 6 节定义。
+MCP 会话字段与客户端自报元数据不参与授权。面板同时记录附加审批的结果和关联 ID。
 
 ## 3. MCP v1 工具目录（工具名稳定、全部 snake_case）
 
 | Tool | 权限 | 关键参数 | 结果 | 行为 |
 |---|---|---|---|---|
 | `list_processes` | Discovery | `query?`, `pageSize?`, `cursor?` | 进程摘要及分页 | 不自动附加，按 OS 权限与进程可见性过滤 |
-| `request_attach` | Approval | `processId`, `processStartUtc`, `requestId` | 已审批且附加的 targetSession，或 DENIED | 无论是否已被 UI 附加，AI 新目标请求均需用户确认 |
+| `request_attach` | Approval | `processId`, `processStartUtc`, `requestId` | 当前返回独立审批结果。连接 Probe 后才会产生 targetSession | 无论是否已被 UI 附加，AI 新目标请求均需用户确认 |
 | `get_visual_tree` | Read | `attachmentId`, `root?`, `depth`, `pageSize`, `cursor?` | 部分节点 + opaque handles | 有界返回，避免完整树倾倒 |
 | `get_logical_tree` | Read | 同上 | 逻辑树节点列表 | 与 WPF 逻辑树一致 |
 | `get_automation_tree` | Read | 同上 | 自动化模式元素摘要 | 受 UIA 能力与安全限制 |
@@ -84,6 +85,17 @@ MCP 会话字段与客户端自报元数据不参与授权。目标附加授权�
 搜索匹配进程名且忽略大小写。续页读取按 PID 排序的有限快照，游标绑定客户端本次配对和搜索词、一次使用、30 秒有效。
 省略搜索词时沿用原搜索条件。不同客户端提交同一游标时返回 `STALE_HANDLE`，原客户端仍可续页。
 CLR 类型过滤留待有低权限来源时接入。
+
+目前 `request_attach` 实现审批阶段。已配对客户端提交从 `list_processes` 得到的 PID 和精确 UTC 启动时间，
+另带 1–128 字符的 ASCII 请求 ID（字母、数字、`_`、`.` 或 `-`）。启动器在独立窗口中显示可执行文件、
+PID、启动时间、已认证客户端 ID 和 Host 生成的关联 ID。可执行文件路径仅在本机窗口显示。
+批准后复核目标实例，结果包含 `data.state = "approved"`、`processId` 和 `processStartUtc`，
+此时 `attachmentId` 为 `null`，启动器当前选择保持不变。连接 Probe 并建立可读取的 TargetSession 属于下一阶段。
+
+每个启动器同一时间显示一项审批，等待上限 30 秒。并发请求收到 `CONSENT_BUSY`，原审批保持有效。
+拒绝和关闭审批窗口都返回 `PERMISSION_DENIED`。客户端取消、凭据撤销、Host 停止和超时会撤下待办审批，
+已失效的目标实例返回 `TARGET_EXITED`。启动器不可见或最小化时不会弹出审批窗口。
+审计记录操作、结果、已认证客户端和 Host 生成的关联 ID。
 
 ## 4. 统一结果与错误模型
 

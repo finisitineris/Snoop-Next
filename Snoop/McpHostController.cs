@@ -8,6 +8,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 
@@ -55,6 +56,7 @@ internal sealed class McpHostController : IDisposable
 
     private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
     private readonly List<Guid> clients = new();
+    private readonly SemaphoreSlim controlWrite = new(1);
     private Process? host;
     private McpAuditReader? auditReader;
     private Process? clientOperation;
@@ -63,6 +65,8 @@ internal sealed class McpHostController : IDisposable
     public event EventHandler? Changed;
 
     public event EventHandler? AuditChanged;
+
+    public event EventHandler? AttachConsentChanged;
 
     public McpHostState State { get; private set; }
 
@@ -75,6 +79,8 @@ internal sealed class McpHostController : IDisposable
     public IReadOnlyList<McpAuditEntry> AuditEntries => this.auditReader?.Snapshot() ?? Array.Empty<McpAuditEntry>();
 
     public IReadOnlyList<Guid> Clients => this.clients.ToArray();
+
+    public McpAttachRequest? PendingAttach { get; private set; }
 
     public bool IsClientOperationPending => this.clientOperation is not null;
 
@@ -251,13 +257,37 @@ internal sealed class McpHostController : IDisposable
         try
         {
             var command = string.Join("\t", McpHostControl.RemoveClient, clientId.ToString("N"));
-            return await this.SendClientCommandAsync(current, reader, clientId, command, McpClientResult.Removed)
-                   && this.clients.Remove(clientId);
+            if (!await this.SendClientCommandAsync(current, reader, clientId, command, McpClientResult.Removed))
+            {
+                return false;
+            }
+
+            if (this.PendingAttach?.ClientId == clientId)
+            {
+                this.SetPendingAttach(null);
+            }
+
+            return this.clients.Remove(clientId);
         }
         finally
         {
             this.EndClientOperation(current);
         }
+    }
+
+    public async Task<bool> CompleteAttachConsentAsync(McpAttachRequest request, McpAttachOutcome outcome)
+    {
+        this.dispatcher.VerifyAccess();
+        if (!ReferenceEquals(this.PendingAttach, request) || this.host is not { } current
+            || this.State != McpHostState.Running || !this.clients.Contains(request.ClientId)
+            || outcome is not (McpAttachOutcome.Approved or McpAttachOutcome.Denied or McpAttachOutcome.TargetExited
+                or McpAttachOutcome.Cancelled or McpAttachOutcome.Busy or McpAttachOutcome.Unavailable))
+        {
+            return false;
+        }
+
+        this.SetPendingAttach(null);
+        return await this.TryWriteControlAsync(current, McpAttachRequest.FormatDecision(request.RequestId, outcome));
     }
 
     public void Dispose()
@@ -369,19 +399,11 @@ internal sealed class McpHostController : IDisposable
         Process current, McpAuditReader reader, Guid clientId, string command, McpClientResult expected)
     {
         McpClientResult? reply = null;
-        try
+        var response = reader.ExpectClientReply(clientId);
+        if (await this.TryWriteControlAsync(current, command)
+            && await Task.WhenAny(response, Task.Delay(ClientCommandTimeout)) == response)
         {
-            var response = reader.ExpectClientReply(clientId);
-            await current.StandardInput.WriteLineAsync(command);
-            await current.StandardInput.FlushAsync();
-            if (await Task.WhenAny(response, Task.Delay(ClientCommandTimeout)) == response)
-            {
-                reply = await response;
-            }
-        }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException)
-        {
-            // The control stream closed during this command.
+            reply = await response;
         }
 
         if (!ReferenceEquals(this.host, current) || !ReferenceEquals(this.clientOperation, current)
@@ -398,6 +420,31 @@ internal sealed class McpHostController : IDisposable
         }
 
         return true;
+    }
+
+    private async Task<bool> TryWriteControlAsync(Process current, string line)
+    {
+        await this.controlWrite.WaitAsync();
+        try
+        {
+            if (!ReferenceEquals(this.host, current) || this.State != McpHostState.Running
+                || this.Error != McpHostError.None || this.disposed)
+            {
+                return false;
+            }
+
+            await current.StandardInput.WriteLineAsync(line);
+            await current.StandardInput.FlushAsync();
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException)
+        {
+            return false;
+        }
+        finally
+        {
+            this.controlWrite.Release();
+        }
     }
 
     private void BeginClientOperation(Process current)
@@ -419,6 +466,46 @@ internal sealed class McpHostController : IDisposable
     {
         this.clientOperation = null;
         this.clients.Clear();
+        this.SetPendingAttach(null);
+    }
+
+    private void SetPendingAttach(McpAttachRequest? request)
+    {
+        if (!ReferenceEquals(this.PendingAttach, request))
+        {
+            this.PendingAttach = request;
+            this.AttachConsentChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private async void HandleAttachRequested(McpAuditReader reader, McpAttachRequest request)
+    {
+        if (!ReferenceEquals(this.auditReader, reader) || this.host is not { } current
+            || this.State != McpHostState.Running || this.Error != McpHostError.None)
+        {
+            return;
+        }
+
+        if (!this.clients.Contains(request.ClientId))
+        {
+            await this.TryWriteControlAsync(current, McpAttachRequest.FormatDecision(request.RequestId, McpAttachOutcome.Cancelled));
+        }
+        else if (this.PendingAttach is not null)
+        {
+            await this.TryWriteControlAsync(current, McpAttachRequest.FormatDecision(request.RequestId, McpAttachOutcome.Busy));
+        }
+        else
+        {
+            this.SetPendingAttach(request);
+        }
+    }
+
+    private void HandleAttachCancelled(McpAuditReader reader, Guid requestId)
+    {
+        if (ReferenceEquals(this.auditReader, reader) && this.PendingAttach?.RequestId == requestId)
+        {
+            this.SetPendingAttach(null);
+        }
     }
 
     private void SetAuditReader(McpAuditReader? reader)
@@ -426,12 +513,16 @@ internal sealed class McpHostController : IDisposable
         if (this.auditReader is { } previous)
         {
             previous.Changed -= this.HandleAuditReaderChanged;
+            previous.AttachRequested -= this.HandleAttachRequested;
+            previous.AttachCancelled -= this.HandleAttachCancelled;
         }
 
         this.auditReader = reader;
         if (reader is not null)
         {
             reader.Changed += this.HandleAuditReaderChanged;
+            reader.AttachRequested += this.HandleAttachRequested;
+            reader.AttachCancelled += this.HandleAttachCancelled;
         }
 
         if (!this.disposed)

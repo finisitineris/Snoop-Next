@@ -424,6 +424,11 @@ public partial class AppChooser
         SnoopWindowUtils.SaveWindowPlacement(this, wp => Settings.Default.AppChooserWindowPlacement = wp);
 
         base.OnClosing(e);
+        if (!e.Cancel)
+        {
+            // WPF closes owned windows before OnClosed. Shutdown is not a user's denial.
+            this.CloseMcpAttachDialog();
+        }
     }
 
     protected override void OnClosed(EventArgs e)

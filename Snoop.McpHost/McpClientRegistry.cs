@@ -6,8 +6,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Claims;
 using System.Security.Cryptography;
-using System.Threading.Channels;
-using System.Threading.Tasks;
 
 internal sealed class McpClientRegistry
 {
@@ -16,6 +14,10 @@ internal sealed class McpClientRegistry
 
     private readonly object gate = new();
     private readonly Dictionary<Guid, Registration> clients = new();
+
+    public event Action<ClaimsPrincipal>? ClientRevoked;
+
+    public event Action? ControlClosed;
 
     public static Guid? GetClientId(ClaimsPrincipal? principal)
         => principal?.Identity?.AuthenticationType == AuthenticationType
@@ -47,17 +49,26 @@ internal sealed class McpClientRegistry
         return match;
     }
 
-    public void ReadCommands(TextReader control)
+    public bool IsCurrent(ClaimsPrincipal principal)
     {
-        // Keep acknowledgments out of the lossy audit queue. A blocked stdout must
-        // not prevent this reader from observing EOF and shutting down the Host.
-        var replies = Channel.CreateBounded<string>(McpHostControl.MaximumClients);
-        _ = Task.Run(() => WriteRepliesAsync(replies));
+        lock (this.gate)
+        {
+            return GetClientId(principal) is { } id && this.clients.TryGetValue(id, out var current)
+                   && ReferenceEquals(current.Principal, principal);
+        }
+    }
+
+    public void ReadCommands(TextReader control, McpControlWriter output, Action<Guid, McpAttachOutcome> completeAttach)
+    {
         try
         {
             while (control.ReadLine() is { } line)
             {
-                if (this.HandleCommand(line) is { } reply && !replies.Writer.TryWrite(reply))
+                if (McpAttachRequest.TryParseDecision(line, out var requestId, out var outcome))
+                {
+                    completeAttach(requestId, outcome);
+                }
+                else if (this.HandleCommand(line) is { } reply && !output.TryWrite(reply))
                 {
                     return;
                 }
@@ -69,26 +80,12 @@ internal sealed class McpClientRegistry
         }
         finally
         {
-            replies.Writer.TryComplete();
             lock (this.gate)
             {
                 this.clients.Clear();
             }
-        }
-    }
 
-    private static async Task WriteRepliesAsync(Channel<string> replies)
-    {
-        try
-        {
-            await foreach (var reply in replies.Reader.ReadAllAsync())
-            {
-                await Console.Out.WriteLineAsync(reply);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or ObjectDisposedException)
-        {
-            replies.Writer.TryComplete();
+            this.ControlClosed?.Invoke();
         }
     }
 
@@ -118,9 +115,15 @@ internal sealed class McpClientRegistry
                 result = this.Add(id, hash) ? McpClientResult.Added : McpClientResult.Rejected;
                 break;
             case McpHostControl.RemoveClient when fields.Length == 2:
+                Registration? removed;
                 lock (this.gate)
                 {
-                    result = this.clients.Remove(id) ? McpClientResult.Removed : McpClientResult.Rejected;
+                    result = this.clients.Remove(id, out removed) ? McpClientResult.Removed : McpClientResult.Rejected;
+                }
+
+                if (removed is not null)
+                {
+                    this.ClientRevoked?.Invoke(removed.Principal);
                 }
 
                 break;

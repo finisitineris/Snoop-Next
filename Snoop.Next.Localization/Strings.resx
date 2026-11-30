@@ -125,10 +125,21 @@
   <data name="Mcp.ErrorUnexpectedExit" xml:space="preserve"><value>The MCP service exited unexpectedly. Try starting it again.</value></data>
   <data name="Mcp.ErrorUnsupportedArchitecture" xml:space="preserve"><value>The MCP service is unavailable for this Windows architecture.</value></data>
   <data name="Mcp.ErrorClientControlFailed" xml:space="preserve"><value>The connection to the MCP service was lost. Start the service again to pair clients.</value></data>
+  <data name="Mcp.Attach.Title" xml:space="preserve"><value>MCP attachment request</value></data>
+  <data name="Mcp.Attach.Prompt" xml:space="preserve"><value>A paired MCP client requests approval to attach to this process.</value></data>
+  <data name="Mcp.Attach.Process" xml:space="preserve"><value>Process</value></data>
+  <data name="Mcp.Attach.ProcessId" xml:space="preserve"><value>Process ID</value></data>
+  <data name="Mcp.Attach.StartedUtc" xml:space="preserve"><value>Started</value></data>
+  <data name="Mcp.Attach.ExecutablePath" xml:space="preserve"><value>Executable</value></data>
+  <data name="Mcp.Attach.ClientId" xml:space="preserve"><value>Client ID</value></data>
+  <data name="Mcp.Attach.DecisionHint" xml:space="preserve"><value>Snoop records your decision for this request. Attaching to the process is a separate step.</value></data>
+  <data name="Mcp.Attach.Deny" xml:space="preserve"><value>Deny</value></data>
+  <data name="Mcp.Attach.Approve" xml:space="preserve"><value>Approve</value></data>
   <data name="Mcp.Audit.Title" xml:space="preserve"><value>Recent MCP activity</value></data>
   <data name="Mcp.Audit.Empty" xml:space="preserve"><value>No MCP activity yet.</value></data>
   <data name="Mcp.Audit.Request" xml:space="preserve"><value>MCP request</value></data>
   <data name="Mcp.Audit.ListProcesses" xml:space="preserve"><value>List processes</value></data>
+  <data name="Mcp.Audit.RequestAttach" xml:space="preserve"><value>Request attachment</value></data>
   <data name="Mcp.Audit.Succeeded" xml:space="preserve"><value>Succeeded</value></data>
   <data name="Mcp.Audit.Denied" xml:space="preserve"><value>Denied</value></data>
   <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>Invalid input</value></data>
@@ -136,6 +147,11 @@
   <data name="Mcp.Audit.RateLimited" xml:space="preserve"><value>Rate limited</value></data>
   <data name="Mcp.Audit.InspectorError" xml:space="preserve"><value>Discovery failed</value></data>
   <data name="Mcp.Audit.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="Mcp.Audit.Approved" xml:space="preserve"><value>Approved</value></data>
+  <data name="Mcp.Audit.ConsentBusy" xml:space="preserve"><value>Another request is pending</value></data>
+  <data name="Mcp.Audit.ConsentUnavailable" xml:space="preserve"><value>Approval unavailable</value></data>
+  <data name="Mcp.Audit.TargetExited" xml:space="preserve"><value>Target unavailable</value></data>
+  <data name="Mcp.Audit.TimedOut" xml:space="preserve"><value>Timed out</value></data>
   <data name="Mcp.Audit.UnknownOutcome" xml:space="preserve"><value>Unknown outcome</value></data>
   <data name="Mcp.Audit.Client" xml:space="preserve"><value>Client</value></data>
   <data name="Mcp.Audit.UnverifiedClient" xml:space="preserve"><value>Unverified</value></data>
