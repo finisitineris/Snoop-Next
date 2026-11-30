@@ -170,11 +170,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'net462 localization build failed' }
           dotnet build Snoop.Next.Localization/Snoop.Next.Localization.csproj -c Release -f net10.0-windows
           if ($LASTEXITCODE -ne 0) { throw 'net10 localization build failed' }
-      - name: Compile interactive demo window (do not launch)
+      - name: Verify localization bindings and the demo reset window
+        timeout-minutes: 3
         shell: pwsh
         run: |
-          dotnet build Snoop.Next.Localization.Demo/Snoop.Next.Localization.Demo.csproj -c Release --nologo
-          if ($LASTEXITCODE -ne 0) { throw 'WPF localization demo compilation failed' }
+          dotnet test Snoop.Next.Localization.Tests/Snoop.Next.Localization.Tests.csproj -c Release --logger trx --results-directory output/next-localization-tests
+          if ($LASTEXITCODE -ne 0) { throw 'Localization or demo reset tests failed' }
       - name: Build and run host/inspector UI smoke (CLR4, no external injection)
         timeout-minutes: 6
         env:
@@ -298,11 +299,6 @@ jobs:
             if ($source -match 'Snoop.Next.Localization') { throw "Injected project unexpectedly references localization: $file" }
           }
           Write-Host 'Localization project reference is host-only in source projects'
-      - name: Run isolated localization tests (no injection)
-        shell: pwsh
-        run: |
-          dotnet test Snoop.Next.Localization.Tests/Snoop.Next.Localization.Tests.csproj -c Release --logger trx --results-directory output/next-localization-tests
-          if ($LASTEXITCODE -ne 0) { throw 'Localization tests failed' }
       - uses: actions/upload-artifact@v7
         if: always()
         with:

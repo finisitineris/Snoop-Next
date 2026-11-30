@@ -6,6 +6,14 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=2.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <data name="Accessibility.Refresh" xml:space="preserve"><value>Refresh inspector</value></data>
   <data name="Binding.Title" xml:space="preserve"><value>Bindings</value></data>
+  <data name="Demo.SampleEdit" xml:space="preserve"><value>Sample edit</value></data>
+  <data name="Demo.SampleButtonText" xml:space="preserve"><value>Sample button text</value></data>
+  <data name="Demo.Apply" xml:space="preserve"><value>Apply</value></data>
+  <data name="Demo.Undo" xml:space="preserve"><value>Undo</value></data>
+  <data name="Demo.Redo" xml:space="preserve"><value>Redo</value></data>
+  <data name="Demo.Reset" xml:space="preserve"><value>Reset demo data</value></data>
+  <data name="Demo.Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Demo.ResetScope" xml:space="preserve"><value>Resetting restores the sample text and clears its edit history while keeping your language and window size.</value></data>
   <data name="Error.AttachFailed" xml:space="preserve"><value>Failed to attach to target process</value></data>
   <data name="Error.TargetExited" xml:space="preserve"><value>Target process has exited</value></data>
   <data name="Mcp.Start" xml:space="preserve"><value>Start MCP server</value></data>
