@@ -136,7 +136,7 @@
   <data name="Mcp.Attach.Deny" xml:space="preserve"><value>Deny</value></data>
   <data name="Mcp.Attach.Approve" xml:space="preserve"><value>Approve and attach</value></data>
   <data name="Mcp.Write.AllowRequests" xml:space="preserve"><value>Allow write requests</value></data>
-  <data name="Mcp.Write.ModeTooltip" xml:space="preserve"><value>Paired clients can request a property change for review.</value></data>
+  <data name="Mcp.Write.ModeTooltip" xml:space="preserve"><value>Paired clients can request property changes or supported actions for review.</value></data>
   <data name="Mcp.Write.Updating" xml:space="preserve"><value>Updating the write request policy…</value></data>
   <data name="Mcp.Write.Title" xml:space="preserve"><value>MCP property write request</value></data>
   <data name="Mcp.Write.Prompt" xml:space="preserve"><value>A paired MCP client requests a property change.</value></data>
@@ -158,6 +158,11 @@
   <data name="Mcp.Write.RevokeGrantTooltip" xml:space="preserve"><value>End this session's write permission and keep the client paired.</value></data>
   <data name="Mcp.Write.GrantRevoked" xml:space="preserve"><value>Session write permission revoked.</value></data>
   <data name="Mcp.Write.Mode" xml:space="preserve"><value>Requested mode</value></data>
+  <data name="Mcp.Invoke.Title" xml:space="preserve"><value>MCP element action request</value></data>
+  <data name="Mcp.Invoke.Prompt" xml:space="preserve"><value>A paired MCP client requests to bring this button into view.</value></data>
+  <data name="Mcp.Invoke.Action" xml:space="preserve"><value>Requested action</value></data>
+  <data name="Mcp.Invoke.ScrollIntoView" xml:space="preserve"><value>Scroll into view</value></data>
+  <data name="Mcp.Invoke.OnceHint" xml:space="preserve"><value>Allow once sends a scroll request for this button to the attached app.</value></data>
   <data name="Mcp.Audit.Title" xml:space="preserve"><value>Recent MCP activity</value></data>
   <data name="Mcp.Audit.Empty" xml:space="preserve"><value>No MCP activity yet.</value></data>
   <data name="Mcp.Audit.Request" xml:space="preserve"><value>MCP request</value></data>
@@ -167,6 +172,7 @@
   <data name="Mcp.Audit.InspectElement" xml:space="preserve"><value>Inspect element</value></data>
   <data name="Mcp.Audit.GetProperties" xml:space="preserve"><value>Read properties</value></data>
   <data name="Mcp.Audit.SetProperty" xml:space="preserve"><value>Write property</value></data>
+  <data name="Mcp.Audit.InvokeElement" xml:space="preserve"><value>Scroll into view</value></data>
   <data name="Mcp.Audit.Succeeded" xml:space="preserve"><value>Succeeded</value></data>
   <data name="Mcp.Audit.Denied" xml:space="preserve"><value>Denied</value></data>
   <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>Invalid input</value></data>

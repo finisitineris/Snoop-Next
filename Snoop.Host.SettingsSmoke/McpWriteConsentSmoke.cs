@@ -111,12 +111,24 @@ internal static partial class McpDashboardSmoke
         WaitFor(() => FindWriteConsent(chooser) is not null || response.IsCompleted, "a native write review window");
         return FindWriteConsent(chooser) is { } prompt && !response.IsCompleted
             ? prompt
-            : throw new InvalidOperationException("The property write must wait for a decision with the review window visible.");
+            : throw new InvalidOperationException("The write request must wait for a decision with the review window visible.");
     }
 
     private static Guid VerifyWriteConsentWindow(
         Window prompt, AuditRequest client, Process target, Guid attachmentId, IDictionary<string, object> root, Guid callerId,
         string property = "Opacity", string valueType = "double", string valuePreview = "0.25", string mode = "overwrite_local")
+    {
+        var requestId = VerifyWriteConsentIdentity(prompt, client, target, attachmentId, root, callerId);
+        Require(Find<TextBlock>(prompt, "McpWriteProperty").Text == property
+                && Find<TextBlock>(prompt, "McpWriteValueType").Text == valueType
+                && Find<TextBlock>(prompt, "McpWriteValue").Text == valuePreview
+                && Find<TextBlock>(prompt, "McpWriteMode").Text == mode,
+            "the write review displays the requested property, typed value, and mode");
+        return requestId;
+    }
+
+    private static Guid VerifyWriteConsentIdentity(
+        Window prompt, AuditRequest client, Process target, Guid attachmentId, IDictionary<string, object> root, Guid callerId)
     {
         var name = Find<TextBlock>(prompt, "McpWriteProcessName").Text;
         var start = target.StartTime.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.fffffff 'UTC'", CultureInfo.InvariantCulture);
@@ -131,11 +143,6 @@ internal static partial class McpDashboardSmoke
                 && Equals(Find<TextBlock>(prompt, "McpWriteElementType").Text, root["type"])
                 && Find<TextBlock>(prompt, "McpWriteElementName").Text == (root["name"] as string ?? "—"),
             "the write review identifies the authenticated pairing, approved attachment, and exact element");
-        Require(Find<TextBlock>(prompt, "McpWriteProperty").Text == property
-                && Find<TextBlock>(prompt, "McpWriteValueType").Text == valueType
-                && Find<TextBlock>(prompt, "McpWriteValue").Text == valuePreview
-                && Find<TextBlock>(prompt, "McpWriteMode").Text == mode,
-            "the write review displays the requested property, typed value, and mode");
         Require(Guid.TryParse(Find<TextBlock>(prompt, "McpWriteRequestId").Text, out var correlationId)
                 && correlationId != Guid.Empty && correlationId != callerId,
             "the write review shows a Host-generated correlation ID");

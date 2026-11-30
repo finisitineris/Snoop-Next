@@ -23,6 +23,7 @@ using Snoop.Next.Localization;
 internal static partial class McpDashboardSmoke
 {
     internal const string ProbeAttachArgument = "--mcp-probe-attach-smoke";
+    internal const string ScrollActionArgument = "--mcp-scroll-action-smoke";
     internal const string InspectionProbeAttachArgument = "--mcp-inspect-only-probe-smoke";
     internal const string LegacyProbeAttachArgument = "--mcp-legacy-probe-smoke";
     private const int ErrorFileNotFound = 2;
@@ -65,10 +66,17 @@ internal static partial class McpDashboardSmoke
                 _ => new[] { "visual_tree", "inspect_element", "get_properties" },
             };
             var endpoint = $"http://127.0.0.1:{port}/mcp";
-            VerifyPackagedProbeAttach(chooser, dashboard, endpoint, fixtureFramework, expectedCapabilities);
-            if (mode == ProbeAttachArgument)
+            if (mode == ScrollActionArgument)
             {
-                VerifyPendingButtonWriteOnHostStop(chooser, dashboard, endpoint, fixtureFramework, expectedCapabilities);
+                VerifyCrossToolWriteScope(chooser, dashboard, endpoint, fixtureFramework, expectedCapabilities);
+            }
+            else
+            {
+                VerifyPackagedProbeAttach(chooser, dashboard, endpoint, fixtureFramework, expectedCapabilities);
+                if (mode == ProbeAttachArgument)
+                {
+                    VerifyPendingButtonWriteOnHostStop(chooser, dashboard, endpoint, fixtureFramework, expectedCapabilities);
+                }
             }
 
             chooser.Close();
@@ -76,6 +84,7 @@ internal static partial class McpDashboardSmoke
             Console.WriteLine(mode switch
             {
                 ProbeAttachArgument => $"PASS: approved MCP attach opens the packaged inspector for the exact {fixtureFramework} WPF target, reads its Probe tree and properties, applies and undoes approved writes, retires revoked attachments, and cancels pending writes on target exit or Host stop",
+                ScrollActionArgument => $"PASS: on {fixtureFramework}, invoke_element needs its own approval for the same button and attachment with a property grant, scrolls once and never redispatches a replay",
                 InspectionProbeAttachArgument => $"PASS: approved MCP attach supports an element-inspection Probe for the {fixtureFramework} WPF target and returns NOT_SUPPORTED for property reads",
                 _ => $"PASS: approved MCP attach supports a legacy tree-only Probe for the {fixtureFramework} WPF target and returns NOT_SUPPORTED for element inspection and property reads",
             });
@@ -273,7 +282,7 @@ internal static partial class McpDashboardSmoke
         WaitFor(() => refill.Elapsed >= TimeSpan.FromMilliseconds(1100), "the Host's next rate-limit period");
     }
 
-    private static Process StartPackagedProbeFixture(string fixtureFramework, string title)
+    private static Process StartPackagedProbeFixture(string fixtureFramework, string title, string? option = null)
     {
         var executable = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", fixtureFramework,
             "Snoop.Host.SettingsSmoke.Fixture.exe");
@@ -282,7 +291,8 @@ internal static partial class McpDashboardSmoke
             throw new FileNotFoundException("Stage the repo-owned WPF fixture alongside the portable smoke.", executable);
         }
 
-        return Process.Start(new ProcessStartInfo(executable, $"\"{title}\"")
+        var arguments = option is null ? $"\"{title}\"" : $"\"{title}\" {option}";
+        return Process.Start(new ProcessStartInfo(executable, arguments)
         {
             UseShellExecute = false,
             CreateNoWindow = true,

@@ -12,7 +12,7 @@ using Snoop.Bridge.Transport;
 
 internal sealed record McpProbeReadResult(object? Data, string? ErrorCode);
 
-internal sealed record McpWriteReplay(McpPropertyWriteRequest Request, McpProbeReadResult Reply);
+internal sealed record McpWriteReplay(McpWriteRequest Request, McpProbeReadResult Reply);
 
 internal sealed class McpProbeSession : IDisposable
 {
@@ -59,7 +59,7 @@ internal sealed class McpProbeSession : IDisposable
     public McpWriteReplay? FindWriteReplay(string callerRequestId)
         => this.writeReplays.TryGetValue(callerRequestId, out var replay) ? replay : null;
 
-    public void RememberWriteReply(McpPropertyWriteRequest request, McpProbeReadResult reply)
+    public void RememberWriteReply(McpWriteRequest request, McpProbeReadResult reply)
         => this.writeReplays[request.CallerRequestId] = new McpWriteReplay(request, reply);
 
     public async Task<bool> VerifyReadyAsync(CancellationToken cancellationToken)
@@ -113,6 +113,9 @@ internal sealed class McpProbeSession : IDisposable
 
     public Task<McpProbeReadResult> ExchangeButtonContentAsync(ButtonContentRequest request, CancellationToken cancellationToken)
         => this.ExchangeAsync(ButtonContentRequestCodec.Encode(request), response => DecodeButtonContent(response, request), cancellationToken);
+
+    public Task<McpProbeReadResult> ExchangeElementActionAsync(ElementActionRequest request, CancellationToken cancellationToken)
+        => this.ExchangeAsync(ElementActionRequestCodec.Encode(request), response => DecodeElementAction(response, request), cancellationToken);
 
     private static McpProbeReadResult DecodeInspection(
         byte[] response, ElementInspectRequest request, bool allowLegacyUnsupported = false)
@@ -189,6 +192,32 @@ internal sealed class McpProbeSession : IDisposable
         }
 
         return new McpProbeReadResult(result.Change, result.ErrorCode);
+    }
+
+    private static McpProbeReadResult DecodeElementAction(byte[] response, ElementActionRequest request)
+    {
+        if (!ElementActionResponseCodec.TryDecode(response, out var result) || result is null)
+        {
+            return Failure(BridgeErrorCodes.InspectorError);
+        }
+
+        if (request.PrepareOnly && IsLegacyUnsupported(result.RequestId, result.AttachmentId, result.ErrorCode))
+        {
+            return Failure(BridgeErrorCodes.NotSupported);
+        }
+
+        if (result.RequestId != request.RequestId || result.AttachmentId != request.AttachmentId)
+        {
+            return Failure(BridgeErrorCodes.InspectorError);
+        }
+
+        if (result.ErrorCode is { } error)
+        {
+            return Failure(error);
+        }
+
+        return result.ElementHandle == request.ElementHandle && result.Dispatched == !request.PrepareOnly
+            ? new McpProbeReadResult(result, ErrorCode: null) : Failure(BridgeErrorCodes.InspectorError);
     }
 
     // Older probes reject unknown operations before reading correlation fields.

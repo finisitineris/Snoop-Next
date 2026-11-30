@@ -12,6 +12,7 @@ internal enum McpAuditAction
     InspectElement,
     GetProperties,
     SetProperty,
+    InvokeElement,
 }
 
 internal enum McpAuditOutcome

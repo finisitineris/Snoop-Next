@@ -78,7 +78,7 @@ internal static class Program
 
             if (args.Length is 1 or 2
                 && args[0] is McpDashboardSmoke.ProbeAttachArgument or McpDashboardSmoke.InspectionProbeAttachArgument
-                    or McpDashboardSmoke.LegacyProbeAttachArgument)
+                    or McpDashboardSmoke.LegacyProbeAttachArgument or McpDashboardSmoke.ScrollActionArgument)
             {
                 return McpDashboardSmoke.RunProbeAttach(args.Length == 2 ? args[1] : "net10.0-windows", args[0]);
             }

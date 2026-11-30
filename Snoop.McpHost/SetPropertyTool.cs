@@ -15,7 +15,7 @@ using Snoop.Bridge.Contracts;
 
 internal sealed record McpPropertyWriteRequest(
     Guid AttachmentId, string ElementHandle, string Property, string ValueType, string ValuePreview, string Mode,
-    string CallerRequestId, string? StringValue);
+    string CallerRequestId, string? StringValue) : McpWriteRequest(AttachmentId, ElementHandle, CallerRequestId);
 
 internal sealed class SetPropertyTool
 {

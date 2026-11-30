@@ -3,7 +3,9 @@ namespace Snoop.Views;
 using System;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using Snoop.Next.Localization;
 
 internal partial class McpWriteConsentDialog
 {
@@ -21,19 +23,28 @@ internal partial class McpWriteConsentDialog
         this.McpWriteElementType.Text = request.ElementType;
         this.McpWriteElementName.Text = string.IsNullOrEmpty(request.ElementName) ? "—" : request.ElementName;
         this.McpWriteElementHandle.Text = request.ElementHandle;
-        this.McpWriteProperty.Text = request.Property;
-        this.McpWriteValueType.Text = request.ValueType;
-        this.McpWriteValue.Text = request.ValuePreview;
-        this.McpWriteMode.Text = request.Mode;
-        if (request.BeforePreview is { } before)
+        this.McpWriteApproveOnceButton.IsEnabled = request.CanApproveOnce;
+        this.McpWriteOnceHint.Visibility = this.McpWriteApproveOnceButton.Visibility =
+            request.CanApproveOnce ? Visibility.Visible : Visibility.Collapsed;
+        this.McpWriteApproveSessionButton.IsEnabled = request.CanApproveSession;
+        this.McpWriteSessionHint.Visibility = this.McpWriteApproveSessionButton.Visibility =
+            request.CanApproveSession ? Visibility.Visible : Visibility.Collapsed;
+        if (request.IsScrollIntoView)
         {
-            this.McpWriteBeforeValue.Text = before;
-            this.McpWriteBeforeValue.Visibility = Visibility.Visible;
-            this.McpWriteBeforeValueLabel.Visibility = Visibility.Visible;
-            this.McpWriteOnceHint.Visibility = Visibility.Visible;
-            this.McpWriteSessionHint.Visibility = Visibility.Visible;
-            this.McpWriteApproveOnceButton.Visibility = Visibility.Visible;
-            this.McpWriteApproveSessionButton.Visibility = Visibility.Visible;
+            this.ShowScrollIntoViewRequest();
+        }
+        else
+        {
+            this.McpWriteProperty.Text = request.Property;
+            this.McpWriteValueType.Text = request.ValueType;
+            this.McpWriteValue.Text = request.ValuePreview;
+            this.McpWriteMode.Text = request.Mode;
+            if (request.BeforePreview is { } before)
+            {
+                this.McpWriteBeforeValue.Text = before;
+                this.McpWriteBeforeValue.Visibility = Visibility.Visible;
+                this.McpWriteBeforeValueLabel.Visibility = Visibility.Visible;
+            }
         }
     }
 
@@ -49,12 +60,25 @@ internal partial class McpWriteConsentDialog
 
     private void Approve(McpWriteDecision decision)
     {
-        if (this.Request.BeforePreview is not null)
+        if ((decision == McpWriteDecision.ApprovedOnce && this.Request.CanApproveOnce)
+            || (decision == McpWriteDecision.ApprovedSession && this.Request.CanApproveSession))
         {
             this.Decision = decision;
         }
 
         this.Close();
+    }
+
+    private void ShowScrollIntoViewRequest()
+    {
+        this.SetBinding(TitleProperty, new LocExtension("Mcp.Invoke.Title").CreateBinding());
+        this.McpWritePrompt.SetBinding(TextBlock.TextProperty, new LocExtension("Mcp.Invoke.Prompt").CreateBinding());
+        this.McpWriteOnceHint.SetBinding(TextBlock.TextProperty, new LocExtension("Mcp.Invoke.OnceHint").CreateBinding());
+        this.McpWriteActionLabel.Visibility = this.McpWriteAction.Visibility = Visibility.Visible;
+        this.McpWritePropertyLabel.Visibility = this.McpWriteProperty.Visibility = Visibility.Collapsed;
+        this.McpWriteValueTypeLabel.Visibility = this.McpWriteValueType.Visibility = Visibility.Collapsed;
+        this.McpWriteValueLabel.Visibility = this.McpWriteValue.Visibility = Visibility.Collapsed;
+        this.McpWriteModeLabel.Visibility = this.McpWriteMode.Visibility = Visibility.Collapsed;
     }
 
     private void HandleDeny(object sender, RoutedEventArgs e) => this.Close();

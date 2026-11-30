@@ -152,6 +152,12 @@ internal sealed class McpTargetProbe
 
     private async Task<byte[]> ReadAsync(byte[] frame, CancellationToken cancellationToken)
     {
+        if (ElementActionRequestCodec.IsActionOperation(frame))
+        {
+            var action = await this.probe.InvokeElementAsync(frame, cancellationToken).ConfigureAwait(false);
+            return ElementActionResponseCodec.Encode(action);
+        }
+
         if (ButtonContentRequestCodec.IsContentOperation(frame))
         {
             var change = this.inspector is SnoopUI workbench

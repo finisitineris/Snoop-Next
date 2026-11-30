@@ -26,6 +26,7 @@ internal sealed class VisualTreeReader
     private readonly Dictionary<string, Cursor> cursors = new(StringComparer.Ordinal);
     private readonly List<string> cursorOrder = new(MaxCursors);
     private PreparedButtonContent? preparedButtonContent;
+    private PreparedElementAction? preparedElementAction;
 
     public VisualTreeReader(DependencyObject root)
     {
@@ -306,6 +307,102 @@ internal sealed class VisualTreeReader
             => ButtonContentResult.Failure(request.RequestId, request.AttachmentId, errorCode);
     }
 
+    public ElementActionResult InvokeElement(ElementActionRequest request, CancellationToken cancellationToken, DateTimeOffset stopBy)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request.PrepareOnly)
+        {
+            this.preparedElementAction = null;
+        }
+        else if (!this.TryConsumeElementActionPreparation(request))
+        {
+            return Fail(BridgeErrorCodes.TargetChanged);
+        }
+
+        if (!this.attachedRoot.TryGetTarget(out var root))
+        {
+            return Fail(BridgeErrorCodes.TargetExited);
+        }
+
+        var target = this.ResolveScopedElement(root, request.ElementHandle, cancellationToken, out _);
+        if (target is null)
+        {
+            return Fail(BridgeErrorCodes.StaleHandle);
+        }
+
+        if (target is not Button button || button.GetType() != typeof(Button)
+            || !button.IsLoaded || !button.IsVisible || !button.IsEnabled
+            || !HasScrollViewerInScope(button, root, cancellationToken))
+        {
+            return Fail(BridgeErrorCodes.NotSupported);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (DateTimeOffset.UtcNow >= stopBy)
+        {
+            return Fail(BridgeErrorCodes.Timeout);
+        }
+
+        if (request.PrepareOnly)
+        {
+            this.preparedElementAction = new PreparedElementAction(request.RequestId, request.ElementHandle);
+        }
+        else
+        {
+            button.BringIntoView();
+        }
+
+        return ElementActionResult.Success(request.RequestId, request.AttachmentId, request.ElementHandle,
+            dispatched: !request.PrepareOnly);
+
+        ElementActionResult Fail(string errorCode)
+            => ElementActionResult.Failure(request.RequestId, request.AttachmentId, errorCode);
+    }
+
+    private bool TryConsumeElementActionPreparation(ElementActionRequest request)
+    {
+        if (this.preparedElementAction is not { } prepared)
+        {
+            return false;
+        }
+
+        if (Stopwatch.GetTimestamp() - prepared.CreatedAt >= PreparationSeconds * Stopwatch.Frequency)
+        {
+            this.preparedElementAction = null;
+            return false;
+        }
+
+        if (prepared.RequestId != request.RequestId || prepared.ElementHandle != request.ElementHandle)
+        {
+            return false;
+        }
+
+        this.preparedElementAction = null;
+        return true;
+    }
+
+    private static bool HasScrollViewerInScope(Button button, DependencyObject root, CancellationToken cancellationToken)
+    {
+        DependencyObject? current = button;
+        for (var steps = 0; current is not null && steps <= MaxIssuedHandleParentLinks; steps++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (current is ScrollViewer)
+            {
+                return true;
+            }
+
+            if (ReferenceEquals(current, root) || steps == MaxIssuedHandleParentLinks)
+            {
+                break;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return false;
+    }
+
     private bool TryConsumeButtonContentPreparation(ButtonContentRequest request)
     {
         if (this.preparedButtonContent is not { } prepared)
@@ -555,6 +652,21 @@ internal sealed class VisualTreeReader
         public bool DepthPruned { get; }
 
         public IReadOnlyList<Frame> Frontier { get; }
+    }
+
+    private sealed class PreparedElementAction
+    {
+        public PreparedElementAction(string requestId, string elementHandle)
+        {
+            this.RequestId = requestId;
+            this.ElementHandle = elementHandle;
+        }
+
+        public string RequestId { get; }
+
+        public string ElementHandle { get; }
+
+        public long CreatedAt { get; } = Stopwatch.GetTimestamp();
     }
 
     private sealed class PreparedButtonContent
