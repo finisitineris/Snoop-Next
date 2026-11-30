@@ -11,24 +11,61 @@
         <DataTemplate x:Key="DiagnosticsTemplate">
             <TextBlock Text="{loc:Loc Nav.Diagnostics}" FontSize="16" />
         </DataTemplate>
+        <Style x:Key="SampleActionButton" TargetType="Button">
+            <Setter Property="Margin" Value="0,0,8,6" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="10,2" />
+        </Style>
     </Window.Resources>
     <DockPanel>
         <Menu DockPanel.Dock="Top">
             <MenuItem Header="{loc:Loc Menu.File}" />
             <MenuItem Header="{loc:Loc Menu.Tools}" />
         </Menu>
-        <StackPanel Margin="24">
-            <TextBlock Text="{loc:Loc Settings.Language}" FontSize="17" Margin="0,0,0,8" />
-            <ComboBox Width="180" HorizontalAlignment="Left" SelectionChanged="OnLanguageChanged">
-                <ComboBoxItem Content="简体中文" Tag="zh-CN" IsSelected="True" />
-                <ComboBoxItem Content="English" Tag="en-US" />
-            </ComboBox>
-            <Separator Margin="0,18,0,14" />
-            <TextBlock Text="{loc:Loc Process.Attach}" FontSize="18" Margin="0,0,0,12" />
-            <TextBlock Style="{StaticResource LocalizedTreeTitle}" FontSize="18" Margin="0,0,0,12" />
-            <ContentControl Content="diagnostic-preview" ContentTemplate="{StaticResource DiagnosticsTemplate}" />
-            <TextBlock Text="{loc:Loc Error.TargetExited}" Margin="0,16,0,8" TextWrapping="Wrap" />
-            <TextBlock x:Name="CultureLabel" FontSize="12" Foreground="Gray" />
-        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="24">
+                <Label x:Name="LanguageLabel" Content="{loc:Loc Settings.Language}" FontSize="17" Padding="0" Margin="0,0,0,8"
+                       Target="{Binding ElementName=LanguageSelector}" />
+                <ComboBox x:Name="LanguageSelector" Width="180" HorizontalAlignment="Left" SelectionChanged="OnLanguageChanged"
+                          AutomationProperties.LabeledBy="{Binding ElementName=LanguageLabel}">
+                    <ComboBoxItem Content="简体中文" Tag="zh-CN" IsSelected="True" />
+                    <ComboBoxItem Content="English" Tag="en-US" />
+                </ComboBox>
+                <GroupBox Header="{loc:Loc Demo.SampleEdit}" Margin="0,16,0,0">
+                    <StackPanel Margin="10,2,10,0">
+                        <Label x:Name="SampleButtonTextLabel" Content="{loc:Loc Demo.SampleButtonText}" Padding="0,0,0,4"
+                               Target="{Binding ElementName=SampleButtonText}" />
+                        <DockPanel Margin="0,0,0,8">
+                            <Button x:Name="SampleSaveButton" DockPanel.Dock="Right" Margin="8,0,0,0" MinWidth="72" MaxWidth="150"
+                                    Padding="8,2" Focusable="False" IsHitTestVisible="False">
+                                <Button.ContentTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" />
+                                    </DataTemplate>
+                                </Button.ContentTemplate>
+                            </Button>
+                            <TextBox x:Name="SampleButtonText" MinHeight="28" Padding="5,2" VerticalContentAlignment="Center"
+                                     TextChanged="OnSampleDraftChanged" AutomationProperties.LabeledBy="{Binding ElementName=SampleButtonTextLabel}" />
+                        </DockPanel>
+                        <WrapPanel>
+                            <Button x:Name="ApplySampleButton" Style="{StaticResource SampleActionButton}" Content="{loc:Loc Demo.Apply}"
+                                    Click="OnApplySample" />
+                            <Button x:Name="UndoSampleButton" Style="{StaticResource SampleActionButton}" Content="{loc:Loc Demo.Undo}"
+                                    Click="OnUndoSample" />
+                            <Button x:Name="RedoSampleButton" Style="{StaticResource SampleActionButton}" Content="{loc:Loc Demo.Redo}"
+                                    Click="OnRedoSample" />
+                            <Button x:Name="ResetDemoButton" Style="{StaticResource SampleActionButton}" Content="{loc:Loc Demo.Reset}"
+                                    Click="OnResetDemo" />
+                        </WrapPanel>
+                    </StackPanel>
+                </GroupBox>
+                <Separator Margin="0,18,0,14" />
+                <TextBlock Text="{loc:Loc Process.Attach}" FontSize="18" Margin="0,0,0,12" />
+                <TextBlock Style="{StaticResource LocalizedTreeTitle}" FontSize="18" Margin="0,0,0,12" />
+                <ContentControl Content="diagnostic-preview" ContentTemplate="{StaticResource DiagnosticsTemplate}" />
+                <TextBlock Text="{loc:Loc Error.TargetExited}" Margin="0,16,0,8" TextWrapping="Wrap" />
+                <TextBlock x:Name="CultureLabel" FontSize="12" Foreground="Gray" TextWrapping="Wrap" />
+            </StackPanel>
+        </ScrollViewer>
     </DockPanel>
 </Window>

@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Snoop.Next.Localization/Snoop.Next.Localization.csproj" />
+    <ProjectReference Include="../Snoop.Next.Localization.Demo/Snoop.Next.Localization.Demo.csproj" />
   </ItemGroup>
 </Project>

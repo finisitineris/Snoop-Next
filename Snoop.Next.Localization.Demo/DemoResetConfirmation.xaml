@@ -1,0 +1,18 @@
+<Window x:Class="Snoop.Next.Localization.Demo.DemoResetConfirmation"
+        x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:loc="clr-namespace:Snoop.Next.Localization;assembly=Snoop.Next.Localization"
+        Title="{loc:Loc Demo.Reset}" Width="392" SizeToContent="Height" ResizeMode="NoResize"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        FocusManager.FocusedElement="{Binding ElementName=CancelDemoResetButton}">
+    <StackPanel Margin="20" KeyboardNavigation.TabNavigation="Cycle">
+        <TextBlock Text="{loc:Loc Demo.ResetScope}" TextWrapping="Wrap" />
+        <WrapPanel Margin="0,16,0,0" HorizontalAlignment="Right">
+            <Button x:Name="CancelDemoResetButton" MinWidth="84" MinHeight="30" Padding="10,2" Margin="0,0,8,0"
+                    Content="{loc:Loc Demo.Cancel}" IsDefault="True" IsCancel="True" Click="OnCancelReset" />
+            <Button x:Name="ConfirmDemoResetButton" MinHeight="30" Padding="10,2" Content="{loc:Loc Demo.Reset}"
+                    Click="OnConfirmReset" />
+        </WrapPanel>
+    </StackPanel>
+</Window>

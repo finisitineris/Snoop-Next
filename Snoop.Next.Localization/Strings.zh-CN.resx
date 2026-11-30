@@ -6,6 +6,14 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=2.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <data name="Accessibility.Refresh" xml:space="preserve"><value>刷新检查器</value></data>
   <data name="Binding.Title" xml:space="preserve"><value>绑定</value></data>
+  <data name="Demo.SampleEdit" xml:space="preserve"><value>示例编辑</value></data>
+  <data name="Demo.SampleButtonText" xml:space="preserve"><value>示例按钮文字</value></data>
+  <data name="Demo.Apply" xml:space="preserve"><value>应用</value></data>
+  <data name="Demo.Undo" xml:space="preserve"><value>撤销</value></data>
+  <data name="Demo.Redo" xml:space="preserve"><value>重做</value></data>
+  <data name="Demo.Reset" xml:space="preserve"><value>重置演示数据</value></data>
+  <data name="Demo.Cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="Demo.ResetScope" xml:space="preserve"><value>重置会恢复示例文字并清空编辑历史，同时保留当前语言和窗口尺寸。</value></data>
   <data name="Error.AttachFailed" xml:space="preserve"><value>附加目标进程失败</value></data>
   <data name="Error.TargetExited" xml:space="preserve"><value>目标进程已退出</value></data>
   <data name="Mcp.Start" xml:space="preserve"><value>启动 MCP 服务</value></data>
