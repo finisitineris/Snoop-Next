@@ -147,6 +147,13 @@ jobs:
           $smoke = (Resolve-Path 'bin/Release/net462/Snoop.Host.SettingsSmoke.exe').Path
           & $smoke --helper-instance-smoke $helper
           if ($LASTEXITCODE -ne 0) { throw 'Snoop helper instance smoke failed' }
+      - name: Verify workbench edit history after a target restart
+        timeout-minutes: 4
+        shell: pwsh
+        run: |
+          $smoke = (Resolve-Path 'bin/Release/net462/Snoop.Host.SettingsSmoke.exe').Path
+          & $smoke --workbench-history-restart-smoke
+          if ($LASTEXITCODE -ne 0) { throw 'Snoop workbench restart smoke failed' }
       - name: Check host-side DLL and explicit install manifests
         shell: pwsh
         run: |
