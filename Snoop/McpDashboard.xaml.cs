@@ -180,6 +180,7 @@ internal partial class McpDashboard
                 McpAuditAction.GetVisualTree => "Mcp.Audit.GetVisualTree",
                 McpAuditAction.InspectElement => "Mcp.Audit.InspectElement",
                 McpAuditAction.GetProperties => "Mcp.Audit.GetProperties",
+                McpAuditAction.SetProperty => "Mcp.Audit.SetProperty",
                 _ => "Mcp.Audit.Request",
             }];
             var outcome = text[entry.Outcome switch

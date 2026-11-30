@@ -11,6 +11,7 @@ internal enum McpAuditAction
     GetVisualTree,
     InspectElement,
     GetProperties,
+    SetProperty,
 }
 
 internal enum McpAuditOutcome

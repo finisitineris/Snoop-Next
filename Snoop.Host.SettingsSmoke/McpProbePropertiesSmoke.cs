@@ -30,11 +30,9 @@ internal static partial class McpDashboardSmoke
                 && Equals(width["isWritable"], true) && Equals(width["isDataBound"], false),
             "the fixed fixture width is returned with local writable metadata");
 
-        var opacityReply = ReadProperties(owner, attachmentId, rootHandle, "opacity");
-        var opacityItems = RequirePropertyPage(opacityReply, attachmentId, rootHandle, out _, out _);
-        Require(opacityItems.Length == 1 && Equals(opacityItems[0]["name"], "Opacity")
-                && ReadFiniteCoordinate(opacityItems[0]["value"]) == 0.75 && Equals(opacityItems[0]["valueSource"], "Local")
-                && Equals(opacityItems[0]["isWritable"], true) && Equals(opacityItems[0]["isDataBound"], true),
+        var opacity = ReadFixtureOpacity(owner, attachmentId, rootHandle);
+        Require(ReadFiniteCoordinate(opacity["value"]) == 0.75 && Equals(opacity["valueSource"], "Local")
+                && Equals(opacity["isWritable"], true) && Equals(opacity["isDataBound"], true),
             "the fixture opacity returns its one-way binding metadata");
 
         var allReply = ReadProperties(owner, attachmentId, rootHandle, pageSize: 32);
@@ -53,6 +51,14 @@ internal static partial class McpDashboardSmoke
         VerifyProbeReadAudit(audit, otherClient, rejectedRequest, "Mcp.Audit.GetProperties", "Mcp.Audit.TargetNotAttached");
         VerifyProbeReadAudit(audit, owner, staleRequest, "Mcp.Audit.GetProperties", "Mcp.Audit.StaleHandle");
         return rejected;
+    }
+
+    private static IDictionary<string, object> ReadFixtureOpacity(AuditRequest owner, Guid attachmentId, string rootHandle)
+    {
+        var reply = ReadProperties(owner, attachmentId, rootHandle, "Opacity");
+        var items = RequirePropertyPage(reply, attachmentId, rootHandle, out _, out var partial);
+        Require(!partial && items.Length == 1 && Equals(items[0]["name"], "Opacity"), "the fixture's opacity property");
+        return items[0];
     }
 
     private static string ReadProperties(AuditRequest client, Guid attachmentId, string elementHandle, string? filter = null, int? pageSize = null)

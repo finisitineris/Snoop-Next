@@ -154,13 +154,22 @@ internal static partial class McpDashboardSmoke
         public string SendProperties(string arguments)
             => this.Send(arguments, this.authorization, HttpStatusCode.OK, "get_properties");
 
+        public string SendSetProperty(string arguments)
+            => this.Send(arguments, this.authorization, HttpStatusCode.OK, "set_property");
+
+        public string SendUnauthenticatedCall(string tool, string arguments, bool revoked)
+            => this.Send(arguments, revoked ? this.authorization : this.deniedAuthorization, HttpStatusCode.Unauthorized, tool);
+
         public string SendAttachConsent(int processId, DateTime processStartUtc, Guid callerRequestId)
+            => this.Send(BuildAttachArguments(processId, processStartUtc, callerRequestId),
+                this.authorization, HttpStatusCode.OK, "request_attach");
+
+        public static string BuildAttachArguments(int processId, DateTime processStartUtc, Guid callerRequestId)
         {
             var processStart = processStartUtc.ToString("O", CultureInfo.InvariantCulture);
-            var arguments = "{\"processId\":" + processId.ToString(CultureInfo.InvariantCulture)
-                            + ",\"processStartUtc\":\"" + processStart
-                            + "\",\"requestId\":\"" + callerRequestId.ToString("N") + "\"}";
-            return this.Send(arguments, this.authorization, HttpStatusCode.OK, "request_attach");
+            return "{\"processId\":" + processId.ToString(CultureInfo.InvariantCulture)
+                   + ",\"processStartUtc\":\"" + processStart
+                   + "\",\"requestId\":\"" + callerRequestId.ToString("N") + "\"}";
         }
 
         public bool IsRedacted(string text)
