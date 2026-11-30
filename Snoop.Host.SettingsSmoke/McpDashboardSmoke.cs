@@ -13,7 +13,7 @@ using System.Windows.Threading;
 using Snoop;
 using Snoop.Next.Localization;
 
-internal static class McpDashboardSmoke
+internal static partial class McpDashboardSmoke
 {
     internal const string Argument = "--mcp-dashboard-smoke";
 
@@ -38,7 +38,10 @@ internal static class McpDashboardSmoke
             var start = Find<Button>(dashboard, "McpHostStartButton");
             var stop = Find<Button>(dashboard, "McpHostStopButton");
             var copy = Find<Button>(dashboard, "McpHostCopyButton");
+            var audit = Find<ItemsControl>(dashboard, "McpAuditList");
+            var auditEmpty = Find<FrameworkElement>(dashboard, "McpAuditEmpty");
             WaitFor(() => status.Text == localization["Mcp.StateStopped"], "initial stopped state in Chinese");
+            Require(audit.Items.Count == 0 && auditEmpty.IsVisible, "initial empty audit view");
             Require(port.Text == "39001" && endpoint.Text == "http://127.0.0.1:39001/mcp", "default loopback endpoint");
             Require(start.IsEnabled && !stop.IsEnabled && !copy.IsEnabled && IsListening(39001) == defaultListener,
                 "opening the dashboard must keep the listener state unchanged");
@@ -71,8 +74,13 @@ internal static class McpDashboardSmoke
             WaitFor(() => status.Text == localization["Mcp.StateRunning"], "running state after retry");
             Require(IsListening(testPort) && stop.IsEnabled && copy.IsEnabled && !port.IsEnabled,
                 "retry must run the service and expose stop and explicit configuration copy");
+            var auditRequest = new AuditRequest(chooser, testEndpoint);
+            var successfulRequestId = auditRequest.SendSuccess();
+            WaitFor(() => audit.Items.Count == 1 && !auditEmpty.IsVisible, "successful discovery in the open audit view");
             dashboard.Close();
             Require(IsListening(testPort), "closing the panel must leave the launcher-owned service running");
+            var invalidRequestId = auditRequest.SendInvalid();
+            auditRequest.SendDenied();
 
             dashboard = OpenDashboard(chooser, dashboardButton);
             status = Find<TextBlock>(dashboard, "McpHostStatus");
@@ -81,17 +89,28 @@ internal static class McpDashboardSmoke
             copy = Find<Button>(dashboard, "McpHostCopyButton");
             Require(status.Text == localization["Mcp.StateRunning"] && endpoint.Text == testEndpoint
                     && stop.IsEnabled && copy.IsEnabled, "reopening must restore the running service state");
+            audit = Find<ItemsControl>(dashboard, "McpAuditList");
+            auditEmpty = Find<FrameworkElement>(dashboard, "McpAuditEmpty");
+            WaitFor(() => audit.Items.Count == 3 && !auditEmpty.IsVisible, "audit history after reopening the dashboard");
+            VerifyAuditRows(audit, successfulRequestId, invalidRequestId, auditRequest);
+            localization.SetLanguage("zh-CN");
+            WaitFor(() => ReadAuditCell(audit.Items[0], "Outcome") == "已拒绝", "live Chinese audit outcome");
+            Require(ReadAuditCell(audit.Items[1], "Action") == "列出进程", "live Chinese audit action");
+            localization.SetLanguage("en-US");
             Click(stop);
             Require(status.Text == localization["Mcp.StateStopping"] && !stop.IsEnabled && !copy.IsEnabled,
                 "stop must display its pending state and disable configuration copy");
             WaitFor(() => status.Text == localization["Mcp.StateStopped"], "stopped state after explicit Stop");
             Require(!IsListening(testPort) && !stop.IsEnabled && !copy.IsEnabled, "stop must release the loopback listener");
+            Require(audit.Items.Count == 3 && !auditEmpty.IsVisible, "audit history retained after stopping the service");
 
             Click(Find<Button>(dashboard, "McpHostStartButton"));
             WaitFor(() => status.Text == localization["Mcp.StateRunning"], "running state before closing the launcher");
+            Require(audit.Items.Count == 0 && auditEmpty.IsVisible, "empty audit history for a new service run");
             chooser.Close();
             WaitFor(() => !IsListening(testPort), "listener cleanup after closing the launcher");
             Console.WriteLine("PASS: MCP dashboard starts stopped, recovers from a loopback port conflict, and releases its listener on stop or launcher close");
+            Console.WriteLine("PASS: MCP dashboard displays redacted, correlated audit outcomes, retains them after closing and stopping, and clears them on restart");
             return 0;
         }
         catch (Exception exception)

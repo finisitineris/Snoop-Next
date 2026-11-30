@@ -72,14 +72,59 @@ function Assert-StartupStatus($Instance, [string]$Expected) {
         $actual = if ($line.Result -cin @('READY', 'PORT_IN_USE', 'START_FAILED')) { $line.Result } else { 'missing or unrecognized' }
         throw "Expected startup status $Expected, received $actual."
     }
+    # Drain the pipe while the Host is running. Its audit output is asynchronous.
+    $Instance['RemainingOutput'] = $Instance.Process.StandardOutput.ReadToEndAsync()
 }
 
 function Assert-McpHostExited($Instance, [string]$TokenToCheck = '') {
     if (-not $Instance.Process.WaitForExit(10000)) { throw 'MCP Host did not exit within 10 seconds.' }
     if (-not $Instance.Stderr.Wait(1000)) { throw 'MCP Host did not close stderr.' }
-    $remainingOutput = $Instance.Process.StandardOutput.ReadToEnd()
+    if (-not $Instance.RemainingOutput.Wait(1000)) { throw 'MCP Host did not close stdout.' }
+    $remainingOutput = $Instance.RemainingOutput.Result
     if ($TokenToCheck -and ($remainingOutput.Contains($TokenToCheck) -or $Instance.Stderr.Result.Contains($TokenToCheck))) {
         throw 'MCP Host logged its bearer credential.'
+    }
+}
+
+function Assert-McpAudit($Instance, [string]$SuccessId, [string]$InvalidId, [string[]]$PrivateValues) {
+    $stdout = $Instance.RemainingOutput.Result
+    foreach ($privateValue in $PrivateValues) {
+        if ($stdout.Contains($privateValue) -or $Instance.Stderr.Result.Contains($privateValue)) {
+            throw 'MCP Host audit exposed private request or process metadata.'
+        }
+    }
+
+    $records = @{}
+    $hasDenial = $false
+    $reader = [System.IO.StringReader]::new($stdout)
+    try {
+        while ($null -ne ($line = $reader.ReadLine())) {
+            $fields = $line -csplit '\t'
+            if ($fields.Count -ne 5 -or $fields[0] -cne 'AUDIT1' -or
+                $fields[2] -cnotin @('Request', 'ListProcesses') -or
+                $fields[3] -cnotin @('Succeeded', 'Denied', 'InvalidValue', 'StaleCursor', 'RateLimited', 'InspectorError', 'Cancelled') -or
+                $fields[4] -cnotmatch '\A[0-9a-f]{32}\z') {
+                throw 'MCP Host emitted an invalid audit record.'
+            }
+            $timestamp = [DateTimeOffset]::MinValue
+            $utcStyles = [System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal
+            if (-not [DateTimeOffset]::TryParseExact($fields[1], "yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'",
+                    [System.Globalization.CultureInfo]::InvariantCulture, $utcStyles, [ref]$timestamp)) {
+                throw 'MCP Host emitted an invalid audit timestamp.'
+            }
+            if ($fields[2] -ceq 'Request' -and $fields[3] -ceq 'Denied') { $hasDenial = $true }
+            if ($fields[2] -ceq 'ListProcesses') {
+                if ($records.ContainsKey($fields[4])) { throw 'MCP Host audited a tool call more than once.' }
+                $records.Add($fields[4], $fields[3])
+            }
+        }
+    } finally {
+        $reader.Dispose()
+    }
+
+    if (-not $hasDenial) { throw 'MCP Host did not audit an unauthenticated request.' }
+    if ($records[$SuccessId] -cne 'Succeeded' -or $records[$InvalidId] -cne 'InvalidValue') {
+        throw 'MCP Host did not correlate successful and invalid discovery calls with their audit outcomes.'
     }
 }
 
@@ -111,6 +156,7 @@ function Invoke-McpRequest {
         [hashtable]$Headers = @{},
         [string]$ToolName,
         [hashtable]$ToolArguments = @{},
+        [string]$ClientName = 'Snoop.McpHost.Smoke',
         [switch]$ReadRpcError
     )
 
@@ -128,7 +174,7 @@ function Invoke-McpRequest {
             $rpcParams = @{
                 _meta = @{
                     'io.modelcontextprotocol/protocolVersion' = $protocolVersion
-                    'io.modelcontextprotocol/clientInfo' = @{ name = 'Snoop.McpHost.Smoke'; version = '1.0' }
+                        'io.modelcontextprotocol/clientInfo' = @{ name = $ClientName; version = '1.0' }
                     'io.modelcontextprotocol/clientCapabilities' = @{}
                 }
             }
@@ -202,7 +248,8 @@ function Read-McpUtc([object]$Value, [string]$Scenario) {
     return [DateTimeOffset]::Parse($Value, [System.Globalization.CultureInfo]::InvariantCulture).UtcDateTime
 }
 
-function Invoke-ListProcesses([string]$Scenario, [hashtable]$ToolArguments, [string]$ExpectedError) {
+function Invoke-ListProcesses([string]$Scenario, [hashtable]$ToolArguments, [string]$ExpectedError,
+                              [ref]$RequestId, [string]$ClientName = 'Snoop.McpHost.Smoke') {
     $parameters = @{
         Scenario = $Scenario
         ExpectedStatus = 200
@@ -210,6 +257,7 @@ function Invoke-ListProcesses([string]$Scenario, [hashtable]$ToolArguments, [str
         Headers = $authorization
         ToolName = 'list_processes'
         ToolArguments = $ToolArguments
+        ClientName = $ClientName
     }
     $reply = Invoke-McpRequest @parameters
     if ($reply['jsonrpc'] -cne '2.0' -or $reply['id'] -ne 1 -or $reply['error']) {
@@ -223,6 +271,7 @@ function Invoke-ListProcesses([string]$Scenario, [hashtable]$ToolArguments, [str
         $null -ne $envelope['attachmentId']) {
         throw "$Scenario returned invalid response metadata."
     }
+    if ($null -ne $RequestId) { $RequestId.Value = $envelope['requestId'] }
 
     if ($ExpectedError) {
         Assert-ObjectFields $envelope['error'] @('code', 'message', 'retryable') $Scenario
@@ -336,12 +385,17 @@ try {
     if (@(Get-McpListeners $extraPort).Count -ne 0) { throw 'Inherited Kestrel configuration added a second listener.' }
     Write-Host 'PASS MCP Host reports an occupied port and retries on loopback'
 
+    $privateQuery = 'audit-query-' + [Guid]::NewGuid().ToString('N')
+    $privateClient = 'audit-client-' + [Guid]::NewGuid().ToString('N')
+    $privateSession = 'audit-session-' + [Guid]::NewGuid().ToString('N')
+    $privateValues = @($privateQuery, $privateClient, $privateSession)
     $authorization = @{ Authorization = "Bearer $token" }
-    Invoke-McpRequest 'Missing credential with a session ID' 401 -Headers @{ 'Mcp-Session-Id' = 'untrusted-session' }
+    Invoke-McpRequest 'Missing credential with a session ID' 401 -Headers @{ 'Mcp-Session-Id' = $privateSession }
     Invoke-McpRequest 'Wrong credential' 401 -Headers @{ Authorization = "Bearer $('0' * 64)" }
     Invoke-McpRequest 'Malformed credential' 401 -Headers @{ Authorization = "Basic $token" }
     Invoke-McpRequest 'Duplicate credentials' 401 -Headers @{ Authorization = @("Bearer $token", "Bearer $token") }
-    Invoke-McpRequest 'Unauthenticated process listing' 401 -RpcMethod 'tools/call' -ToolName 'list_processes'
+    Invoke-McpRequest 'Unauthenticated process listing' 401 -RpcMethod 'tools/call' -ToolName 'list_processes' `
+        -ToolArguments @{ query = $privateQuery } -ClientName $privateClient
     Invoke-McpRequest 'Wrong HTTP authority' 403 -Headers ($authorization + @{ Host = "localhost:$port" })
     Invoke-McpRequest 'Browser origin' 403 -Headers ($authorization + @{ Origin = 'https://example.invalid' })
     Invoke-McpRequest 'Same-origin browser request' 403 -Headers ($authorization + @{ Origin = "http://127.0.0.1:$port" })
@@ -380,21 +434,27 @@ try {
     }
     Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes list_processes'
 
-    $empty = Invoke-ListProcesses 'No executable name matches' @{ query = [Guid]::NewGuid().ToString('N') }
+    $successId = ''
+    $invalidId = ''
+    $empty = Invoke-ListProcesses 'No executable name matches' @{ query = $privateQuery } `
+        -RequestId ([ref]$successId) -ClientName $privateClient
     if ($empty['items'].Count -ne 0 -or $null -ne $empty['nextCursor'] -or $empty['partial']) {
         throw 'A query with no matches must return a complete empty page.'
     }
     Invoke-ListProcesses 'Page size below the lower bound' @{ pageSize = 0 } 'INVALID_VALUE'
     Invoke-ListProcesses 'Page size above the upper bound' @{ pageSize = 101 } 'INVALID_VALUE'
-    Invoke-ListProcesses 'Query above the length bound' @{ query = 'x' * 129 } 'INVALID_VALUE'
+    Invoke-ListProcesses 'Query above the length bound' @{ query = $privateQuery + ('x' * 129) } 'INVALID_VALUE' `
+        -RequestId ([ref]$invalidId)
     Invoke-ListProcesses 'Unknown discovery cursor' @{ cursor = [Guid]::NewGuid().ToString('N') } 'STALE_HANDLE'
     Write-Host 'PASS list_processes enforces input bounds and returns structured results'
 
     if ($WpfFixturePath) {
         $titleMarker = 'Snoop-owned-window-' + [Guid]::NewGuid().ToString('N')
+        $privateValues += $titleMarker
         $firstFixture = Start-WpfFixture "$titleMarker first"
         $secondFixture = Start-WpfFixture "$titleMarker second"
         $fixtureName = [System.IO.Path]::GetFileNameWithoutExtension($WpfFixturePath)
+        $privateValues += @($fixtureName, $WpfFixturePath)
         $nameQuery = $fixtureName.ToUpperInvariant()
 
         $firstPage = Invoke-ListProcesses 'First page of real WPF targets' @{ query = $nameQuery; pageSize = 1 }
@@ -431,6 +491,8 @@ try {
     $instance.Process.StandardInput.Close()
     Assert-McpHostExited $instance $token
     if ($instance.Process.ExitCode -ne 0) { throw 'MCP Host did not stop cleanly after stdin closed.' }
+    Assert-McpAudit $instance $successId $invalidId $privateValues
+    Write-Host 'PASS MCP Host emits correlated, redacted audit records for allowed, invalid, and denied requests'
     $instance.Process.Dispose()
     $instance = $null
     if (@(Get-McpListeners $port).Count -ne 0) { throw 'MCP Host retained its listener after exiting.' }

@@ -1,6 +1,7 @@
 namespace Snoop;
 
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -39,10 +40,13 @@ internal sealed class McpHostController : IDisposable
 
     private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
     private Process? host;
+    private McpAuditReader? auditReader;
     private string? credential;
     private bool disposed;
 
     public event EventHandler? Changed;
+
+    public event EventHandler? AuditChanged;
 
     public McpHostState State { get; private set; }
 
@@ -51,6 +55,8 @@ internal sealed class McpHostController : IDisposable
     public int Port { get; private set; } = DefaultPort;
 
     public string Endpoint => GetEndpoint(this.Port);
+
+    public IReadOnlyList<McpAuditEntry> AuditEntries => this.auditReader?.Snapshot() ?? Array.Empty<McpAuditEntry>();
 
     public static string GetEndpoint(int port) => McpHostControl.GetEndpoint(port);
 
@@ -74,6 +80,7 @@ internal sealed class McpHostController : IDisposable
             return;
         }
 
+        this.SetAuditReader(null);
         var architecture = GetNativeArchitecture();
         if (architecture is null)
         {
@@ -126,6 +133,9 @@ internal sealed class McpHostController : IDisposable
                     {
                         candidate.Exited += this.HandleUnexpectedExit;
                         candidate.EnableRaisingEvents = true;
+                        var reader = new McpAuditReader(this.dispatcher);
+                        this.SetAuditReader(reader);
+                        reader.Start(candidate.StandardOutput);
                         this.credential = token;
                         this.SetState(McpHostState.Running);
                         return;
@@ -185,6 +195,7 @@ internal sealed class McpHostController : IDisposable
     {
         this.dispatcher.VerifyAccess();
         this.disposed = true;
+        this.SetAuditReader(null);
         this.credential = null;
         if (this.host is { } current)
         {
@@ -284,6 +295,28 @@ internal sealed class McpHostController : IDisposable
             }
         }));
     }
+
+    private void SetAuditReader(McpAuditReader? reader)
+    {
+        if (this.auditReader is { } previous)
+        {
+            previous.Changed -= this.HandleAuditReaderChanged;
+        }
+
+        this.auditReader = reader;
+        if (reader is not null)
+        {
+            reader.Changed += this.HandleAuditReaderChanged;
+        }
+
+        if (!this.disposed)
+        {
+            this.AuditChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void HandleAuditReaderChanged(object? sender, EventArgs e)
+        => this.AuditChanged?.Invoke(this, EventArgs.Empty);
 
     private void SetState(McpHostState state, McpHostError error = McpHostError.None)
     {

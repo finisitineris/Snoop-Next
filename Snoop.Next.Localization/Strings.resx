@@ -116,4 +116,18 @@
   <data name="Mcp.ErrorStopFailed" xml:space="preserve"><value>The MCP service could not stop. Try stopping it again.</value></data>
   <data name="Mcp.ErrorUnexpectedExit" xml:space="preserve"><value>The MCP service exited unexpectedly. Try starting it again.</value></data>
   <data name="Mcp.ErrorUnsupportedArchitecture" xml:space="preserve"><value>The MCP service is unavailable for this Windows architecture.</value></data>
+  <data name="Mcp.Audit.Title" xml:space="preserve"><value>Recent MCP activity</value></data>
+  <data name="Mcp.Audit.Empty" xml:space="preserve"><value>No MCP activity yet.</value></data>
+  <data name="Mcp.Audit.Request" xml:space="preserve"><value>MCP request</value></data>
+  <data name="Mcp.Audit.ListProcesses" xml:space="preserve"><value>List processes</value></data>
+  <data name="Mcp.Audit.Succeeded" xml:space="preserve"><value>Succeeded</value></data>
+  <data name="Mcp.Audit.Denied" xml:space="preserve"><value>Denied</value></data>
+  <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>Invalid input</value></data>
+  <data name="Mcp.Audit.StaleCursor" xml:space="preserve"><value>Stale cursor</value></data>
+  <data name="Mcp.Audit.RateLimited" xml:space="preserve"><value>Rate limited</value></data>
+  <data name="Mcp.Audit.InspectorError" xml:space="preserve"><value>Discovery failed</value></data>
+  <data name="Mcp.Audit.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
+  <data name="Mcp.Audit.UnknownOutcome" xml:space="preserve"><value>Unknown outcome</value></data>
+  <data name="Mcp.Audit.RequestId" xml:space="preserve"><value>Request ID</value></data>
+  <data name="Mcp.Audit.RowName" xml:space="preserve"><value>{0}, {1}, {2}. Request ID {3}.</value></data>
 </root>

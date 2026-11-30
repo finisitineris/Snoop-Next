@@ -52,6 +52,7 @@ internal static class Program
 
         // The launcher owns the only writer. EOF also stops the host when the launcher exits unexpectedly.
         var controlClosed = Task.Run(() => WaitForControlPipeToClose(control));
+        await using var audit = new McpAuditWriter();
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
             ContentRootPath = AppContext.BaseDirectory,
@@ -71,6 +72,11 @@ internal static class Program
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = (_, _) =>
+            {
+                audit.Record(McpAuditAction.Request, McpAuditOutcome.RateLimited);
+                return ValueTask.CompletedTask;
+            };
             options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(_ =>
                 RateLimitPartition.GetTokenBucketLimiter("loopback", _ => new TokenBucketRateLimiterOptions
                 {
@@ -90,14 +96,14 @@ internal static class Program
         }).WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless);
         if (OperatingSystem.IsWindows())
         {
-            var listProcesses = new ListProcessesTool();
+            var listProcesses = new ListProcessesTool(audit);
             mcp.WithListToolsHandler(ListProcessesTool.ListAsync)
                 .WithCallToolHandler(listProcesses.CallAsync);
         }
 
         await using var app = builder.Build();
         var authority = McpHostControl.GetAuthority(port);
-        app.Use((context, next) => AuthorizeRequestAsync(context, next, authority, key));
+        app.Use((context, next) => AuthorizeRequestAsync(context, next, authority, key, audit));
         app.UseRateLimiter();
         app.MapMcp(McpHostControl.Path);
 
@@ -109,19 +115,6 @@ internal static class Program
         try
         {
             await app.StartAsync();
-            if (!controlClosed.IsCompleted)
-            {
-                Console.WriteLine(McpHostControl.Ready);
-            }
-
-            var stopped = app.WaitForShutdownAsync();
-            if (await Task.WhenAny(controlClosed, stopped) == controlClosed)
-            {
-                app.Lifetime.StopApplication();
-            }
-
-            await stopped;
-            return 0;
         }
         catch (IOException exception) when (exception.InnerException is AddressInUseException)
         {
@@ -131,6 +124,21 @@ internal static class Program
         {
             return ReportStartupFailure(McpHostControl.StartFailed);
         }
+
+        if (!controlClosed.IsCompleted)
+        {
+            Console.WriteLine(McpHostControl.Ready);
+            audit.Start();
+        }
+
+        var stopped = app.WaitForShutdownAsync();
+        if (await Task.WhenAny(controlClosed, stopped) == controlClosed)
+        {
+            app.Lifetime.StopApplication();
+        }
+
+        await stopped;
+        return 0;
     }
 
     private static int ReportStartupFailure(string status)
@@ -153,11 +161,18 @@ internal static class Program
         }
     }
 
-    private static Task AuthorizeRequestAsync(HttpContext context, RequestDelegate next, string authority, byte[] key)
+    private static Task AuthorizeRequestAsync(
+        HttpContext context, RequestDelegate next, string authority, byte[] key, McpAuditWriter audit)
     {
+        var isMcpPath = string.Equals(context.Request.Path.Value, McpHostControl.Path, StringComparison.Ordinal);
         if (!string.Equals(context.Request.Host.Value, authority, StringComparison.Ordinal)
             || context.Request.Headers.ContainsKey("Origin"))
         {
+            if (isMcpPath)
+            {
+                audit.Record(McpAuditAction.Request, McpAuditOutcome.Denied);
+            }
+
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return Task.CompletedTask;
         }
@@ -169,12 +184,17 @@ internal static class Program
             || !TryDecodeCredential(authorization[BearerPrefix.Length..], out var supplied)
             || !CryptographicOperations.FixedTimeEquals(supplied, key))
         {
+            if (isMcpPath)
+            {
+                audit.Record(McpAuditAction.Request, McpAuditOutcome.Denied);
+            }
+
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.Headers.WWWAuthenticate = "Bearer";
             return Task.CompletedTask;
         }
 
-        if (!string.Equals(context.Request.Path.Value, McpHostControl.Path, StringComparison.Ordinal))
+        if (!isMcpPath)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return Task.CompletedTask;
