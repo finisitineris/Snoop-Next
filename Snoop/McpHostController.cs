@@ -267,6 +267,16 @@ internal sealed partial class McpHostController : IDisposable
                 this.SetPendingAttach(null);
             }
 
+            if (this.PendingWrite?.ClientId == clientId)
+            {
+                this.SetPendingWrite(null);
+            }
+
+            if (this.activeAttach?.Request.ClientId == clientId)
+            {
+                this.activeAttach = null;
+            }
+
             if (this.approvedAttach?.Request.ClientId == clientId)
             {
                 this.ClearApprovedAttach();
@@ -493,6 +503,10 @@ internal sealed partial class McpHostController : IDisposable
         this.clients.Clear();
         this.SetPendingAttach(null);
         this.ClearApprovedAttach();
+        this.activeAttach = null;
+        this.enablingWriteMode = null;
+        this.WriteRequestsAllowed = false;
+        this.SetPendingWrite(null);
     }
 
     private void SetPendingAttach(McpAttachRequest? request)
@@ -516,7 +530,7 @@ internal sealed partial class McpHostController : IDisposable
         {
             await this.TryWriteControlAsync(current, McpAttachRequest.FormatDecision(request.RequestId, McpAttachOutcome.Cancelled));
         }
-        else if (this.PendingAttach is not null || this.approvedAttach is not null)
+        else if (this.PendingAttach is not null || this.approvedAttach is not null || this.PendingWrite is not null)
         {
             await this.TryWriteControlAsync(current, McpAttachRequest.FormatDecision(request.RequestId, McpAttachOutcome.Busy));
         }
@@ -553,6 +567,8 @@ internal sealed partial class McpHostController : IDisposable
             previous.AttachCancelled -= this.HandleAttachCancelled;
             previous.AttachLaunchRequested -= this.HandleAttachLaunchRequested;
             previous.AttachmentReady -= this.HandleAttachmentReady;
+            previous.WriteRequested -= this.HandleWriteRequested;
+            previous.WriteCancelled -= this.HandleWriteCancelled;
         }
 
         this.auditReader = reader;
@@ -563,6 +579,8 @@ internal sealed partial class McpHostController : IDisposable
             reader.AttachCancelled += this.HandleAttachCancelled;
             reader.AttachLaunchRequested += this.HandleAttachLaunchRequested;
             reader.AttachmentReady += this.HandleAttachmentReady;
+            reader.WriteRequested += this.HandleWriteRequested;
+            reader.WriteCancelled += this.HandleWriteCancelled;
         }
 
         if (!this.disposed)

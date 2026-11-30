@@ -68,7 +68,7 @@ internal static partial class McpDashboardSmoke
             WaitFor(() => !IsListening(port), "the launcher to stop its packaged MCP Host");
             Console.WriteLine(mode switch
             {
-                ProbeAttachArgument => $"PASS: approved MCP attach opens the packaged inspector, selects the exact {fixtureFramework} WPF target, pages its Probe tree, inspects elements, reads bounded properties, enforces the read-only policy, and retires the attachment on revoke",
+                ProbeAttachArgument => $"PASS: approved MCP attach opens the packaged inspector, selects the exact {fixtureFramework} WPF target, pages its Probe tree, inspects elements, reads bounded properties, enforces the read-only policy, reviews and denies writes, and retires the attachment on revoke",
                 InspectionProbeAttachArgument => $"PASS: approved MCP attach supports an element-inspection Probe for the {fixtureFramework} WPF target and returns NOT_SUPPORTED for property reads",
                 _ => $"PASS: approved MCP attach supports a legacy tree-only Probe for the {fixtureFramework} WPF target and returns NOT_SUPPORTED for element inspection and property reads",
             });
@@ -147,6 +147,7 @@ internal static partial class McpDashboardSmoke
                 var attachedId = VerifyConsentWindow(approvePrompt, client, target, approveCallerId);
                 Click(Find<Button>(approvePrompt, "McpAttachApproveButton"));
                 var attachmentId = VerifyAttachedProbe(ReadConsentResult(attached), targetId, targetStart, attachedId, expectedCapabilities);
+                Console.WriteLine("MCP packaged smoke: authenticated attachment ready.");
                 VerifyConsentAudit(audit, client, attachedId, "Mcp.Audit.Attached");
                 WaitFor(() => HasPackagedInspector(targetId, targetTitle)
                               && chooser.WindowInfos.CurrentItem is WindowInfo current && current.OwningProcessId == targetId
@@ -183,8 +184,11 @@ internal static partial class McpDashboardSmoke
                 if (propertiesAvailable)
                 {
                     WaitForMcpRateLimitRefill();
+                    Console.WriteLine("MCP packaged smoke: testing the default read-only policy.");
                     VerifyReadOnlyPropertyWrites(chooser, audit, client, otherClient, attachmentId, rootHandle);
-                    VerifyUnverifiedClientPolicy(chooser, dashboard, endpoint, target, client, attachmentId, rootHandle);
+                    WaitForMcpRateLimitRefill();
+                    VerifyWriteRequestConsent(chooser, dashboard, endpoint, target, client, otherClient, attachmentId, root);
+                    WaitForMcpRateLimitRefill();
                 }
 
                 clients.SelectedItem = client.ClientId;

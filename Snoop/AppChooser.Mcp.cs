@@ -43,6 +43,9 @@ public partial class AppChooser
         {
             this.mcpHostController = new McpHostController { LaunchApprovedTarget = this.LaunchApprovedMcpTargetAsync };
             this.mcpHostController.AttachConsentChanged += this.HandleMcpAttachConsentChanged;
+            this.mcpHostController.WriteConsentChanged += this.HandleMcpWriteConsentChanged;
+            this.StateChanged += this.HandleMcpWriteOwnerStateChanged;
+            this.IsVisibleChanged += this.HandleMcpWriteOwnerVisibilityChanged;
             this.mcpHostController.AttachmentReady += this.SelectMcpAttachedTarget;
         }
 
@@ -247,13 +250,16 @@ public partial class AppChooser
     }
 
     private static NativeMethods.ProcessHandle? OpenMcpAttachTarget(WindowInfo window, McpAttachRequest request)
+        => OpenMcpAttachTarget(window, request.ProcessId, request.ProcessCreationTime);
+
+    private static NativeMethods.ProcessHandle? OpenMcpAttachTarget(WindowInfo window, int processId, long processCreationTime)
     {
-        if (window.OwningProcessId != request.ProcessId || window.ProcessCreationTime != request.ProcessCreationTime)
+        if (window.OwningProcessId != processId || window.ProcessCreationTime != processCreationTime)
         {
             return null;
         }
 
-        var process = NativeMethods.OpenVerifiedWindowProcess(window.HWnd, request.ProcessId, request.ProcessCreationTime);
+        var process = NativeMethods.OpenVerifiedWindowProcess(window.HWnd, processId, processCreationTime);
         if (process is not null
             && (!NativeMethods.IsWindowVisible(window.HWnd) || !WpfWindowClass.IsMatch(window.ClassName)
                 || DwmGetWindowAttribute(window.HWnd, DwmWindowAttributeCloaked, out var cloaked, sizeof(int)) < 0

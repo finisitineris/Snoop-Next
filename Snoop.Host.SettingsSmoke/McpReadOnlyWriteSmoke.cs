@@ -79,13 +79,17 @@ internal static partial class McpDashboardSmoke
     private static bool SameProperty(IDictionary<string, object> before, IDictionary<string, object> after)
         => before.Count == after.Count && before.All(entry => after.TryGetValue(entry.Key, out var value) && Equals(entry.Value, value));
 
-    private static string BuildOpacityWrite(Guid attachmentId, string elementHandle, Guid callerId)
+    private static string BuildOpacityWrite(Guid attachmentId, string elementHandle, Guid callerId, double proposedValue = 0.25)
+        => BuildPropertyWrite(attachmentId, elementHandle, callerId, "Opacity", "double", proposedValue);
+
+    private static string BuildPropertyWrite(
+        Guid attachmentId, string elementHandle, Guid callerId, string property, string valueType, object proposedValue)
         => new JavaScriptSerializer().Serialize(new
         {
             attachmentId = attachmentId.ToString("D"),
             elementHandle,
-            property = "Opacity",
-            value = new { type = "double", value = 0.25 },
+            property,
+            value = new { type = valueType, value = proposedValue },
             mode = "overwrite_local",
             requestId = callerId.ToString("N"),
         });

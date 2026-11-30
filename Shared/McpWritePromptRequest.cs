@@ -1,0 +1,110 @@
+namespace Snoop;
+
+using System;
+using System.Globalization;
+using System.Text;
+
+internal sealed class McpWritePromptRequest
+{
+    private const string PromptPrefix = "WRITE_PROMPT1";
+    private const int MaximumLabelLength = 256;
+    private static readonly long MaximumFileTime = DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc).ToFileTimeUtc();
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    public McpWritePromptRequest(Guid requestId, Guid clientId, Guid attachmentId, int processId, long processCreationTime,
+        string elementHandle, string elementType, string? elementName, string property, string valueType, string valuePreview, string mode)
+    {
+        this.RequestId = requestId;
+        this.ClientId = clientId;
+        this.AttachmentId = attachmentId;
+        this.ProcessId = processId;
+        this.ProcessCreationTime = processCreationTime;
+        this.ElementHandle = elementHandle;
+        this.ElementType = elementType;
+        this.ElementName = elementName;
+        this.Property = property;
+        this.ValueType = valueType;
+        this.ValuePreview = valuePreview;
+        this.Mode = mode;
+    }
+
+    public Guid RequestId { get; }
+
+    public Guid ClientId { get; }
+
+    public Guid AttachmentId { get; }
+
+    public int ProcessId { get; }
+
+    public long ProcessCreationTime { get; }
+
+    public string ElementHandle { get; }
+
+    public string ElementType { get; }
+
+    public string? ElementName { get; }
+
+    public string Property { get; }
+
+    public string ValueType { get; }
+
+    public string ValuePreview { get; }
+
+    public string Mode { get; }
+
+    public string ToWireLine()
+        => string.Join("\t", PromptPrefix, this.RequestId.ToString("N"), this.ClientId.ToString("N"),
+            this.AttachmentId.ToString("N"), this.ProcessId.ToString(CultureInfo.InvariantCulture),
+            this.ProcessCreationTime.ToString(CultureInfo.InvariantCulture), this.ElementHandle,
+            Pack(this.ElementType), Pack(this.ElementName ?? string.Empty), this.Property, this.ValueType,
+            Pack(this.ValuePreview), this.Mode);
+
+    public static McpWritePromptRequest? Parse(string line)
+    {
+        if (line.Length > 12 * 1024 || !line.StartsWith(PromptPrefix + "\t", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var fields = line.Split('\t');
+        if (fields.Length != 13
+            || !McpHostControl.TryParseId(fields[1], out var requestId)
+            || !McpHostControl.TryParseId(fields[2], out var clientId)
+            || !McpHostControl.TryParseId(fields[3], out var attachmentId)
+            || !int.TryParse(fields[4], NumberStyles.None, CultureInfo.InvariantCulture, out var pid)
+            || pid <= 0 || fields[4] != pid.ToString(CultureInfo.InvariantCulture)
+            || !long.TryParse(fields[5], NumberStyles.None, CultureInfo.InvariantCulture, out var created)
+            || created <= 0 || created > MaximumFileTime || fields[5] != created.ToString(CultureInfo.InvariantCulture)
+            || !McpWriteControl.IsToken(fields[6])
+            || !TryUnpack(fields[7], MaximumLabelLength, out var elementType) || elementType.Length == 0
+            || !TryUnpack(fields[8], MaximumLabelLength, out var elementName)
+            || !McpWriteControl.IsToken(fields[9], allowDot: true)
+            || !McpWriteControl.IsValueType(fields[10])
+            || !TryUnpack(fields[11], McpWriteControl.MaximumValuePreviewLength, out var valuePreview) || valuePreview.Length == 0
+            || !McpWriteControl.IsWriteMode(fields[12]))
+        {
+            return null;
+        }
+
+        return new McpWritePromptRequest(requestId, clientId, attachmentId, pid, created, fields[6],
+            elementType, elementName.Length == 0 ? null : elementName, fields[9], fields[10], valuePreview, fields[12]);
+    }
+
+    // Base64 keeps reviewed values and element labels from introducing control delimiters.
+    private static string Pack(string field) => Convert.ToBase64String(Encoding.UTF8.GetBytes(field));
+
+    private static bool TryUnpack(string packed, int maximumLength, out string field)
+    {
+        field = string.Empty;
+        try
+        {
+            var bytes = Convert.FromBase64String(packed);
+            field = StrictUtf8.GetString(bytes);
+            return field.Length <= maximumLength && packed == Convert.ToBase64String(bytes);
+        }
+        catch (Exception exception) when (exception is FormatException or DecoderFallbackException)
+        {
+            return false;
+        }
+    }
+}

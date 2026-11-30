@@ -14,6 +14,7 @@ internal partial class McpDashboard
 {
     private readonly McpHostController controller;
     private string? clientMessageKey;
+    private bool updatingWriteMode;
     private bool closed;
 
     public McpDashboard(McpHostController controller)
@@ -56,6 +57,26 @@ internal partial class McpDashboard
         if (this.McpHostStopButton.IsEnabled)
         {
             await this.controller.StopAsync();
+        }
+    }
+
+    private async void HandleWriteRequestModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (this.McpAllowWriteRequests.IsEnabled)
+        {
+            this.updatingWriteMode = true;
+            try
+            {
+                await this.controller.SetAllowWriteRequestsAsync(this.McpAllowWriteRequests.IsChecked == true);
+            }
+            finally
+            {
+                this.updatingWriteMode = false;
+                if (!this.closed)
+                {
+                    this.RefreshControls();
+                }
+            }
         }
     }
 
@@ -237,6 +258,8 @@ internal partial class McpDashboard
         this.McpHostStartButton.IsEnabled = canEdit && validPort;
         this.McpHostStartButton.Content = text[state == McpHostState.Failed ? "Mcp.Retry" : "Mcp.Start"];
         this.McpHostStopButton.IsEnabled = running;
+        this.McpAllowWriteRequests.IsEnabled = this.controller.CanChangeWriteRequestMode;
+        this.McpAllowWriteRequests.IsChecked = this.controller.WriteRequestsAllowed;
         this.McpHostCopyButton.IsEnabled = this.controller.CanPairClient;
         this.RefreshRevokeButton();
         this.McpHostStatus.Text = text[state switch
@@ -262,7 +285,9 @@ internal partial class McpDashboard
         };
         this.McpHostErrorMessage.Text = errorKey is null ? string.Empty : text[errorKey];
         this.McpHostErrorMessage.Visibility = errorKey is null ? Visibility.Collapsed : Visibility.Visible;
-        var clientStatus = this.controller.IsClientOperationPending ? "Mcp.Clients.Updating" : this.clientMessageKey;
+        var clientStatus = this.controller.IsClientOperationPending
+            ? (this.updatingWriteMode ? "Mcp.Write.Updating" : "Mcp.Clients.Updating")
+            : this.clientMessageKey;
         this.McpHostCopyMessage.Text = clientStatus is null ? string.Empty : text[clientStatus];
         this.McpHostCopyMessage.Visibility = clientStatus is null ? Visibility.Collapsed : Visibility.Visible;
     }

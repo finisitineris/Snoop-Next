@@ -39,6 +39,8 @@ internal sealed class McpProbeSession : IDisposable
 
     public Guid AttachmentId { get; }
 
+    public BridgeProcessIdentity TargetProcess => this.target;
+
     public Task ConnectionClosed { get; }
 
     public bool SupportsElementInspection { get; private set; }

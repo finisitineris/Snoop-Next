@@ -99,8 +99,26 @@ jobs:
             $fixtureTarget = Join-Path $portableSmoke "fixtures/$framework"
             New-Item -ItemType Directory -Path $fixtureTarget -Force | Out-Null
             Get-ChildItem -LiteralPath $fixtureSource -File | Copy-Item -Destination $fixtureTarget
-            & (Join-Path $portableSmoke $smokeName) --mcp-probe-attach-smoke $framework
-            if ($LASTEXITCODE -ne 0) { throw "Packaged MCP attach and Probe smoke failed for $framework" }
+            Write-Host "Running packaged MCP attach and write review on $framework"
+            $stdout = Join-Path $env:RUNNER_TEMP "mcp-attach-$framework.stdout.log"
+            $stderr = Join-Path $env:RUNNER_TEMP "mcp-attach-$framework.stderr.log"
+            $process = Start-Process -FilePath (Join-Path $portableSmoke $smokeName) -WorkingDirectory $PWD.Path `
+              -ArgumentList '--mcp-probe-attach-smoke', $framework -PassThru -NoNewWindow `
+              -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            try {
+              $finished = $process.WaitForExit(90000)
+              if (!$finished -and !$process.HasExited) {
+                $process.Kill($true)
+                [void]$process.WaitForExit(5000)
+              }
+
+              Get-Content -LiteralPath $stdout
+              Get-Content -LiteralPath $stderr | ForEach-Object { [Console]::Error.WriteLine($_) }
+              if (!$finished) { throw "Packaged MCP attach and Probe smoke timed out on $framework" }
+              if ($process.ExitCode -ne 0) { throw "Packaged MCP attach and Probe smoke failed on $framework with exit code $($process.ExitCode)" }
+            } finally {
+              $process.Dispose()
+            }
           }
       - uses: actions/upload-artifact@v7
         with:

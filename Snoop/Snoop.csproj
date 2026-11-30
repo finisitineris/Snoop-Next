@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
   <PropertyGroup>
     <TargetFramework>$(MinTargetFramework)</TargetFramework>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
@@ -25,6 +25,8 @@
     <Compile Include="..\Snoop.InjectorLauncher\InjectorLauncherCommandLineOptions.cs" Link="InjectorLauncherCommandLineOptions.cs" />
     <Compile Include="../Shared/McpHostControl.cs" Link="McpHostControl.cs" />
     <Compile Include="../Shared/McpAttachRequest.cs" Link="McpAttachRequest.cs" />
+    <Compile Include="../Shared/McpWriteControl.cs" Link="McpWriteControl.cs" />
+    <Compile Include="../Shared/McpWritePromptRequest.cs" Link="McpWritePromptRequest.cs" />
     <Compile Include="../Shared/McpAuditEntry.cs" Link="McpAuditEntry.cs" />
     <Compile Include="../Shared/WpfWindowClass.cs" Link="WpfWindowClass.cs" />
   </ItemGroup>

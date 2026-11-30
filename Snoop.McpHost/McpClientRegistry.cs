@@ -72,6 +72,17 @@ internal sealed class McpClientRegistry
                 {
                     attachments.CompleteLaunch(requestId, outcome);
                 }
+                else if (McpWriteControl.TryParseDecision(line, out requestId, out var writeDecision))
+                {
+                    attachments.CompleteWrite(requestId, writeDecision);
+                }
+                else if (McpWriteControl.TryParseMode(line, out var commandId, out var enabled))
+                {
+                    if (!attachments.TrySetWriteRequestsMode(commandId, enabled))
+                    {
+                        return;
+                    }
+                }
                 else if (this.HandleCommand(line) is { } reply && !output.TryWrite(reply))
                 {
                     return;
@@ -135,8 +146,11 @@ internal sealed class McpClientRegistry
                 return null;
         }
 
-        return string.Join("\t", McpHostControl.ClientReply, fields[1], result.ToString());
+        return FormatControlReply(id, result);
     }
+
+    internal static string FormatControlReply(Guid id, McpClientResult result)
+        => string.Join("\t", McpHostControl.ClientReply, id.ToString("N"), result.ToString());
 
     private bool Add(Guid clientId, byte[] hash)
     {

@@ -38,6 +38,7 @@ internal static partial class McpDashboardSmoke
             var start = Find<Button>(dashboard, "McpHostStartButton");
             var stop = Find<Button>(dashboard, "McpHostStopButton");
             var copy = Find<Button>(dashboard, "McpHostCopyButton");
+            var writeRequests = Find<CheckBox>(dashboard, "McpAllowWriteRequests");
             var clients = Find<ListBox>(dashboard, "McpClientList");
             var clientsEmpty = Find<FrameworkElement>(dashboard, "McpClientEmpty");
             var revoke = Find<Button>(dashboard, "McpClientRevokeButton");
@@ -49,6 +50,7 @@ internal static partial class McpDashboardSmoke
             Require(port.Text == "39001" && endpoint.Text == "http://127.0.0.1:39001/mcp", "default loopback endpoint");
             Require(start.IsEnabled && !stop.IsEnabled && !copy.IsEnabled && IsListening(39001) == defaultListener,
                 "opening the dashboard must keep the listener state unchanged");
+            Require(writeRequests.IsChecked == false && !writeRequests.IsEnabled, "write requests start disabled when the Host is stopped");
             Require(ReferenceEquals(dashboard, OpenDashboard(chooser, dashboardButton)),
                 "the launcher must reuse its existing dashboard window");
 
@@ -85,6 +87,7 @@ internal static partial class McpDashboardSmoke
             VerifyPairedClients(clients, firstClient, secondClient);
             var successfulRequestId = firstClient.SendSuccess();
             WaitFor(() => audit.Items.Count == 1 && !auditEmpty.IsVisible, "successful discovery in the open audit view");
+            SetWriteRequests(writeRequests, enabled: true);
             dashboard.Close();
             Require(IsListening(testPort), "closing the panel must leave the launcher-owned service running");
             var invalidRequestId = secondClient.SendInvalid();
@@ -95,11 +98,13 @@ internal static partial class McpDashboardSmoke
             endpoint = Find<TextBlock>(dashboard, "McpHostEndpoint");
             stop = Find<Button>(dashboard, "McpHostStopButton");
             copy = Find<Button>(dashboard, "McpHostCopyButton");
+            writeRequests = Find<CheckBox>(dashboard, "McpAllowWriteRequests");
             clients = Find<ListBox>(dashboard, "McpClientList");
             clientsEmpty = Find<FrameworkElement>(dashboard, "McpClientEmpty");
             revoke = Find<Button>(dashboard, "McpClientRevokeButton");
             Require(status.Text == localization["Mcp.StateRunning"] && endpoint.Text == testEndpoint
-                    && stop.IsEnabled && copy.IsEnabled, "reopening must restore the running service state");
+                    && stop.IsEnabled && copy.IsEnabled && writeRequests.IsChecked == true,
+                "reopening restores the running service and its write request mode");
             VerifyPairedClients(clients, firstClient, secondClient);
             audit = Find<ItemsControl>(dashboard, "McpAuditList");
             auditEmpty = Find<FrameworkElement>(dashboard, "McpAuditEmpty");
@@ -130,11 +135,13 @@ internal static partial class McpDashboardSmoke
                 "stop must display its pending state and disable configuration copy");
             WaitFor(() => status.Text == localization["Mcp.StateStopped"], "stopped state after explicit Stop");
             Require(!IsListening(testPort) && !stop.IsEnabled && !copy.IsEnabled, "stop must release the loopback listener");
+            Require(writeRequests.IsChecked == false && !writeRequests.IsEnabled, "stopping resets the write request mode");
             Require(audit.Items.Count == 5 && !auditEmpty.IsVisible, "audit history retained after stopping the service");
             Require(clients.Items.Count == 0 && clientsEmpty.IsVisible && !revoke.IsEnabled, "pairings cleared when stopping the service");
 
             Click(Find<Button>(dashboard, "McpHostStartButton"));
             WaitFor(() => status.Text == localization["Mcp.StateRunning"], "running state before closing the launcher");
+            Require(writeRequests.IsChecked == false && writeRequests.IsEnabled, "the new Host run starts in read-only mode");
             Require(audit.Items.Count == 0 && auditEmpty.IsVisible, "empty audit history for a new service run");
             Require(clients.Items.Count == 0 && clientsEmpty.IsVisible && !revoke.IsEnabled, "empty paired-client view for a new service run");
             secondClient.SendRevoked();

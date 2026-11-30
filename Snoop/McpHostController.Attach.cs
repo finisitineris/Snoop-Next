@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 internal sealed partial class McpHostController
 {
     private ApprovedAttach? approvedAttach;
+    private ApprovedAttach? activeAttach;
 
     public event Action<WindowInfo>? AttachmentReady;
 
@@ -37,6 +38,7 @@ internal sealed partial class McpHostController
         }
 
         approved.Started = true;
+        approved.AttachmentId = attachmentId;
         using var cancellation = new CancellationTokenSource();
         approved.Cancellation = cancellation;
         var outcome = McpAttachOutcome.Unavailable;
@@ -75,6 +77,8 @@ internal sealed partial class McpHostController
             && this.clients.Contains(approved.Request.ClientId))
         {
             this.approvedAttach = null;
+            this.activeAttach = approved;
+            this.SetPendingWrite(null);
             this.AttachmentReady?.Invoke(approved.Target);
         }
     }
@@ -97,6 +101,8 @@ internal sealed partial class McpHostController
         public McpAttachRequest Request { get; }
 
         public WindowInfo Target { get; }
+
+        public Guid AttachmentId { get; set; }
 
         public bool Started { get; set; }
 

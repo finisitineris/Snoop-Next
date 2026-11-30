@@ -135,6 +135,20 @@
   <data name="Mcp.Attach.DecisionHint" xml:space="preserve"><value>Approving opens the Snoop Inspector and starts a read-only Probe session for this process.</value></data>
   <data name="Mcp.Attach.Deny" xml:space="preserve"><value>Deny</value></data>
   <data name="Mcp.Attach.Approve" xml:space="preserve"><value>Approve and attach</value></data>
+  <data name="Mcp.Write.AllowRequests" xml:space="preserve"><value>Allow write requests</value></data>
+  <data name="Mcp.Write.ModeTooltip" xml:space="preserve"><value>Paired clients can request a property change for review.</value></data>
+  <data name="Mcp.Write.Updating" xml:space="preserve"><value>Updating the write request policy…</value></data>
+  <data name="Mcp.Write.Title" xml:space="preserve"><value>MCP property write request</value></data>
+  <data name="Mcp.Write.Prompt" xml:space="preserve"><value>A paired MCP client requests a property change.</value></data>
+  <data name="Mcp.Write.DecisionHint" xml:space="preserve"><value>Closing this window denies the request.</value></data>
+  <data name="Mcp.Write.ElementType" xml:space="preserve"><value>Element type</value></data>
+  <data name="Mcp.Write.ElementName" xml:space="preserve"><value>Element name</value></data>
+  <data name="Mcp.Write.ElementHandle" xml:space="preserve"><value>Element handle</value></data>
+  <data name="Mcp.Write.AttachmentId" xml:space="preserve"><value>Attachment ID</value></data>
+  <data name="Mcp.Write.Property" xml:space="preserve"><value>Property</value></data>
+  <data name="Mcp.Write.ValueType" xml:space="preserve"><value>Value type</value></data>
+  <data name="Mcp.Write.Value" xml:space="preserve"><value>Requested value</value></data>
+  <data name="Mcp.Write.Mode" xml:space="preserve"><value>Requested mode</value></data>
   <data name="Mcp.Audit.Title" xml:space="preserve"><value>Recent MCP activity</value></data>
   <data name="Mcp.Audit.Empty" xml:space="preserve"><value>No MCP activity yet.</value></data>
   <data name="Mcp.Audit.Request" xml:space="preserve"><value>MCP request</value></data>

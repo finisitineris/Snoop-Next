@@ -8,6 +8,8 @@ internal enum McpClientResult
     Added,
     Removed,
     Rejected,
+    ReadOnly,
+    WriteRequestsAllowed,
 }
 
 internal static class McpHostControl

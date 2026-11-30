@@ -31,6 +31,10 @@ internal sealed class McpAuditReader
 
     public event Action<McpAuditReader, Guid>? AttachmentReady;
 
+    public event Action<McpAuditReader, McpWritePromptRequest>? WriteRequested;
+
+    public event Action<McpAuditReader, Guid>? WriteCancelled;
+
     public IReadOnlyList<McpAuditEntry> Snapshot()
     {
         lock (this.gate)
@@ -85,6 +89,14 @@ internal sealed class McpAuditReader
                     else if (McpAttachRequest.TryParseReady(line, out var readyId))
                     {
                         _ = this.dispatcher.BeginInvoke(new Action(() => this.AttachmentReady?.Invoke(this, readyId)));
+                    }
+                    else if (McpWritePromptRequest.Parse(line) is { } writeRequest)
+                    {
+                        _ = this.dispatcher.BeginInvoke(new Action(() => this.WriteRequested?.Invoke(this, writeRequest)));
+                    }
+                    else if (McpWriteControl.TryParseCancel(line, out var writeId))
+                    {
+                        _ = this.dispatcher.BeginInvoke(new Action(() => this.WriteCancelled?.Invoke(this, writeId)));
                     }
                     else
                     {
