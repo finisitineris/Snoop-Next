@@ -101,12 +101,18 @@
             <TextBlock TextWrapping="Wrap" Text="{local:Loc Mcp.Write.DecisionHint}" />
             <TextBlock x:Name="McpWriteOnceHint" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"
                        Text="{local:Loc Mcp.Write.OnceHint}" />
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <TextBlock x:Name="McpWriteSessionHint" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"
+                       Text="{local:Loc Mcp.Write.SessionHint}" />
+            <WrapPanel HorizontalAlignment="Right" Margin="0,16,0,0">
                 <Button x:Name="McpWriteDenyButton" MinWidth="88" MinHeight="34" IsDefault="True"
                         Content="{local:Loc Mcp.Attach.Deny}" Click="HandleDeny" />
                 <Button x:Name="McpWriteApproveOnceButton" MinWidth="110" MinHeight="34" Margin="8,0,0,0" Visibility="Collapsed"
                         Content="{local:Loc Mcp.Write.ApproveOnce}" Click="HandleApproveOnce" />
-            </StackPanel>
+                <Button x:Name="McpWriteApproveSessionButton" MinWidth="145" MinHeight="34" Margin="8,0,0,0" Visibility="Collapsed"
+                        AutomationProperties.AutomationId="McpWriteApproveSessionButton"
+                        AutomationProperties.HelpText="{local:Loc Mcp.Write.SessionHint}"
+                        Content="{local:Loc Mcp.Write.ApproveSession}" Click="HandleApproveSession" />
+            </WrapPanel>
         </StackPanel>
     </Border>
 </windows:SnoopBaseWindow>

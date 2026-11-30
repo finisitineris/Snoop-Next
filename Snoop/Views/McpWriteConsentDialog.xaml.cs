@@ -31,17 +31,29 @@ internal partial class McpWriteConsentDialog
             this.McpWriteBeforeValue.Visibility = Visibility.Visible;
             this.McpWriteBeforeValueLabel.Visibility = Visibility.Visible;
             this.McpWriteOnceHint.Visibility = Visibility.Visible;
+            this.McpWriteSessionHint.Visibility = Visibility.Visible;
             this.McpWriteApproveOnceButton.Visibility = Visibility.Visible;
+            this.McpWriteApproveSessionButton.Visibility = Visibility.Visible;
         }
     }
 
     public McpWritePromptRequest Request { get; }
 
-    public bool ApprovedOnce { get; private set; }
+    public McpWriteDecision Decision { get; private set; } = McpWriteDecision.Denied;
 
     private void HandleApproveOnce(object sender, RoutedEventArgs e)
+        => this.Approve(McpWriteDecision.ApprovedOnce);
+
+    private void HandleApproveSession(object sender, RoutedEventArgs e)
+        => this.Approve(McpWriteDecision.ApprovedSession);
+
+    private void Approve(McpWriteDecision decision)
     {
-        this.ApprovedOnce = this.Request.BeforePreview is not null;
+        if (this.Request.BeforePreview is not null)
+        {
+            this.Decision = decision;
+        }
+
         this.Close();
     }
 

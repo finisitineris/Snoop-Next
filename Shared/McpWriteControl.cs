@@ -10,16 +10,20 @@ internal enum McpWriteDecision
     Unavailable,
     TargetExited,
     ApprovedOnce,
+    ApprovedSession,
 }
 
 internal static class McpWriteControl
 {
+    public const int GrantLifetimeMinutes = 10;
     public const int MaximumTokenLength = 128;
     public const int MaximumStringValueLength = 256;
     public const int MaximumValuePreviewLength = (MaximumStringValueLength * 6) + 2;
     private const string ModePrefix = "WRITE_MODE1";
     private const string DecisionPrefix = "WRITE_RESULT1";
     private const string CancelPrefix = "WRITE_CANCEL1";
+    private const string GrantClearedPrefix = "WRITE_GRANT_CLEAR1";
+    private const string GrantRevokePrefix = "WRITE_GRANT_REVOKE1";
 
     public static string FormatMode(Guid commandId, bool enabled)
         => string.Join("\t", ModePrefix, commandId.ToString("N"), enabled ? "1" : "0");
@@ -64,10 +68,29 @@ internal static class McpWriteControl
     public static string FormatCancel(Guid requestId) => CancelPrefix + "\t" + requestId.ToString("N");
 
     public static bool TryParseCancel(string line, out Guid requestId)
+        => TryParseIdFrame(line, CancelPrefix, out requestId);
+
+    public static string FormatGrantCleared(Guid grantId) => GrantClearedPrefix + "\t" + grantId.ToString("N");
+
+    public static bool TryParseGrantCleared(string line, out Guid grantId)
+        => TryParseIdFrame(line, GrantClearedPrefix, out grantId);
+
+    public static string FormatGrantRevoke(Guid commandId, Guid grantId)
+        => string.Join("\t", GrantRevokePrefix, commandId.ToString("N"), grantId.ToString("N"));
+
+    public static bool TryParseGrantRevoke(string line, out Guid commandId, out Guid grantId)
     {
-        requestId = Guid.Empty;
-        return line.Length == CancelPrefix.Length + 33 && line.StartsWith(CancelPrefix + "\t", StringComparison.Ordinal)
-               && McpHostControl.TryParseId(line.Substring(CancelPrefix.Length + 1), out requestId);
+        commandId = Guid.Empty;
+        grantId = Guid.Empty;
+        if (line.Length != GrantRevokePrefix.Length + 66
+            || !line.StartsWith(GrantRevokePrefix + "\t", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var fields = line.Split('\t');
+        return fields.Length == 3 && McpHostControl.TryParseId(fields[1], out commandId)
+               && McpHostControl.TryParseId(fields[2], out grantId);
     }
 
     public static bool IsToken(string? value, bool allowDot = false)
@@ -92,4 +115,11 @@ internal static class McpWriteControl
     public static bool IsWriteMode(string? value) => value is "preserve_binding" or "overwrite_local";
 
     public static bool IsValueType(string? value) => value is "string" or "double" or "boolean" or "null";
+
+    private static bool TryParseIdFrame(string line, string prefix, out Guid id)
+    {
+        id = Guid.Empty;
+        return line.Length == prefix.Length + 33 && line.StartsWith(prefix + "\t", StringComparison.Ordinal)
+               && McpHostControl.TryParseId(line.Substring(prefix.Length + 1), out id);
+    }
 }

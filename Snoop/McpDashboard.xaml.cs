@@ -131,6 +131,15 @@ internal partial class McpDashboard
         }
     }
 
+    private async void HandleRevokeWriteGrant(object sender, RoutedEventArgs e)
+    {
+        if (this.McpRevokeWriteGrantButton.IsEnabled && this.McpRevokeWriteGrantButton.Tag is Guid grantId
+            && await this.controller.RevokeWriteGrantAsync(grantId))
+        {
+            this.ShowClientMessage("Mcp.Write.GrantRevoked");
+        }
+    }
+
     private void ShowClientMessage(string key)
     {
         if (!this.closed && this.controller.State == McpHostState.Running && this.controller.Error == McpHostError.None)
@@ -261,6 +270,14 @@ internal partial class McpDashboard
         this.McpHostStopButton.IsEnabled = running;
         this.McpAllowWriteRequests.IsEnabled = this.controller.CanChangeWriteRequestMode;
         this.McpAllowWriteRequests.IsChecked = this.controller.WriteRequestsAllowed;
+        var grant = this.controller.ActiveWriteGrant;
+        this.McpWriteGrantStatus.Text = grant is null
+            ? string.Empty
+            : string.Format(CultureInfo.CurrentCulture, text["Mcp.Write.ActiveGrant"], grant.ClientId, grant.AttachmentId,
+                grant.ElementHandle, grant.ExpiresUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture));
+        this.McpWriteGrantStatus.Visibility = grant is null ? Visibility.Collapsed : Visibility.Visible;
+        this.McpRevokeWriteGrantButton.Tag = grant?.GrantId;
+        this.McpRevokeWriteGrantButton.IsEnabled = this.controller.CanRevokeWriteGrant;
         this.McpHostCopyButton.IsEnabled = this.controller.CanPairClient;
         this.RefreshRevokeButton();
         this.McpHostStatus.Text = text[state switch

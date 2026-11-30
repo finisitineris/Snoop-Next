@@ -151,6 +151,12 @@
   <data name="Mcp.Write.BeforeValue" xml:space="preserve"><value>当前值</value></data>
   <data name="Mcp.Write.ApproveOnce" xml:space="preserve"><value>仅本次允许</value></data>
   <data name="Mcp.Write.OnceHint" xml:space="preserve"><value>仅本次允许会执行所示修改并向这个客户端返回修改前后的值。可在检查器中撤销。</value></data>
+  <data name="Mcp.Write.ApproveSession" xml:space="preserve"><value>本次会话允许</value></data>
+  <data name="Mcp.Write.SessionHint" xml:space="preserve"><value>本次会话允许会执行所示修改，并在当前附加会话内允许这个客户端继续更新此按钮的 Content 属性，最长 10 分钟，无需再次审批。</value></data>
+  <data name="Mcp.Write.ActiveGrant" xml:space="preserve"><value>客户端 {0:D} 可更新附加会话 {1:D} 中元素 {2} 的 Button.Content 属性，权限将于 {3} 到期。</value></data>
+  <data name="Mcp.Write.RevokeGrant" xml:space="preserve"><value>撤销写入授权</value></data>
+  <data name="Mcp.Write.RevokeGrantTooltip" xml:space="preserve"><value>撤销本次会话的写入授权，同时保留客户端配对。</value></data>
+  <data name="Mcp.Write.GrantRevoked" xml:space="preserve"><value>已撤销会话写入授权。</value></data>
   <data name="Mcp.Write.Mode" xml:space="preserve"><value>请求模式</value></data>
   <data name="Mcp.Audit.Title" xml:space="preserve"><value>最近的 MCP 活动</value></data>
   <data name="Mcp.Audit.Empty" xml:space="preserve"><value>暂无 MCP 活动。</value></data>

@@ -24,7 +24,7 @@ internal sealed class SetPropertyTool
     public static readonly Tool Definition = new()
     {
         Name = Name,
-        Description = "Request local review of a WPF property write. The Launcher can approve supported button text edits once.",
+        Description = "Request a WPF property write through the Launcher. Supported button text edits may be approved once or for the current session.",
         InputSchema = JsonSerializer.Deserialize<JsonElement>(
             @"{""type"":""object"",""additionalProperties"":false,
                ""required"":[""attachmentId"",""elementHandle"",""property"",""value"",""mode"",""requestId""],

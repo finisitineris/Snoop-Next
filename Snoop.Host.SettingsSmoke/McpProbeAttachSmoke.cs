@@ -68,7 +68,7 @@ internal static partial class McpDashboardSmoke
             WaitFor(() => !IsListening(port), "the launcher to stop its packaged MCP Host");
             Console.WriteLine(mode switch
             {
-                ProbeAttachArgument => $"PASS: approved MCP attach opens the packaged inspector, selects the exact {fixtureFramework} WPF target, pages its Probe tree, inspects elements, reads bounded properties, enforces the read-only policy, reviews writes, supports one-shot writes and local undo, and retires the attachment on revoke",
+                ProbeAttachArgument => $"PASS: approved MCP attach opens the packaged inspector for the exact {fixtureFramework} WPF target, reads its Probe tree and properties, applies one-shot and scoped session writes with local undo, revokes session grants, and retires the attachment on unpair",
                 InspectionProbeAttachArgument => $"PASS: approved MCP attach supports an element-inspection Probe for the {fixtureFramework} WPF target and returns NOT_SUPPORTED for property reads",
                 _ => $"PASS: approved MCP attach supports a legacy tree-only Probe for the {fixtureFramework} WPF target and returns NOT_SUPPORTED for element inspection and property reads",
             });
@@ -181,6 +181,7 @@ internal static partial class McpDashboardSmoke
                     ? VerifyPackagedPropertyQuery(attachmentId, client, otherClient, audit, rootHandle, targetTitle)
                     : RequireProbeReadError(ReadProperties(otherClient, attachmentId, rootHandle),
                         "TARGET_NOT_ATTACHED", null, out _);
+                var activeAttachmentId = attachmentId;
                 if (propertiesAvailable)
                 {
                     WaitForMcpRateLimitRefill();
@@ -191,13 +192,20 @@ internal static partial class McpDashboardSmoke
                     WaitForMcpRateLimitRefill();
                     VerifyOneShotPropertyWrite(chooser, dashboard, target, targetTitle, client, attachmentId);
                     WaitForMcpRateLimitRefill();
+                    var grantedHandle = VerifySessionPropertyWrite(chooser, dashboard, target, targetTitle, client,
+                        otherClient, attachmentId);
+                    WaitForMcpRateLimitRefill();
+                    activeAttachmentId = VerifySessionGrantTargetReplacement(chooser, dashboard, selected, selectedTitle,
+                        client, attachmentId, grantedHandle, expectedCapabilities);
+                    WaitForMcpRateLimitRefill();
                 }
 
                 clients.SelectedItem = client.ClientId;
                 WaitFor(() => revoke.IsEnabled, "revocation for the paired client with the active Probe");
                 Click(revoke);
-                WaitFor(() => !clients.Items.Contains(client.ClientId) && !ProbePipeExists(attachmentId), "revocation to retire the owned Probe endpoint");
-                Require(!target.HasExited, "revocation leaves the test-owned target process running");
+                WaitFor(() => !clients.Items.Contains(client.ClientId) && !ProbePipeExists(activeAttachmentId),
+                    "revocation to retire the owned Probe endpoint");
+                Require(!target.HasExited && !selected.HasExited, "revocation leaves the test-owned target processes running");
                 client.SendRevoked();
                 RequireProbeReadError(ReadVisualTree(otherClient, attachmentId, 0, 1), "TARGET_NOT_ATTACHED", null, out _);
                 var retiredInspection = RequireProbeReadError(ReadElementInspection(otherClient, attachmentId, rootHandle),

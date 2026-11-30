@@ -83,6 +83,13 @@ internal sealed class McpClientRegistry
                         return;
                     }
                 }
+                else if (McpWriteControl.TryParseGrantRevoke(line, out commandId, out var grantId))
+                {
+                    if (!attachments.TryRevokeWriteGrant(commandId, grantId))
+                    {
+                        return;
+                    }
+                }
                 else if (this.HandleCommand(line) is { } reply && !output.TryWrite(reply))
                 {
                     return;

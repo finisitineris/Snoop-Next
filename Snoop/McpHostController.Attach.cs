@@ -79,6 +79,7 @@ internal sealed partial class McpHostController
             this.approvedAttach = null;
             this.activeAttach = approved;
             this.SetPendingWrite(null);
+            this.SetActiveWriteGrant(null);
             this.AttachmentReady?.Invoke(approved.Target);
         }
     }
