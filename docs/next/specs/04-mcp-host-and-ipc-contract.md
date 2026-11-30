@@ -13,7 +13,7 @@
 
 当前 Host 使用锁定的 `ModelContextProtocol.AspNetCore 2.4.0`，覆盖 2026-07-28 的无状态
 `server/discover`、只读 `list_processes`、经用户批准的 `request_attach`，以及附加后的只读 `get_visual_tree` 和
-`inspect_element`、`get_properties`。Host 每次启动默认为只读。用户可在 Launcher 面板开启“允许请求写入”，将合规的 `set_property` 请求交给本地审查。
+`inspect_element`、`get_properties`。Host 每次启动默认为只读。用户可在 Launcher 面板开启“允许请求写入”，将合规的 `set_property` 和 `invoke_element` 请求交给本地审查。
 面板默认停止并预览
 `http://127.0.0.1:39001/mcp`。用户手动启动时可以更改端口。
 Windows 安装包和便携包包含 x86、x64、ARM64 Host，启用 MCP 需要对应架构的 ASP.NET Core Runtime 10。
@@ -76,7 +76,7 @@ MCP 会话字段与客户端自报元数据不参与授权。面板同时记录�
 | `get_binding_diagnostics` | Read | `attachmentId`, `elementHandle?`, `limit?` | Binding 错误和来源 | 同步到 UI 诊断中心 |
 | `capture_element` | ReadSensitive | `attachmentId`, `elementHandle?`, `maxWidth?` | image metadata + image content | 截图可能含敏感内容；单独开关与频率限制 |
 | `set_property` | Write | `attachmentId`, `elementHandle`, `property`, `value`, `mode`, `requestId` | 改前/后值、值源、绑定保留和撤销能力 | 默认只读。符合条件的按钮文本可由用户选择仅本次允许或本次会话允许 |
-| `invoke_element` | Write | `attachmentId`, `elementHandle`, `action`, `requestId` | 操作结果 | UI Automation 允许动作白名单；方法调用等高风险另开能力 |
+| `invoke_element` | Write | `attachmentId`, `elementHandle`, `action`, `requestId` | 滚动请求派发结果 | 仅支持 `scroll_into_view`，每个新请求需要单次本地审批 |
 | `detach_target` | WriteControl | `attachmentId`, `requestId` | 断开状态 | 用户可撤销，AI 控制操作需单独许可 |
 
 工具参数和能力见上表。`screenshot`、`get_events`、`get_triggers`、`get_resources` 视 P4 工程能力扩展。
@@ -102,7 +102,7 @@ PID、启动时间、已认证客户端 ID 和 Host 生成的关联 ID。可执�
 撤销该客户端、停止服务、关闭检查器或目标退出都会关闭会话，检查器可在服务停止后继续供用户手动使用。
 
 每个启动器同一时间处理一项审批或附加，审批上限 30 秒，后续检查器与 Probe 启动上限 20 秒。
-待处理的附加与属性写入共用一个审批名额。并发的有效请求收到 `CONSENT_BUSY`，原请求保持有效。
+待处理的附加、属性写入和元素操作共用一个审批名额。并发的有效请求收到 `CONSENT_BUSY`，原请求保持有效。
 拒绝和关闭审批窗口都返回 `PERMISSION_DENIED`。客户端取消、凭据撤销、Host 停止和超时会撤下待办审批，
 已失效的目标实例返回 `TARGET_EXITED`。启动器不可见或最小化时不会弹出审批窗口。
 审计记录操作、结果、已认证客户端和 Host 生成的关联 ID。
@@ -156,6 +156,7 @@ MCP Tool Result 使用 SDK 与对应规范要求的外层消息；工具的 `str
 - [元素摘要请求 Schema](contracts/ipc-inspect-element.schema.json) 使用相同版本、关联字段和截止时间。它的 `payload` 仅含 `elementHandle`，字符与树根句柄相同，长度限于 1–128。
 - [属性读取请求 Schema](contracts/ipc-get-properties.schema.json) 使用相同版本、关联字段和截止时间。`payload` 包含 `elementHandle` 及可选的 `filter`、`pageSize`，范围与工具参数一致。
 - 按钮文本写入使用同一关联 ID 的 `prepare_button_content` 和 `set_button_content`。准备操作只读取已批准元素的本地字符串，申请执行时还要发送审批展示的 `expectedBefore`。Probe 仅消费一次仍有效的匹配快照。
+- 元素滚动使用同一关联 ID 的 `prepare_element_action` 和 `invoke_element`，载荷只包含 `elementHandle` 与固定的 `action` 值 `scroll_into_view`。准备阶段检查范围，执行阶段消费一次匹配的准备记录，并在目标 Dispatcher 上重新核对控件与期限。
 - 请求编解码器限制 UTF-8 JSON 帧为 16 KiB，验证日期和时间是否真实存在，并根据接收方的 UTC 时钟和当前 `attachmentId` 校验截止时间与目标范围。只读 Probe 通过已认证的命名管道接收该帧，并在目标 Dispatcher 上读取真实 WPF 视觉树。
 - 树读取可根据运行环境采用低于 Schema 上限的分页和深度预算。视觉树响应限制为 2 MiB，失败响应只携带关联字段和预定义错误码。截图另走有界的分块或二进制传输。
 - IPC 线程不能直接触碰 WPF `DependencyObject`，须 marshal 到对应目标 `Dispatcher`。目标死锁/挂起时返回超时；禁止无限同步阻塞。
@@ -186,7 +187,7 @@ RevalidateAndExecute
 ```
 
 - **单次授权绑定完整请求**：客户端、目标 attachment、具体对象、属性/动作、参数摘要/Hash。用户点击 AllowOnce 后输入改变 → 原授权不得重用于新参数。
-- **会话授权边界**：同一已配对客户端、本次附加的窗口与进程实例、同一按钮的 `Content`。只允许符合 `preserve_binding` 的本地字符串写入。Host 同时保留一份授权，从首笔成功写入起有效十分钟，后续写入不会延长有效期。启动器显示授权范围和到期时间，可单独撤销并保留客户端配对。目标或附加会话失效、客户端撤销或重新配对、进入只读模式、Host 停止时均清除授权。清除授权会阻止新的免审批写入，并取消依赖该许可的在途请求。清除前已发到 Probe 的修改仍可能完成。
+- **会话授权边界**　授权匹配已配对客户端、本次附加的窗口与进程实例、`set_property` 工具和同一按钮的 `Content`，仅允许符合 `preserve_binding` 的本地字符串写入。`invoke_element` 的新请求始终需要独立的单次审批。Host 同时保留一份授权，从首笔成功写入起有效十分钟，后续写入不会延长有效期。启动器显示授权范围和到期时间，可单独撤销并保留客户端配对。目标或附加会话失效、客户端撤销或重新配对、进入只读模式、Host 停止时均清除授权。清除授权会阻止新的免审批写入，并取消依赖该许可的在途请求。清除前已发到 Probe 的修改仍可能完成。
 - **并发**：同一目标的一项待确认授权不能被覆盖；重复请求返回 `CONSENT_BUSY`；审批 Modal 必须给出请求 ID。
 - **Replay**：写操作使用 `requestId` + request fingerprint + attachmentId 幂等缓存；同一请求不得执行两次，重试返回已有结果或可辨别未完成状态。
 - **TOCTOU**：提交审批之后到实际写入期间可能退出，须执行前重新确认目标存活/句柄有效；若失败不写新目标、不复用同 PID。
@@ -274,13 +275,23 @@ Probe 只读取允许列表中适用于节点的 WPF 依赖属性。允许的属
 审批消费后，Host 在当前配对与附加会话中保留最多 128 条结果。相同 `requestId` 和参数回放原结果，提交不同参数复用该 ID 返回 `INVALID_VALUE`。
 回放使用新的审计关联 ID。传输中断导致结果无法确认时，回放保留该结果且不会重发修改。有效授权范围内，使用新 `requestId` 的请求会重新读取原值、校验快照并单独审计，无需再次提示。范围外的请求按常规会话与审批规则处理。
 
+**invoke_element**
+
+```json
+{"attachmentId":"ee0309aa-80d1-4ad1-a1d8-658e4219ef21","elementHandle":"approved-button-handle","action":"scroll_into_view","requestId":"scroll-1"}
+```
+
+Host 先核对已配对客户端和附加范围，再由 Probe 检查目标为已加载、可见且启用的原生 WPF Button，并位于该附加范围内的 ScrollViewer 中。Launcher 在本地审批窗口显示客户端、目标实例、元素和滚动动作。
+单次批准后，Probe 派发 WPF 的滚动请求。成功响应的 `data` 为 `{"action":"scroll_into_view","dispatched":true}`，表示已调用 WPF 滚动 API，最终位置由应用布局决定。此操作无撤销记录。
+重放同一调用 ID 和参数返回已记录结果。跨工具复用调用 ID 返回 `INVALID_VALUE`。审计记录固定的操作、结果、客户端 ID 和关联 ID。
+
 ## 8. 生产级测试要求
 
 | ID | 场景 | 预期 |
 |---|---|---|
 | SEC-01 | 外部网页发起跨 Origin 请求 | 403 或策略拒绝 |
 | SEC-02 | 未认证/离线客户端请求任何工具 | 拒绝 + 审计，不显示批准弹窗 |
-| SEC-03 | 默认只读 `set_property` | 被拒、原值不变 |
+| SEC-03 | 默认只读 `set_property` 和 `invoke_element` | 被拒，原值和滚动位置保持不变 |
 | SEC-04 | 同一个待审批请求期间重复写/请求附加 | 返回 CONSENT_BUSY，不能覆盖已有弹窗 |
 | SEC-05 | 仅本次授权修改后，再重复相同写入请求 | 无新许可的独立操作再次需要授权；相同 requestId 幂等返回，不重复执行 |
 | SEC-06 | 会话授权更换 clientId、attachmentId 或 tool | 拒绝；新目标不得复用旧授权 |

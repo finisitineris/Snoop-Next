@@ -136,7 +136,7 @@
   <data name="Mcp.Attach.Deny" xml:space="preserve"><value>拒绝</value></data>
   <data name="Mcp.Attach.Approve" xml:space="preserve"><value>批准并附加</value></data>
   <data name="Mcp.Write.AllowRequests" xml:space="preserve"><value>允许请求写入</value></data>
-  <data name="Mcp.Write.ModeTooltip" xml:space="preserve"><value>已配对的客户端可以提交属性修改请求供审查。</value></data>
+  <data name="Mcp.Write.ModeTooltip" xml:space="preserve"><value>已配对的客户端可以提交属性修改或受支持的操作供审查。</value></data>
   <data name="Mcp.Write.Updating" xml:space="preserve"><value>正在更新写入请求策略…</value></data>
   <data name="Mcp.Write.Title" xml:space="preserve"><value>MCP 属性写入请求</value></data>
   <data name="Mcp.Write.Prompt" xml:space="preserve"><value>已配对的 MCP 客户端请求修改属性。</value></data>
@@ -158,6 +158,11 @@
   <data name="Mcp.Write.RevokeGrantTooltip" xml:space="preserve"><value>撤销本次会话的写入授权，同时保留客户端配对。</value></data>
   <data name="Mcp.Write.GrantRevoked" xml:space="preserve"><value>已撤销会话写入授权。</value></data>
   <data name="Mcp.Write.Mode" xml:space="preserve"><value>请求模式</value></data>
+  <data name="Mcp.Invoke.Title" xml:space="preserve"><value>MCP 元素操作请求</value></data>
+  <data name="Mcp.Invoke.Prompt" xml:space="preserve"><value>已配对的 MCP 客户端请求将此按钮滚动到可见区域。</value></data>
+  <data name="Mcp.Invoke.Action" xml:space="preserve"><value>请求的操作</value></data>
+  <data name="Mcp.Invoke.ScrollIntoView" xml:space="preserve"><value>滚动到可见区域</value></data>
+  <data name="Mcp.Invoke.OnceHint" xml:space="preserve"><value>仅本次允许会向附加的应用发送滚动到此按钮的请求。</value></data>
   <data name="Mcp.Audit.Title" xml:space="preserve"><value>最近的 MCP 活动</value></data>
   <data name="Mcp.Audit.Empty" xml:space="preserve"><value>暂无 MCP 活动。</value></data>
   <data name="Mcp.Audit.Request" xml:space="preserve"><value>MCP 请求</value></data>
@@ -167,6 +172,7 @@
   <data name="Mcp.Audit.InspectElement" xml:space="preserve"><value>检查元素</value></data>
   <data name="Mcp.Audit.GetProperties" xml:space="preserve"><value>读取属性</value></data>
   <data name="Mcp.Audit.SetProperty" xml:space="preserve"><value>写入属性</value></data>
+  <data name="Mcp.Audit.InvokeElement" xml:space="preserve"><value>滚动到可见区域</value></data>
   <data name="Mcp.Audit.Succeeded" xml:space="preserve"><value>成功</value></data>
   <data name="Mcp.Audit.Denied" xml:space="preserve"><value>已拒绝</value></data>
   <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>参数无效</value></data>

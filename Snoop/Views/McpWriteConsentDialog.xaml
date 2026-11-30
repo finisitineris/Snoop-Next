@@ -13,7 +13,7 @@
                          PreviewKeyDown="HandlePreviewKeyDown">
     <Border Padding="20" Background="{DynamicResource SnoopNext.Brush.Background}">
         <StackPanel KeyboardNavigation.TabNavigation="Cycle">
-            <TextBlock FontWeight="SemiBold" TextWrapping="Wrap" Text="{local:Loc Mcp.Write.Prompt}" />
+            <TextBlock x:Name="McpWritePrompt" FontWeight="SemiBold" TextWrapping="Wrap" Text="{local:Loc Mcp.Write.Prompt}" />
             <Border Margin="0,12" Padding="12" CornerRadius="4"
                     Background="{DynamicResource SnoopNext.Brush.Panel}"
                     BorderBrush="{DynamicResource SnoopNext.Brush.Border}" BorderThickness="1">
@@ -59,6 +59,12 @@
                                    Text="{local:Loc Mcp.Write.Property}" />
                         <TextBlock x:Name="McpWriteProperty" Grid.Row="4" Grid.Column="1" Margin="0,0,0,5" TextWrapping="Wrap"
                                    AutomationProperties.LabeledBy="{Binding ElementName=McpWritePropertyLabel}" />
+                        <TextBlock x:Name="McpWriteActionLabel" Grid.Row="4" Margin="0,0,12,5" Visibility="Collapsed"
+                                   Text="{local:Loc Mcp.Invoke.Action}" />
+                        <TextBlock x:Name="McpWriteAction" Grid.Row="4" Grid.Column="1" Margin="0,0,0,5" Visibility="Collapsed" TextWrapping="Wrap"
+                                   Text="{local:Loc Mcp.Invoke.ScrollIntoView}"
+                                   AutomationProperties.AutomationId="McpWriteAction"
+                                   AutomationProperties.LabeledBy="{Binding ElementName=McpWriteActionLabel}" />
                         <TextBlock x:Name="McpWriteValueTypeLabel" Grid.Row="5" Margin="0,0,12,5"
                                    Text="{local:Loc Mcp.Write.ValueType}" />
                         <TextBlock x:Name="McpWriteValueType" Grid.Row="5" Grid.Column="1" Margin="0,0,0,5" TextWrapping="Wrap"

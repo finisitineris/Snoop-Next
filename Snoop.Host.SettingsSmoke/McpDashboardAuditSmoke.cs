@@ -157,6 +157,9 @@ internal static partial class McpDashboardSmoke
         public string SendSetProperty(string arguments)
             => this.Send(arguments, this.authorization, HttpStatusCode.OK, "set_property");
 
+        public string SendInvokeElement(string arguments)
+            => this.Send(arguments, this.authorization, HttpStatusCode.OK, "invoke_element");
+
         public string SendUnauthenticatedCall(string tool, string arguments, bool revoked)
             => this.Send(arguments, revoked ? this.authorization : this.deniedAuthorization, HttpStatusCode.Unauthorized, tool);
 
@@ -187,7 +190,7 @@ internal static partial class McpDashboardSmoke
             request.ContentType = "application/json";
             request.Proxy = null;
             request.KeepAlive = false;
-            request.Timeout = tool is "request_attach" or "set_property" ? 30000 : 10000;
+            request.Timeout = tool is "request_attach" or "set_property" or "invoke_element" ? 30000 : 10000;
             request.ReadWriteTimeout = 10000;
             request.Headers.Add("Authorization", auth);
             request.Headers.Add("MCP-Protocol-Version", Protocol);

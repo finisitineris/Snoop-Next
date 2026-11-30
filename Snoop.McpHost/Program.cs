@@ -151,6 +151,7 @@ internal static class Program
         var requestAttach = new RequestAttachTool(consent, clients, audit);
         var probeTools = new McpProbeReadTools(consent, audit);
         var setProperty = new SetPropertyTool(consent, audit);
+        var invokeElement = new InvokeElementTool(consent, audit);
         mcp.WithListToolsHandler((_, _) => ValueTask.FromResult(new ListToolsResult
             {
                 Tools = new[]
@@ -161,12 +162,14 @@ internal static class Program
                     McpProbeReadTools.InspectElement,
                     McpProbeReadTools.GetProperties,
                     SetPropertyTool.Definition,
+                    InvokeElementTool.Definition,
                 },
             }))
             .WithCallToolHandler((context, cancellationToken) => context.Params?.Name switch
             {
                 RequestAttachTool.Name => requestAttach.CallAsync(context, cancellationToken),
                 SetPropertyTool.Name => setProperty.CallAsync(context, cancellationToken),
+                InvokeElementTool.Name => invokeElement.CallAsync(context, cancellationToken),
                 McpProbeReadTools.VisualTreeName or McpProbeReadTools.InspectElementName or McpProbeReadTools.GetPropertiesName
                     => probeTools.CallAsync(context, cancellationToken),
                 _ => listProcesses.CallAsync(context, cancellationToken),

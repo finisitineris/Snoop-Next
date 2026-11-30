@@ -99,7 +99,7 @@ jobs:
             $fixtureTarget = Join-Path $portableSmoke "fixtures/$framework"
             New-Item -ItemType Directory -Path $fixtureTarget -Force | Out-Null
             Get-ChildItem -LiteralPath $fixtureSource -File | Copy-Item -Destination $fixtureTarget
-            foreach ($scenario in @('--launcher-packaged-smoke', '--mcp-probe-attach-smoke')) {
+            foreach ($scenario in @('--launcher-packaged-smoke', '--mcp-probe-attach-smoke', '--mcp-scroll-action-smoke')) {
               Write-Host "Running $scenario on $framework"
               $logName = "$($scenario.TrimStart('-'))-$framework"
               $stdout = Join-Path $env:RUNNER_TEMP "$logName.stdout.log"

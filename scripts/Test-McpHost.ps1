@@ -138,7 +138,8 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords, [int]$ExpectedR
         while ($null -ne ($line = $reader.ReadLine())) {
             $fields = $line -csplit '\t'
             if ($fields.Count -ne 6 -or $fields[0] -cne 'AUDIT2' -or
-                $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement', 'GetProperties', 'SetProperty') -or
+                $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement', 'GetProperties',
+                    'SetProperty', 'InvokeElement') -or
                 $fields[3] -cnotin @('Succeeded', 'Denied', 'InvalidValue', 'StaleCursor', 'RateLimited', 'InspectorError', 'Cancelled',
                     'Approved', 'ConsentBusy', 'TargetExited', 'TimedOut', 'TargetNotAttached', 'StaleHandle', 'TargetChanged') -or
                 $fields[4] -cnotmatch '\A[0-9a-f]{32}\z' -or $fields[5] -cnotmatch '\A(?:[0-9a-f]{32}|-)\z') {
@@ -491,7 +492,7 @@ function Test-PropertyRead([hashtable]$Headers, [string]$ClientId, [hashtable]$E
     }
 }
 
-function Test-ReadOnlyPropertyWrite($Instance, [string]$ClientId, [string]$Token) {
+function Test-WritePolicy($Instance, [string]$ClientId, [string]$Token) {
     $call = @{ RpcMethod = 'tools/call'; ToolName = 'set_property' }
     $headers = @{ Authorization = "Bearer $Token" }
     $arguments = @{
@@ -504,6 +505,14 @@ function Test-ReadOnlyPropertyWrite($Instance, [string]$ClientId, [string]$Token
     }
     $privateValues = @($Token, $arguments.attachmentId, $arguments.elementHandle, $arguments.property,
         $arguments.value.value, $arguments.requestId)
+    $invokeCall = @{ RpcMethod = 'tools/call'; ToolName = 'invoke_element' }
+    $invokeArguments = @{
+        attachmentId = $arguments.attachmentId
+        elementHandle = $arguments.elementHandle
+        action = 'scroll_into_view'
+        requestId = [Guid]::NewGuid().ToString('N')
+    }
+    $privateValues += $invokeArguments.requestId
     Invoke-McpRequest 'Unauthenticated property write' 401 @call -ToolArguments $arguments
 
     $overwrite = $arguments.Clone()
@@ -531,6 +540,9 @@ function Test-ReadOnlyPropertyWrite($Instance, [string]$ClientId, [string]$Token
         }
         $expectedAudit.Add($denialId, @('Denied', $ClientId, 'SetProperty'))
     }
+    $reply = Invoke-McpRequest 'Read-only scroll action' 200 @invokeCall -Headers $headers -ToolArguments $invokeArguments
+    $denialId = Assert-ToolError $reply 'Read-only scroll action' 'PERMISSION_DENIED'
+    $expectedAudit.Add($denialId, @('Denied', $ClientId, 'InvokeElement'))
 
     $modeId = [Guid]::NewGuid().ToString('N')
     Assert-McpClientCommand $Instance "WRITE_MODE1`t$modeId`t1" $modeId 'WriteRequestsAllowed'
@@ -546,6 +558,20 @@ function Test-ReadOnlyPropertyWrite($Instance, [string]$ClientId, [string]$Token
         $reply = Invoke-McpRequest $case.Scenario 200 @call -Headers $headers -ToolArguments $case.Arguments
         $reviewId = Assert-ToolError $reply $case.Scenario $case.Code
         $expectedAudit.Add($reviewId, @($case.Outcome, $ClientId, 'SetProperty'))
+    }
+    $badAction = $invokeArguments.Clone()
+    $badAction.action = 'arbitrary_action'
+    $extraArgument = $invokeArguments.Clone()
+    $extraArgument.processId = 1
+    $invokeCases = @(
+        @{ Scenario = 'Scroll action without an owned attachment'; Arguments = $invokeArguments; Code = 'TARGET_NOT_ATTACHED'; Outcome = 'TargetNotAttached' }
+        @{ Scenario = 'Action outside the scroll allowlist'; Arguments = $badAction; Code = 'INVALID_VALUE'; Outcome = 'InvalidValue' }
+        @{ Scenario = 'Scroll action with extra argument'; Arguments = $extraArgument; Code = 'INVALID_VALUE'; Outcome = 'InvalidValue' }
+    )
+    foreach ($case in $invokeCases) {
+        $reply = Invoke-McpRequest $case.Scenario 200 @invokeCall -Headers $headers -ToolArguments $case.Arguments
+        $reviewId = Assert-ToolError $reply $case.Scenario $case.Code
+        $expectedAudit.Add($reviewId, @($case.Outcome, $ClientId, 'InvokeElement'))
     }
 
     $modeId = [Guid]::NewGuid().ToString('N')
@@ -820,10 +846,11 @@ try {
     $inspectTool = @($tools | Where-Object { $_['name'] -ceq 'inspect_element' })
     $propertyTool = @($tools | Where-Object { $_['name'] -ceq 'get_properties' })
     $setPropertyTool = @($tools | Where-Object { $_['name'] -ceq 'set_property' })
-    if ($toolList['id'] -ne 1 -or $tools.Count -ne 6 -or $listTool.Count -ne 1 -or
+    $invokeTool = @($tools | Where-Object { $_['name'] -ceq 'invoke_element' })
+    if ($toolList['id'] -ne 1 -or $tools.Count -ne 7 -or $listTool.Count -ne 1 -or
         $attachTool.Count -ne 1 -or $treeTool.Count -ne 1 -or $inspectTool.Count -ne 1 -or
-        $propertyTool.Count -ne 1 -or $setPropertyTool.Count -ne 1) {
-        throw 'The MCP Host must register list_processes, request_attach, get_visual_tree, inspect_element, get_properties and set_property.'
+        $propertyTool.Count -ne 1 -or $setPropertyTool.Count -ne 1 -or $invokeTool.Count -ne 1) {
+        throw 'The MCP Host must register the discovery, attachment, inspection, property write and element action tools.'
     }
     $tool = $listTool[0]
     $annotations = $tool['annotations']
@@ -909,7 +936,19 @@ try {
         @($setFields | Where-Object { $setInput['required'] -cnotcontains $_ }).Count -ne 0) {
         throw 'The property write tool did not advertise the expected annotations and required input.'
     }
-    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes the inspection and property tool catalog'
+    $invokeAnnotations = $invokeTool[0]['annotations']
+    $invokeInput = $invokeTool[0]['inputSchema']
+    $invokeFields = @('attachmentId', 'elementHandle', 'action', 'requestId')
+    $invokeActions = @($invokeInput['properties']['action']['enum'])
+    Assert-ObjectFields $invokeInput['properties'] $invokeFields 'The element action tool input schema'
+    if ($invokeAnnotations['readOnlyHint'] -ne $false -or $invokeAnnotations['openWorldHint'] -ne $false -or
+        $invokeInput['type'] -cne 'object' -or $invokeInput['additionalProperties'] -ne $false -or
+        @($invokeInput['required']).Count -ne $invokeFields.Count -or
+        @($invokeFields | Where-Object { $invokeInput['required'] -cnotcontains $_ }).Count -ne 0 -or
+        $invokeActions.Count -ne 1 -or $invokeActions[0] -cne 'scroll_into_view') {
+        throw 'The element action tool did not advertise a single bounded scroll action.'
+    }
+    Write-Host 'PASS MCP Host speaks MCP 2026-07-28 and exposes its discovery, inspection, property write and scroll tool catalog'
 
     $successId = ''
     $invalidId = ''
@@ -1093,8 +1132,8 @@ try {
     $instance = Start-McpHost $port 'CONTROL1'
     Assert-StartupStatus $instance 'READY'
     Assert-McpClientCommand $instance "ADD1`t$clientId`t$token" $clientId 'Added'
-    Test-ReadOnlyPropertyWrite $instance $clientId $token
-    Write-Host 'PASS set_property enforces read-only mode, validates requests for review, and records correlated redacted audit'
+    Test-WritePolicy $instance $clientId $token
+    Write-Host 'PASS set_property and invoke_element enforce read-only mode, validate requests for review, and record correlated redacted audit'
 } finally {
     if ($null -ne $secondFixture) { Remove-SmokeProcess $secondFixture }
     if ($null -ne $firstFixture) { Remove-SmokeProcess $firstFixture }

@@ -15,6 +15,7 @@ internal enum McpWriteDecision
 
 internal static class McpWriteControl
 {
+    public const string ScrollIntoViewAction = "scroll_into_view";
     public const int GrantLifetimeMinutes = 10;
     public const int MaximumTokenLength = 128;
     public const int MaximumStringValueLength = 256;

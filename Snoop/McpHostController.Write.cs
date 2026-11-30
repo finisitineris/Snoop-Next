@@ -107,7 +107,9 @@ internal sealed partial class McpHostController
     {
         this.dispatcher.VerifyAccess();
         if (!ReferenceEquals(this.PendingWrite, request) || this.host is not { } current
-            || this.State != McpHostState.Running || !this.clients.Contains(request.ClientId))
+            || this.State != McpHostState.Running || !this.clients.Contains(request.ClientId)
+            || (decision == McpWriteDecision.ApprovedOnce && !request.CanApproveOnce)
+            || (decision == McpWriteDecision.ApprovedSession && !request.CanApproveSession))
         {
             return Task.FromResult(false);
         }

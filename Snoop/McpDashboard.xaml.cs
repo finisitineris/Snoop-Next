@@ -211,6 +211,7 @@ internal partial class McpDashboard
                 McpAuditAction.InspectElement => "Mcp.Audit.InspectElement",
                 McpAuditAction.GetProperties => "Mcp.Audit.GetProperties",
                 McpAuditAction.SetProperty => "Mcp.Audit.SetProperty",
+                McpAuditAction.InvokeElement => "Mcp.Audit.InvokeElement",
                 _ => "Mcp.Audit.Request",
             }];
             var outcome = text[entry.Outcome switch

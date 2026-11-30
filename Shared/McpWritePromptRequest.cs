@@ -7,6 +7,8 @@ using System.Text;
 internal sealed class McpWritePromptRequest
 {
     private const string PromptPrefix = "WRITE_PROMPT1";
+    private const string InvokePromptPrefix = "INVOKE_PROMPT1";
+    private const string ButtonType = "System.Windows.Controls.Button";
     private const int MaximumLabelLength = 256;
     private static readonly long MaximumFileTime = DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc).ToFileTimeUtc();
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -14,6 +16,17 @@ internal sealed class McpWritePromptRequest
     public McpWritePromptRequest(Guid requestId, Guid clientId, Guid attachmentId, int processId, long processCreationTime,
         string elementHandle, string elementType, string? elementName, string property, string valueType, string valuePreview, string mode,
         string? beforePreview = null)
+        : this(requestId, clientId, attachmentId, processId, processCreationTime, elementHandle, elementType, elementName, isScrollIntoView: false)
+    {
+        this.Property = property;
+        this.ValueType = valueType;
+        this.ValuePreview = valuePreview;
+        this.Mode = mode;
+        this.BeforePreview = beforePreview;
+    }
+
+    private McpWritePromptRequest(Guid requestId, Guid clientId, Guid attachmentId, int processId, long processCreationTime,
+        string elementHandle, string elementType, string? elementName, bool isScrollIntoView)
     {
         this.RequestId = requestId;
         this.ClientId = clientId;
@@ -23,11 +36,7 @@ internal sealed class McpWritePromptRequest
         this.ElementHandle = elementHandle;
         this.ElementType = elementType;
         this.ElementName = elementName;
-        this.Property = property;
-        this.ValueType = valueType;
-        this.ValuePreview = valuePreview;
-        this.Mode = mode;
-        this.BeforePreview = beforePreview;
+        this.IsScrollIntoView = isScrollIntoView;
     }
 
     public Guid RequestId { get; }
@@ -46,35 +55,58 @@ internal sealed class McpWritePromptRequest
 
     public string? ElementName { get; }
 
-    public string Property { get; }
+    public bool IsScrollIntoView { get; }
 
-    public string ValueType { get; }
+    public bool CanApproveOnce => this.IsScrollIntoView || this.CanApproveSession;
 
-    public string ValuePreview { get; }
+    public bool CanApproveSession => !this.IsScrollIntoView && this.BeforePreview is not null;
 
-    public string Mode { get; }
+    public string Property { get; } = string.Empty;
+
+    public string ValueType { get; } = string.Empty;
+
+    public string ValuePreview { get; } = string.Empty;
+
+    public string Mode { get; } = string.Empty;
 
     public string? BeforePreview { get; }
 
+    public static McpWritePromptRequest CreateScrollIntoView(Guid requestId, Guid clientId, Guid attachmentId, int processId,
+        long processCreationTime, string elementHandle, string elementType, string? elementName)
+        => new(requestId, clientId, attachmentId, processId, processCreationTime, elementHandle, elementType, elementName,
+            isScrollIntoView: true);
+
     public string ToWireLine()
     {
-        var line = string.Join("\t", PromptPrefix, this.RequestId.ToString("N"), this.ClientId.ToString("N"),
+        var prefix = this.IsScrollIntoView ? InvokePromptPrefix : PromptPrefix;
+        var element = string.Join("\t", prefix, this.RequestId.ToString("N"), this.ClientId.ToString("N"),
             this.AttachmentId.ToString("N"), this.ProcessId.ToString(CultureInfo.InvariantCulture),
             this.ProcessCreationTime.ToString(CultureInfo.InvariantCulture), this.ElementHandle,
-            Pack(this.ElementType), Pack(this.ElementName ?? string.Empty), this.Property, this.ValueType,
-            Pack(this.ValuePreview), this.Mode);
+            Pack(this.ElementType), Pack(this.ElementName ?? string.Empty));
+        if (this.IsScrollIntoView)
+        {
+            return element + "\t" + McpWriteControl.ScrollIntoViewAction;
+        }
+
+        var line = string.Join("\t", element, this.Property, this.ValueType, Pack(this.ValuePreview), this.Mode);
         return this.BeforePreview is { } before ? line + "\t" + Pack(before) : line;
     }
 
     public static McpWritePromptRequest? Parse(string line)
     {
-        if (line.Length > 12 * 1024 || !line.StartsWith(PromptPrefix + "\t", StringComparison.Ordinal))
+        if (line.Length > 12 * 1024)
+        {
+            return null;
+        }
+
+        var invoke = line.StartsWith(InvokePromptPrefix + "\t", StringComparison.Ordinal);
+        if (!invoke && !line.StartsWith(PromptPrefix + "\t", StringComparison.Ordinal))
         {
             return null;
         }
 
         var fields = line.Split('\t');
-        if (fields.Length is not (13 or 14)
+        if ((invoke ? fields.Length != 10 : fields.Length is not (13 or 14))
             || !McpHostControl.TryParseId(fields[1], out var requestId)
             || !McpHostControl.TryParseId(fields[2], out var clientId)
             || !McpHostControl.TryParseId(fields[3], out var attachmentId)
@@ -84,8 +116,20 @@ internal sealed class McpWritePromptRequest
             || created <= 0 || created > MaximumFileTime || fields[5] != created.ToString(CultureInfo.InvariantCulture)
             || !McpWriteControl.IsToken(fields[6])
             || !TryUnpack(fields[7], MaximumLabelLength, out var elementType) || elementType.Length == 0
-            || !TryUnpack(fields[8], MaximumLabelLength, out var elementName)
-            || !McpWriteControl.IsToken(fields[9], allowDot: true)
+            || !TryUnpack(fields[8], MaximumLabelLength, out var elementName))
+        {
+            return null;
+        }
+
+        var name = elementName.Length == 0 ? null : elementName;
+        if (invoke)
+        {
+            return fields[9] == McpWriteControl.ScrollIntoViewAction && elementType == ButtonType
+                ? CreateScrollIntoView(requestId, clientId, attachmentId, pid, created, fields[6], elementType, name)
+                : null;
+        }
+
+        if (!McpWriteControl.IsToken(fields[9], allowDot: true)
             || !McpWriteControl.IsValueType(fields[10])
             || !TryUnpack(fields[11], McpWriteControl.MaximumValuePreviewLength, out var valuePreview) || valuePreview.Length == 0
             || !McpWriteControl.IsWriteMode(fields[12]))
@@ -95,7 +139,7 @@ internal sealed class McpWritePromptRequest
 
         var beforePreview = string.Empty;
         if (fields.Length == 14
-            && (elementType != "System.Windows.Controls.Button" || fields[9] != "Content"
+            && (elementType != ButtonType || fields[9] != "Content"
                 || fields[10] != "string" || fields[12] != "preserve_binding"
                 || !TryUnpack(fields[13], McpWriteControl.MaximumValuePreviewLength, out beforePreview) || beforePreview.Length == 0))
         {
@@ -103,7 +147,7 @@ internal sealed class McpWritePromptRequest
         }
 
         return new McpWritePromptRequest(requestId, clientId, attachmentId, pid, created, fields[6],
-            elementType, elementName.Length == 0 ? null : elementName, fields[9], fields[10], valuePreview, fields[12],
+            elementType, name, fields[9], fields[10], valuePreview, fields[12],
             beforePreview.Length > 0 ? beforePreview : null);
     }
 
