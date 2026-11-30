@@ -23,11 +23,19 @@ public class ProcessInfo
     }
 
     public ProcessInfo(Process process)
+        : this(process, null)
+    {
+    }
+
+    internal ProcessInfo(Process process, long? targetCreationTime)
     {
         this.Process = process;
+        this.TargetCreationTime = targetCreationTime;
     }
 
     public Process Process { get; }
+
+    internal long? TargetCreationTime { get; }
 
     public bool IsProcessElevated => this.isOwningProcessElevated ??= NativeMethods.IsProcessElevated(this.Process);
 
@@ -110,14 +118,14 @@ public class ProcessInfo
         try
         {
             // Keep the verified process object alive until the helper returns, so its PID cannot be reused.
-            using var verifiedProcess = WindowInfo.OpenVerifiedProcess(targetHwnd, processId, processCreationTime);
+            using var verifiedProcess = NativeMethods.OpenVerifiedWindowProcess(targetHwnd, processId, processCreationTime);
             if (verifiedProcess is null)
             {
                 return TargetUnavailable();
             }
 
             using var process = Process.GetProcessById(processId);
-            new ProcessInfo(process).Launch(targetHwnd, settings);
+            new ProcessInfo(process, processCreationTime).Launch(targetHwnd, settings);
             return new AttachResult();
         }
         catch (Exception ex)

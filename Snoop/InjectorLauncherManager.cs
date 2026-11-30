@@ -13,6 +13,7 @@ using CommandLine;
 using Snoop.Data;
 using Snoop.Infrastructure;
 using Snoop.InjectorLauncher;
+using Snoop.Next.Localization;
 
 /// <summary>
 /// Class responsible for launching a new injector process.
@@ -52,6 +53,7 @@ Snoop requires this component, which is part of the Snoop project, to do it's jo
             {
                 TargetPID = processInfo.Process.Id,
                 TargetHwnd = targetHwnd.ToInt32(),
+                TargetCreationTime = processInfo.TargetCreationTime,
                 Assembly = assembly,
                 ClassName = className,
                 MethodName = methodName,
@@ -85,6 +87,11 @@ Snoop requires this component, which is part of the Snoop project, to do it's jo
             process.WaitForExit();
             var exitCode = process.ExitCode;
             LogHelper.WriteLine($"Injector returned exit code: {exitCode}.");
+            if (exitCode == InjectorLauncherCommandLineOptions.TargetInstanceUnavailableExitCode)
+            {
+                throw new InvalidOperationException(LocalizationManager.Default["Chooser.TargetUnavailable"]);
+            }
+
             if (exitCode != 0)
             {
                 throw new InvalidOperationException($"The Snoop injector launcher exited with code {exitCode}.");

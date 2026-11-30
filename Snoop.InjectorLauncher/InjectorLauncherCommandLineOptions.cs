@@ -6,11 +6,16 @@ using JetBrains.Annotations;
 [PublicAPI]
 public class InjectorLauncherCommandLineOptions
 {
+    internal const int TargetInstanceUnavailableExitCode = 2;
+
     [Option('t', "targetPID", Required = true, HelpText = "The target process id.")]
     public int TargetPID { get; set; }
 
     [Option('h', "targetHwnd", HelpText = "The target window handle.")]
     public int TargetHwnd { get; set; }
+
+    [Option("targetCreationTime", HelpText = "The expected process creation FILETIME.")]
+    public long? TargetCreationTime { get; set; }
 
     [Option('a', "assembly", Required = true)]
     public string Assembly { get; set; } = string.Empty;

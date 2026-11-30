@@ -36,14 +36,20 @@ internal static class LauncherAttachFailureSmoke
     {
         var target = Array.IndexOf(args, "--targetPID");
         var settings = Array.IndexOf(args, "--settingsFile");
+        var creationTime = Array.IndexOf(args, "--targetCreationTime");
         if (target < 0 || settings < 0 || target + 1 >= args.Length || settings + 1 >= args.Length
-            || !File.Exists(args[settings + 1]))
+            || creationTime == args.Length - 1 || !File.Exists(args[settings + 1]))
         {
             return 125;
         }
 
         var directory = AppDomain.CurrentDomain.BaseDirectory;
-        File.AppendAllLines(Path.Combine(directory, ObservationFile), new[] { args[target + 1], args[settings + 1] });
+        File.AppendAllLines(Path.Combine(directory, ObservationFile), new[]
+        {
+            args[target + 1],
+            args[settings + 1],
+            creationTime < 0 ? string.Empty : args[creationTime + 1]
+        });
         WorkbenchReturnToPickerSmoke.CopyRequestedSettings(directory, args[settings + 1]);
         var gate = Path.Combine(directory, HoldFile);
         var wait = Stopwatch.StartNew();
@@ -109,24 +115,24 @@ internal static class LauncherAttachFailureSmoke
             var target = new ProcessInfo(self);
             SetHelperExitCode(HelperFailureExitCode);
             var failed = target.Snoop(IntPtr.Zero);
-            VerifyAttempt(self.Id);
+            VerifyAttempt(self.Id, expectCreationTime: false);
             Require(!failed.Success && failed.AttachException is not null,
                 "Attach must report failure when the helper process returns a nonzero exit code.");
 
             SetHelperExitCode(0);
             var succeeded = target.Snoop(IntPtr.Zero);
-            VerifyAttempt(self.Id);
+            VerifyAttempt(self.Id, expectCreationTime: false);
             Require(succeeded.Success, "A later attempt must succeed when the helper returns zero.");
 
             var pid = self.Id.ToString(CultureInfo.InvariantCulture);
             SetHelperExitCode(HelperFailureExitCode);
             Require(Snoop.Program.Main(new[] { "inspect", "--targetPID", pid }) == 1,
                 "The Inspect CLI must report a nonzero exit status after helper failure.");
-            VerifyAttempt(self.Id);
+            VerifyAttempt(self.Id, expectCreationTime: false);
             SetHelperExitCode(HelperFailureExitCode);
             Require(Snoop.Program.Main(new[] { "magnify", "--targetPID", pid }) == 1,
                 "The Magnify CLI must report a nonzero exit status after helper failure.");
-            VerifyAttempt(self.Id);
+            VerifyAttempt(self.Id, expectCreationTime: false);
 
             Console.WriteLine("PASS: launcher helper exit failures reach the attach result and CLI, with fresh transient settings on retry.");
             VerifyFailureDialog();
@@ -437,12 +443,25 @@ internal static class LauncherAttachFailureSmoke
         return gate;
     }
 
-    private static void VerifyAttempt(int targetProcessId)
+    private static void VerifyAttempt(int targetProcessId) => VerifyAttempt(targetProcessId, expectCreationTime: true);
+
+    private static void VerifyAttempt(int targetProcessId, bool expectCreationTime)
     {
         var observation = File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ObservationFile));
-        Require(observation.Length == 2 && observation[0] == targetProcessId.ToString(CultureInfo.InvariantCulture),
+        Require(observation.Length == 3 && observation[0] == targetProcessId.ToString(CultureInfo.InvariantCulture),
             "The test helper must receive exactly one request for the controlled target PID.");
         Require(!File.Exists(observation[1]), "The launcher must remove transient settings after each helper attempt.");
+
+        if (expectCreationTime)
+        {
+            using var target = Process.GetProcessById(targetProcessId);
+            var expected = target.StartTime.ToFileTimeUtc().ToString(CultureInfo.InvariantCulture);
+            Require(observation[2] == expected, "The GUI attachment must send the verified creation time to the helper.");
+        }
+        else
+        {
+            Require(observation[2].Length == 0, "A direct PID request must omit the optional creation time.");
+        }
     }
 
     private static bool AttemptIsWaiting(int targetProcessId)
@@ -450,7 +469,7 @@ internal static class LauncherAttachFailureSmoke
         try
         {
             var lines = File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ObservationFile));
-            return lines.Length == 2 && lines[0] == targetProcessId.ToString(CultureInfo.InvariantCulture) && File.Exists(lines[1]);
+            return lines.Length == 3 && lines[0] == targetProcessId.ToString(CultureInfo.InvariantCulture) && File.Exists(lines[1]);
         }
         catch (IOException)
         {
