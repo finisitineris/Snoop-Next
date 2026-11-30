@@ -1,6 +1,6 @@
 # Snoop Next — MCP Host / IPC / 权限契约 v1.0
 
-第一阶段已实现独立 Host 和启动器启停。目标读取、IPC、审计和授权边界沿用下列工程契约。
+第一阶段已实现独立 Host 和启动器启停。SN-030 定义 Host 与 Probe 的首个请求契约。目标读取、命名管道传输、审计和授权沿用下列工程契约。
 
 ## 1. Transport 与部署决定
 
@@ -68,7 +68,7 @@ ElementHandle
 | `invoke_element` | Write | `attachmentId`, `elementHandle`, `action`, `requestId` | 操作结果 | UI Automation 允许动作白名单；方法调用等高风险另开能力 |
 | `detach_target` | WriteControl | `attachmentId`, `requestId` | 断开状态 | 用户可撤销，AI 控制操作需单独许可 |
 
-工具 JSON Schema 片段见 `contracts/mcp-tool-catalog.json`。`screenshot`、`get_events`、`get_triggers`、`get_resources` 视 P4 工程能力扩展，而非一开始承诺无限接口。
+工具参数和能力见上表。`screenshot`、`get_events`、`get_triggers`、`get_resources` 视 P4 工程能力扩展。
 
 ## 4. 统一结果与错误模型
 
@@ -109,8 +109,10 @@ MCP Tool Result 使用 SDK 与对应规范要求的外层消息；工具的 `str
 ## 5. 原生 IPC 约束（Named Pipes）
 
 - Named Pipes 只在本机，访问 ACL 限定同一用户 SID + UI/probe 授权用户，Host 与 Probe 需双向证明身份/连接方，防同机冒用。
-- IPC Envelope 见 `contracts/ipc-envelope.schema.json`：`protocolVersion`、`requestId`、`attachmentId`、`operation`、`deadlineUtc`、`payload`；操作超时与拒绝必须释放 Dispatcher work item。
-- 单个逻辑请求不能无限长，树分页限制 250 节点/页、深度最大 6（**初始建议，可配置并实测**），输出总字节不超过协议上限（建议 2MiB 结构化文本）。截图另走有界的分块/二进制传输，避免超大 base64 消息。
+- 初始 [IPC 请求 Schema](contracts/ipc-envelope.schema.json) 定义 `protocolVersion`、`requestId`、`attachmentId`、`operation`、`deadlineUtc`、`payload` 六个必填字段。`protocolVersion` 固定为 `1.0`，`operation` 固定为 `get_visual_tree`。`requestId` 长 1–128，字符限于 ASCII 字母、数字、`_`、`.`、`-`。`attachmentId` 为非零连字符 UUID，`deadlineUtc` 使用以 `Z` 结尾的 UTC 时间，可带 1–7 位小数秒。
+- 树读取 `payload` 必须提供 `depth`（0–6）和 `pageSize`（1–250）。这两个值采用十进制 JSON 整数字面量，不带小数或指数。可省略 `root` 和 `cursor`，也可显式传 `null`。非空值仅使用 ASCII 字母、数字、`_`、`-`，长度分别限制在 1–128 和 1–256。请求和 `payload` 都拒绝未定义字段。
+- 请求编解码器限制 UTF-8 JSON 帧为 16 KiB，验证日期和时间是否真实存在，并根据接收方的 UTC 时钟和当前 `attachmentId` 校验截止时间与目标范围。命名管道传输、身份认证和实际树读取是后续阶段。运行时处理超时或拒绝时必须释放 Dispatcher work item。
+- 树读取可根据运行环境采用低于 Schema 上限的分页和深度预算。响应还需限制输出总字节（初始建议为 2 MiB 结构化文本）。截图另走有界的分块或二进制传输。
 - IPC 线程不能直接触碰 WPF `DependencyObject`，须 marshal 到对应目标 `Dispatcher`。目标死锁/挂起时返回超时；禁止无限同步阻塞。
 - 版本协商：`protocolVersion=1.0`；兼容扩展使用 capabilities；breaking changes 升大版本。旧 Probe 明确返回不支持，不猜测数据字段。
 - 如果 UI 在目标进程中，不能把高权限审批绕过 Host 直接进入 Probe；所有来自外部 AI 的写入要带上经 Host 校验的最小能力授权上下文，Probe 也检查 attachmentId/operation。
