@@ -31,25 +31,7 @@ public static class ElementInspectRequestCodec
             ReadPayload, out request, out errorCode);
 
     public static bool IsInspectOperation(byte[]? frame)
-    {
-        if (frame is null || frame.Length == 0 || frame.Length > IpcRequestCodec.MaxFrameBytes)
-        {
-            return false;
-        }
-
-        try
-        {
-            using var document = BridgeJsonDocument.Parse(frame);
-            var envelope = document.RootElement;
-            return envelope.ValueKind == JsonValueKind.Object
-                   && BridgeWireValidation.TryReadString(envelope, "operation", out var operation)
-                   && operation == Operation;
-        }
-        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
-        {
-            return false;
-        }
-    }
+        => IpcRequestCodec.IsOperation(frame, Operation);
 
     private static ElementInspectRequest? ReadPayload(string requestId, Guid attachmentId, DateTimeOffset deadline, JsonElement payload)
         => BridgeJsonDocument.GetPropertyCount(payload) == 1

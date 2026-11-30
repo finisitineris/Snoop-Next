@@ -48,7 +48,7 @@ internal static class BridgeWireValidation
                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out instant);
     }
 
-    public static bool IsToken(string? value, int maximumLength, bool allowDot = false)
+    public static bool IsToken(string? value, int maximumLength, bool allowDot = false, bool allowDash = true)
     {
         if (value is null || value.Length == 0 || value.Length > maximumLength)
         {
@@ -57,8 +57,8 @@ internal static class BridgeWireValidation
 
         foreach (var character in value)
         {
-            if (character is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_')
-                && !(allowDot && character == '.'))
+            if (character is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '_')
+                && !(allowDot && character == '.') && !(allowDash && character == '-'))
             {
                 return false;
             }

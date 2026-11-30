@@ -2,6 +2,7 @@ namespace Snoop.Host.SettingsSmoke.Fixture;
 
 using System;
 using System.Windows;
+using System.Windows.Data;
 using System.Windows.Threading;
 
 internal static class Program
@@ -11,6 +12,11 @@ internal static class Program
     {
         Console.Error.WriteLine("Entered the WPF fixture.");
         var window = new Window { Title = args[0], Width = 240, Height = 100, ShowActivated = false };
+        window.SetBinding(UIElement.OpacityProperty, new Binding
+        {
+            Source = 0.75,
+            Mode = BindingMode.OneWay,
+        });
         window.SourceInitialized += (_, _) => Console.Error.WriteLine("Created the WPF window handle.");
         var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
         timeout.Tick += (_, _) => window.Close();

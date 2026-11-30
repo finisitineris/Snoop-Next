@@ -142,6 +142,7 @@
   <data name="Mcp.Audit.RequestAttach" xml:space="preserve"><value>Request attachment</value></data>
   <data name="Mcp.Audit.GetVisualTree" xml:space="preserve"><value>Read visual tree</value></data>
   <data name="Mcp.Audit.InspectElement" xml:space="preserve"><value>Inspect element</value></data>
+  <data name="Mcp.Audit.GetProperties" xml:space="preserve"><value>Read properties</value></data>
   <data name="Mcp.Audit.Succeeded" xml:space="preserve"><value>Succeeded</value></data>
   <data name="Mcp.Audit.Denied" xml:space="preserve"><value>Denied</value></data>
   <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>Invalid input</value></data>
@@ -151,6 +152,7 @@
   <data name="Mcp.Audit.InspectorError" xml:space="preserve"><value>Discovery failed</value></data>
   <data name="Mcp.Audit.TreeUnavailable" xml:space="preserve"><value>Visual tree unavailable</value></data>
   <data name="Mcp.Audit.ElementUnavailable" xml:space="preserve"><value>Element summary unavailable</value></data>
+  <data name="Mcp.Audit.PropertiesUnavailable" xml:space="preserve"><value>Element properties unavailable</value></data>
   <data name="Mcp.Audit.Cancelled" xml:space="preserve"><value>Cancelled</value></data>
   <data name="Mcp.Audit.Approved" xml:space="preserve"><value>Approved</value></data>
   <data name="Mcp.Audit.Attached" xml:space="preserve"><value>Attached</value></data>

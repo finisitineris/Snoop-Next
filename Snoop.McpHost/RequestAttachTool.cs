@@ -84,6 +84,17 @@ internal sealed class RequestAttachTool
                 outcome = result.Outcome;
                 if (result is { Outcome: McpAttachOutcome.Attached, Target: { } target, AttachmentId: { } attachmentId })
                 {
+                    var capabilities = new List<string> { "visual_tree" };
+                    if (result.SupportsElementInspection)
+                    {
+                        capabilities.Add(McpProbeReadTools.InspectElementName);
+                    }
+
+                    if (result.SupportsPropertyReads)
+                    {
+                        capabilities.Add(McpProbeReadTools.GetPropertiesName);
+                    }
+
                     this.audit.Record(McpAuditAction.RequestAttach, McpAuditOutcome.Succeeded, correlationId, clientId);
                     return McpToolResult.Create(correlationId, new
                     {
@@ -91,9 +102,7 @@ internal sealed class RequestAttachTool
                         processId = target.Pid,
                         processStartUtc = target.ProcessStartUtc,
                         architecture = target.Architecture,
-                        capabilities = result.SupportsElementInspection
-                            ? new[] { "visual_tree", McpProbeReadTools.InspectElementName }
-                            : new[] { "visual_tree" },
+                        capabilities,
                     }, error: null, attachmentId);
                 }
             }

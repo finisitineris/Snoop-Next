@@ -14,6 +14,7 @@ internal sealed class McpProbeReadTools
 {
     public const string VisualTreeName = "get_visual_tree";
     public const string InspectElementName = "inspect_element";
+    public const string GetPropertiesName = PropertiesReadRequestCodec.Operation;
 
     public static readonly Tool VisualTree = new()
     {
@@ -55,6 +56,26 @@ internal sealed class McpProbeReadTools
         },
     };
 
+    public static readonly Tool GetProperties = new()
+    {
+        Name = GetPropertiesName,
+        Description = "Read allowed WPF layout and state properties for a node in this client's approved attachment.",
+        InputSchema = JsonSerializer.Deserialize<JsonElement>(
+            @"{""type"":""object"",""additionalProperties"":false,""required"":[""attachmentId"",""elementHandle""],""properties"":{
+                 ""attachmentId"":{""type"":""string"",""format"":""uuid""},
+                 ""elementHandle"":{""type"":""string"",""minLength"":1,""maxLength"":128,""pattern"":""^[A-Za-z0-9_-]+$""},
+                 ""filter"":{""type"":[""string"",""null""],""minLength"":1,""maxLength"":64,""pattern"":""^[A-Za-z0-9_]+$""},
+                 ""pageSize"":{""type"":""integer"",""minimum"":1,""maximum"":32,""default"":16}
+               }}"),
+        Annotations = new ToolAnnotations
+        {
+            ReadOnlyHint = true,
+            DestructiveHint = false,
+            IdempotentHint = true,
+            OpenWorldHint = false,
+        },
+    };
+
     private readonly McpAttachConsent attachments;
     private readonly McpAuditWriter audit;
 
@@ -67,7 +88,12 @@ internal sealed class McpProbeReadTools
     public async ValueTask<CallToolResult> CallAsync(
         RequestContext<CallToolRequestParams> context, CancellationToken cancellationToken)
     {
-        var action = context.Params?.Name == InspectElementName ? McpAuditAction.InspectElement : McpAuditAction.GetVisualTree;
+        var action = context.Params?.Name switch
+        {
+            InspectElementName => McpAuditAction.InspectElement,
+            GetPropertiesName => McpAuditAction.GetProperties,
+            _ => McpAuditAction.GetVisualTree,
+        };
         var requestId = Guid.NewGuid();
         if (context.User is not { } principal || McpClientRegistry.GetClientId(principal) is not { } clientId)
         {
@@ -116,7 +142,7 @@ internal sealed class McpProbeReadTools
         }
 
         // The authenticated read may complete concurrently with revocation or replacement.
-        // Check the exact session again before returning any tree data or handles.
+        // Check the exact session again before returning any Probe data.
         if (!ReferenceEquals(this.attachments.FindProbe(principal, attachmentId), session))
         {
             return this.Error(action, requestId, clientId, BridgeErrorCodes.TargetNotAttached);
@@ -145,9 +171,12 @@ internal sealed class McpProbeReadTools
                 return null;
             }
 
-            return action == McpAuditAction.InspectElement
-                ? BuildElementRead(arguments, requestId, attachmentId)
-                : BuildTreeRead(arguments, requestId, attachmentId);
+            return action switch
+            {
+                McpAuditAction.InspectElement => BuildElementRead(arguments, requestId, attachmentId),
+                McpAuditAction.GetProperties => BuildPropertiesRead(arguments, requestId, attachmentId),
+                _ => BuildTreeRead(arguments, requestId, attachmentId),
+            };
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
@@ -167,6 +196,29 @@ internal sealed class McpProbeReadTools
         var request = new ElementInspectRequest(requestId, attachmentId, DateTimeOffset.UtcNow.AddSeconds(5), elementHandle);
         var frame = ElementInspectRequestCodec.Encode(request);
         return new ProbeRead(attachmentId, (session, token) => session.InspectAsync(request, frame, token));
+    }
+
+    private static ProbeRead? BuildPropertiesRead(IDictionary<string, JsonElement> arguments, string requestId, Guid attachmentId)
+    {
+        if (!arguments.TryGetValue("elementHandle", out var handle)
+            || handle.ValueKind != JsonValueKind.String || handle.GetString() is not { } elementHandle)
+        {
+            return null;
+        }
+
+        var hasFilter = arguments.TryGetValue("filter", out var rawFilter);
+        var hasPageSize = arguments.TryGetValue("pageSize", out var rawPageSize);
+        var pageSize = PropertiesReadRequestCodec.DefaultPageSize;
+        if (arguments.Count != 2 + (hasFilter ? 1 : 0) + (hasPageSize ? 1 : 0)
+            || !TryReadOptionalText(rawFilter, out var filter)
+            || (hasPageSize && (rawPageSize.ValueKind != JsonValueKind.Number || !rawPageSize.TryGetInt32(out pageSize))))
+        {
+            return null;
+        }
+
+        var request = new PropertiesReadRequest(requestId, attachmentId, DateTimeOffset.UtcNow.AddSeconds(5), elementHandle, filter, pageSize);
+        var frame = PropertiesReadRequestCodec.Encode(request);
+        return new ProbeRead(attachmentId, (session, token) => session.ReadPropertiesAsync(request, frame, token));
     }
 
     private static ProbeRead? BuildTreeRead(IDictionary<string, JsonElement> arguments, string requestId, Guid attachmentId)
@@ -202,20 +254,23 @@ internal sealed class McpProbeReadTools
     private CallToolResult Error(
         McpAuditAction action, Guid requestId, Guid? clientId, string code, Guid? attachmentId = null, bool allowRetry = true)
     {
+        var properties = action == McpAuditAction.GetProperties;
         var element = action == McpAuditAction.InspectElement;
         var (message, retryable, outcome) = code switch
         {
             "UNAUTHENTICATED" => ("A paired client is required.", false, McpAuditOutcome.Denied),
+            BridgeErrorCodes.InvalidValue when properties => ("Expected an attachment ID, an element handle, a valid filter, and a page size from 1 to 32.", false, McpAuditOutcome.InvalidValue),
             BridgeErrorCodes.InvalidValue when element => ("Expected an attachment ID and an element handle from its visual tree.", false, McpAuditOutcome.InvalidValue),
             BridgeErrorCodes.InvalidValue => ("Expected an attachment ID, a depth from 0 to 6, and a page size from 1 to 250.", false, McpAuditOutcome.InvalidValue),
             BridgeErrorCodes.TargetNotAttached => ("The attachment is unavailable to this client.", false, McpAuditOutcome.TargetNotAttached),
-            BridgeErrorCodes.StaleHandle when element => ("The element handle is no longer available.", false, McpAuditOutcome.StaleHandle),
+            BridgeErrorCodes.StaleHandle when element || properties => ("The element handle is no longer available.", false, McpAuditOutcome.StaleHandle),
             BridgeErrorCodes.StaleHandle => ("The root handle or continuation is no longer available.", false, McpAuditOutcome.StaleHandle),
             BridgeErrorCodes.TargetExited => ("The attached WPF target exited.", false, McpAuditOutcome.TargetExited),
             BridgeErrorCodes.RateLimited => ("The Probe cannot accept another read right now.", true, McpAuditOutcome.RateLimited),
             BridgeErrorCodes.Timeout => ("The Probe read timed out.", true, McpAuditOutcome.TimedOut),
             BridgeErrorCodes.Cancelled => ("The Probe read was cancelled.", false, McpAuditOutcome.Cancelled),
             BridgeErrorCodes.NotSupported => ("The Probe does not support this request.", false, McpAuditOutcome.InspectorError),
+            _ when properties => ("The Probe could not read the element's properties.", true, McpAuditOutcome.InspectorError),
             _ when element => ("The Probe could not inspect the element.", true, McpAuditOutcome.InspectorError),
             _ => ("The Probe could not read the visual tree.", true, McpAuditOutcome.InspectorError),
         };

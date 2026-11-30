@@ -13,7 +13,7 @@
 
 当前 Host 使用锁定的 `ModelContextProtocol.AspNetCore 2.4.0`，覆盖 2026-07-28 的无状态
 `server/discover`、只读 `list_processes`、经用户批准的 `request_attach`，以及附加后的只读 `get_visual_tree` 和
-`inspect_element`。面板默认停止并预览
+`inspect_element`、`get_properties`。面板默认停止并预览
 `http://127.0.0.1:39001/mcp`。用户手动启动时可以更改端口。
 Windows 安装包和便携包包含 x86、x64、ARM64 Host，启用 MCP 需要对应架构的 ASP.NET Core Runtime 10。
 服务启动时没有可用的客户端凭据。用户每次点击「配对客户端并复制配置」，启动器生成独立客户端 ID 和 32 字节随机令牌，
@@ -71,7 +71,7 @@ MCP 会话字段与客户端自报元数据不参与授权。面板同时记录�
 | `get_logical_tree` | Read | 同上 | 逻辑树节点列表 | 与 WPF 逻辑树一致 |
 | `get_automation_tree` | Read | 同上 | 自动化模式元素摘要 | 受 UIA 能力与安全限制 |
 | `inspect_element` | Read | `attachmentId`, `elementHandle` | 类型、名称、路径、bounds、capabilities | 不返回任意对象图/秘密 |
-| `get_properties` | Read | `attachmentId`, `elementHandle`, `filter?`, `pageSize?` | 属性值、值源、可写性、Binding | 属性字符串输出大小有上限 |
+| `get_properties` | Read | `attachmentId`, `elementHandle`, `filter?`, `pageSize?` | 允许读取的属性值、值源、可写性与绑定状态 | 仅布局、可见性与交互状态属性 |
 | `get_binding_diagnostics` | Read | `attachmentId`, `elementHandle?`, `limit?` | Binding 错误和来源 | 同步到 UI 诊断中心 |
 | `capture_element` | ReadSensitive | `attachmentId`, `elementHandle?`, `maxWidth?` | image metadata + image content | 截图可能含敏感内容；单独开关与频率限制 |
 | `set_property` | Write | `attachmentId`, `elementHandle`, `property`, `value`, `mode`, `requestId` | 改前/后值、来源、undoToken? | 每次执行前校验授权与目标实例，避免破坏绑定 |
@@ -94,8 +94,8 @@ PID、启动时间、已认证客户端 ID 和 Host 生成的关联 ID。可执�
 目标侧在该窗口的 WPF Dispatcher 上创建只读 Probe。Host 先确认 Probe 支持的能力，再验证带关联 ID 的一节点读取。
 确认 Probe 就绪后，Host 通知启动器切换选择。
 成功结果含 `attachmentId`，以及 `data.state = "attached"`、`processId`、`processStartUtc`、`architecture`
-和 `capabilities = ["visual_tree", "inspect_element"]`。会话所有者可用返回的 `attachmentId` 调用这两个只读工具。
-旧版 Probe 仅返回 `["visual_tree"]`，会话所有者调用 `inspect_element` 时收到 `NOT_SUPPORTED`。
+和 `capabilities = ["visual_tree", "inspect_element", "get_properties"]`。会话所有者可用返回的 `attachmentId` 调用这些只读工具。
+旧版 Probe 声明其支持的能力。会话所有者请求其中缺少的能力时收到 `NOT_SUPPORTED`。
 
 每次服务运行同一时间保留一个活跃 Probe 会话，归已认证的客户端注册所有。新的附加成功后替换原 Probe 会话。
 撤销该客户端、停止服务、关闭检查器或目标退出都会关闭会话，检查器可在服务停止后继续供用户手动使用。
@@ -153,6 +153,7 @@ MCP Tool Result 使用 SDK 与对应规范要求的外层消息；工具的 `str
 - 初始 [IPC 请求 Schema](contracts/ipc-envelope.schema.json) 定义 `protocolVersion`、`requestId`、`attachmentId`、`operation`、`deadlineUtc`、`payload` 六个必填字段。`protocolVersion` 固定为 `1.0`，`operation` 固定为 `get_visual_tree`。`requestId` 长 1–128，字符限于 ASCII 字母、数字、`_`、`.`、`-`。`attachmentId` 为非零连字符 UUID，`deadlineUtc` 使用以 `Z` 结尾的 UTC 时间，可带 1–7 位小数秒。
 - 树读取 `payload` 必须提供 `depth`（0–6）和 `pageSize`（1–250）。这两个值采用十进制 JSON 整数字面量，不带小数或指数。可省略 `root` 和 `cursor`，也可显式传 `null`。非空值仅使用 ASCII 字母、数字、`_`、`-`，长度分别限制在 1–128 和 1–256。请求和 `payload` 都拒绝未定义字段。
 - [元素摘要请求 Schema](contracts/ipc-inspect-element.schema.json) 使用相同版本、关联字段和截止时间。它的 `payload` 仅含 `elementHandle`，字符与树根句柄相同，长度限于 1–128。
+- [属性读取请求 Schema](contracts/ipc-get-properties.schema.json) 使用相同版本、关联字段和截止时间。`payload` 包含 `elementHandle` 及可选的 `filter`、`pageSize`，范围与工具参数一致。
 - 请求编解码器限制 UTF-8 JSON 帧为 16 KiB，验证日期和时间是否真实存在，并根据接收方的 UTC 时钟和当前 `attachmentId` 校验截止时间与目标范围。只读 Probe 通过已认证的命名管道接收该帧，并在目标 Dispatcher 上读取真实 WPF 视觉树。
 - 树读取可根据运行环境采用低于 Schema 上限的分页和深度预算。视觉树响应限制为 2 MiB，失败响应只携带关联字段和预定义错误码。截图另走有界的分块或二进制传输。
 - IPC 线程不能直接触碰 WPF `DependencyObject`，须 marshal 到对应目标 `Dispatcher`。目标死锁/挂起时返回超时；禁止无限同步阻塞。
@@ -228,6 +229,26 @@ Host 在发出读取之前和返回结果之前都核对会话归属。未知、
 Host 核对会话归属和 Probe 回包中的元素句柄。其他客户端、未知或失效会话返回 `TARGET_NOT_ATTACHED`。
 当前会话中的未知或已脱离视觉树的句柄返回 `STALE_HANDLE`。元素摘要和树读取共享一个在途读取名额，
 并共用 Probe 的 Dispatcher 截止时间。审计只记录操作、结果、客户端和请求关联 ID。
+
+**get_properties**
+
+```json
+{"attachmentId":"ee0309aa-80d1-4ad1-a1d8-658e4219ef21","elementHandle":"opaque-handle-from-the-tree","filter":"width","pageSize":8}
+```
+
+返回 `elementHandle`、`items[{name,value,valueSource,isWritable,isDataBound}]` 和 `partial`。属性按名称序号排序。
+`filter` 可省略或设为 `null`，非空值为 1–64 个 ASCII 字母、数字或下划线，按名称做不区分大小写的子串匹配。
+`pageSize` 默认 16，最大 32。结果超过页大小时 `partial` 为 `true`，可缩小过滤范围或增大页大小。
+
+Probe 只读取允许列表中适用于节点的 WPF 依赖属性。允许的属性包括 `ActualHeight`、`ActualWidth`、`ClipToBounds`、`FlowDirection`、`Height`、`HorizontalAlignment`、
+`IsEnabled`、`IsHitTestVisible`、`IsVisible`、`MaxHeight`、`MaxWidth`、`MinHeight`、`MinWidth`、`Opacity`、
+`SnapsToDevicePixels`、`UseLayoutRounding`、`VerticalAlignment`、`Visibility` 和 `Width`。
+`UIElement3D` 支持 `IsEnabled`、`IsHitTestVisible`、`IsVisible` 和 `Visibility`，无适用属性的节点返回空列表。
+`valueSource` 是 WPF 基础值来源，`isWritable` 表示依赖属性元数据允许写入，`isDataBound` 表示存在数据绑定。
+属性值为有限数值、布尔值或 WPF 枚举名。未指定或无界的数值、动画值和非绑定表达式值返回 `null`，仍保留该属性的元数据。
+属性读取范围排除文本、内容、标签、数据上下文、自定义属性和绑定表达式。
+
+属性查询沿用元素摘要的授权、失效、并发及截止时间规则。审计记录操作、结果、客户端和请求关联 ID。
 
 **set_property**：
 

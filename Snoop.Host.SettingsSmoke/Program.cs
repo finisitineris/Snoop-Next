@@ -76,10 +76,11 @@ internal static class Program
                 return McpDashboardSmoke.Run();
             }
 
-            if (args.Length is 1 or 2 && args[0] is McpDashboardSmoke.ProbeAttachArgument or McpDashboardSmoke.LegacyProbeAttachArgument)
+            if (args.Length is 1 or 2
+                && args[0] is McpDashboardSmoke.ProbeAttachArgument or McpDashboardSmoke.InspectionProbeAttachArgument
+                    or McpDashboardSmoke.LegacyProbeAttachArgument)
             {
-                return McpDashboardSmoke.RunProbeAttach(args.Length == 2 ? args[1] : "net10.0-windows",
-                    inspectAvailable: args[0] == McpDashboardSmoke.ProbeAttachArgument);
+                return McpDashboardSmoke.RunProbeAttach(args.Length == 2 ? args[1] : "net10.0-windows", args[0]);
             }
 
             if (args.Length == 1 && args[0] == WorkbenchInitialSelectionSmoke.Argument)

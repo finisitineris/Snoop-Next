@@ -1,6 +1,7 @@
 namespace Snoop;
 
 using System;
+using System.Linq;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Threading;
@@ -12,6 +13,8 @@ internal sealed record McpProbeReadResult(object? Data, string? ErrorCode);
 
 internal sealed class McpProbeSession : IDisposable
 {
+    private const string CapabilityCheckHandle = "inspect-capability-check";
+
     private readonly object gate = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly BridgeProcessIdentity target;
@@ -40,16 +43,28 @@ internal sealed class McpProbeSession : IDisposable
 
     public bool SupportsElementInspection { get; private set; }
 
+    public bool SupportsPropertyReads { get; private set; }
+
     public async Task<bool> VerifyReadyAsync(CancellationToken cancellationToken)
     {
         // Issued element handles are GUIDs. A correlated STALE_HANDLE for this token
-        // confirms the operation before the tree read marks the inspector ready.
+        // confirms a supported operation before the tree read marks the inspector ready.
         var inspect = new ElementInspectRequest(Guid.NewGuid().ToString("N"), this.AttachmentId,
-            DateTimeOffset.UtcNow.AddSeconds(5), "inspect-capability-check");
+            DateTimeOffset.UtcNow.AddSeconds(5), CapabilityCheckHandle);
         var inspection = await this.ExchangeAsync(ElementInspectRequestCodec.Encode(inspect),
             response => DecodeInspection(response, inspect, allowLegacyUnsupported: true), cancellationToken);
         this.SupportsElementInspection = inspection.ErrorCode == BridgeErrorCodes.StaleHandle;
         if (!this.SupportsElementInspection && inspection.ErrorCode != BridgeErrorCodes.NotSupported)
+        {
+            return false;
+        }
+
+        var properties = new PropertiesReadRequest(Guid.NewGuid().ToString("N"), this.AttachmentId,
+            DateTimeOffset.UtcNow.AddSeconds(5), CapabilityCheckHandle);
+        var propertyRead = await this.ExchangeAsync(PropertiesReadRequestCodec.Encode(properties),
+            response => DecodeProperties(response, properties, allowLegacyUnsupported: true), cancellationToken);
+        this.SupportsPropertyReads = propertyRead.ErrorCode == BridgeErrorCodes.StaleHandle;
+        if (!this.SupportsPropertyReads && propertyRead.ErrorCode != BridgeErrorCodes.NotSupported)
         {
             return false;
         }
@@ -73,6 +88,12 @@ internal sealed class McpProbeSession : IDisposable
             ? this.ExchangeAsync(frame, response => DecodeInspection(response, request), cancellationToken)
             : Task.FromResult(Failure(BridgeErrorCodes.NotSupported));
 
+    public Task<McpProbeReadResult> ReadPropertiesAsync(
+        PropertiesReadRequest request, byte[] frame, CancellationToken cancellationToken)
+        => this.SupportsPropertyReads
+            ? this.ExchangeAsync(frame, response => DecodeProperties(response, request), cancellationToken)
+            : Task.FromResult(Failure(BridgeErrorCodes.NotSupported));
+
     private static McpProbeReadResult DecodeInspection(
         byte[] response, ElementInspectRequest request, bool allowLegacyUnsupported = false)
     {
@@ -84,9 +105,7 @@ internal sealed class McpProbeSession : IDisposable
                 return new McpProbeReadResult(result.Summary, result.ErrorCode);
             }
 
-            // Version 1 tree-only probes reject unknown operations before reading correlation fields.
-            if (allowLegacyUnsupported && result is { RequestId: null, ErrorCode: BridgeErrorCodes.NotSupported }
-                && result.AttachmentId == Guid.Empty)
+            if (allowLegacyUnsupported && IsLegacyUnsupported(result.RequestId, result.AttachmentId, result.ErrorCode))
             {
                 return Failure(BridgeErrorCodes.NotSupported);
             }
@@ -94,6 +113,39 @@ internal sealed class McpProbeSession : IDisposable
 
         return Failure(BridgeErrorCodes.InspectorError);
     }
+
+    private static McpProbeReadResult DecodeProperties(
+        byte[] response, PropertiesReadRequest request, bool allowLegacyUnsupported = false)
+    {
+        if (!PropertiesReadResponseCodec.TryDecode(response, out var result) || result is null)
+        {
+            return Failure(BridgeErrorCodes.InspectorError);
+        }
+
+        if (allowLegacyUnsupported && IsLegacyUnsupported(result.RequestId, result.AttachmentId, result.ErrorCode))
+        {
+            return Failure(BridgeErrorCodes.NotSupported);
+        }
+
+        if (result.RequestId != request.RequestId || result.AttachmentId != request.AttachmentId)
+        {
+            return Failure(BridgeErrorCodes.InspectorError);
+        }
+
+        if (result.Page is { } page && (page.ElementHandle != request.ElementHandle || page.Items.Count > request.PageSize
+            || (page.Partial && page.Items.Count != request.PageSize)
+            || (request.Filter is { } filter
+                && page.Items.Any(item => !item.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)))))
+        {
+            return Failure(BridgeErrorCodes.InspectorError);
+        }
+
+        return new McpProbeReadResult(result.Page, result.ErrorCode);
+    }
+
+    // Older probes reject unknown operations before reading correlation fields.
+    private static bool IsLegacyUnsupported(string? requestId, Guid attachmentId, string? errorCode)
+        => requestId is null && attachmentId == Guid.Empty && errorCode == BridgeErrorCodes.NotSupported;
 
     public void Dispose()
     {

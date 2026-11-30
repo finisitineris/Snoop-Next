@@ -158,6 +158,12 @@ internal sealed class McpTargetProbe
             return ElementInspectResponseCodec.Encode(inspection);
         }
 
+        if (PropertiesReadRequestCodec.IsPropertiesOperation(frame))
+        {
+            var properties = await this.probe.ReadPropertiesAsync(frame, cancellationToken).ConfigureAwait(false);
+            return PropertiesReadResponseCodec.Encode(properties);
+        }
+
         var result = await this.probe.ReadAsync(frame, cancellationToken).ConfigureAwait(false);
         var response = VisualTreeResponseCodec.Encode(result);
         if (result.IsSuccess && !cancellationToken.IsCancellationRequested)

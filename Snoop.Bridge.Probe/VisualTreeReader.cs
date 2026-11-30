@@ -12,6 +12,8 @@ internal sealed class VisualTreeReader
 {
     private const int MaxCursors = 16;
     private const int MaxScopeParentLinks = 256;
+    // A tree read can issue handles for descendants below its permitted subtree root depth.
+    private const int MaxIssuedHandleParentLinks = MaxScopeParentLinks + IpcRequestCodec.MaxTreeDepth;
     private const int MaxTextLength = 256;
     private static readonly string[] InspectCapabilities = { "visual_tree" };
 
@@ -157,18 +159,9 @@ internal sealed class VisualTreeReader
             return Fail(BridgeErrorCodes.TargetExited);
         }
 
-        root.VerifyAccess();
-        var target = this.handles.Resolve(request.ElementHandle);
-        if (target is null)
-        {
-            return Fail(BridgeErrorCodes.StaleHandle);
-        }
-
         var path = new List<DependencyObject>(ElementInspectResponseCodec.MaxPathSegments);
-        // A subtree read can issue handles for descendants below its permitted root depth.
-        var pathLength = FindScopePathLength(target, root, cancellationToken,
-            MaxScopeParentLinks + IpcRequestCodec.MaxTreeDepth, path);
-        if (pathLength == 0)
+        var target = this.ResolveScopedElement(root, request.ElementHandle, cancellationToken, out var pathLength, path);
+        if (target is null)
         {
             return Fail(BridgeErrorCodes.StaleHandle);
         }
@@ -195,6 +188,50 @@ internal sealed class VisualTreeReader
 
         ElementInspectResult Fail(string errorCode)
             => ElementInspectResult.Failure(request.RequestId, request.AttachmentId, errorCode);
+    }
+
+    public PropertiesReadResult ReadProperties(PropertiesReadRequest request, CancellationToken cancellationToken, DateTimeOffset stopBy)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!this.attachedRoot.TryGetTarget(out var root))
+        {
+            return Fail(BridgeErrorCodes.TargetExited);
+        }
+
+        var target = this.ResolveScopedElement(root, request.ElementHandle, cancellationToken, out _);
+        if (target is null)
+        {
+            return Fail(BridgeErrorCodes.StaleHandle);
+        }
+
+        var page = VisualPropertyReader.Read(target, request, cancellationToken);
+        // WPF value resolution can be reentrant. Refuse a page if the visual moved out of scope.
+        var isStillInScope = FindScopePathLength(target, root, cancellationToken, MaxIssuedHandleParentLinks) != 0;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (DateTimeOffset.UtcNow >= stopBy)
+        {
+            return Fail(BridgeErrorCodes.Timeout);
+        }
+
+        if (!isStillInScope)
+        {
+            return Fail(BridgeErrorCodes.StaleHandle);
+        }
+
+        return PropertiesReadResult.Success(request.RequestId, request.AttachmentId, page);
+
+        PropertiesReadResult Fail(string errorCode)
+            => PropertiesReadResult.Failure(request.RequestId, request.AttachmentId, errorCode);
+    }
+
+    private DependencyObject? ResolveScopedElement(DependencyObject root, string handle, CancellationToken cancellationToken,
+        out int pathLength, List<DependencyObject>? nearestVisuals = null)
+    {
+        root.VerifyAccess();
+        var target = this.handles.Resolve(handle);
+        pathLength = target is null ? 0
+            : FindScopePathLength(target, root, cancellationToken, MaxIssuedHandleParentLinks, nearestVisuals);
+        return pathLength == 0 ? null : target;
     }
 
     private static int FindScopePathLength(DependencyObject target, DependencyObject root, CancellationToken cancellationToken,
