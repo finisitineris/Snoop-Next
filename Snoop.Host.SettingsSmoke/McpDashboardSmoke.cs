@@ -19,9 +19,11 @@ internal static partial class McpDashboardSmoke
 
     internal static int Run()
     {
+        Console.WriteLine("MCP dashboard smoke: initializing WPF.");
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var localization = LocalizationManager.Default;
         var originalLanguage = localization.LanguageTag;
+        Console.WriteLine("MCP dashboard smoke: constructing the launcher.");
         var chooser = new AppChooser();
         var occupiedPort = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
         try
@@ -60,6 +62,7 @@ internal static partial class McpDashboardSmoke
             port.Text = "65536";
             Require(!start.IsEnabled, "out-of-range port must disable Start");
 
+            Console.WriteLine("MCP dashboard smoke: initial UI verified. Testing port conflict and retry.");
             occupiedPort.Start();
             var testPort = ((IPEndPoint)occupiedPort.LocalEndpoint).Port;
             var testEndpoint = $"http://127.0.0.1:{testPort}/mcp";
@@ -80,6 +83,7 @@ internal static partial class McpDashboardSmoke
             WaitFor(() => status.Text == localization["Mcp.StateRunning"], "running state after retry");
             Require(IsListening(testPort) && stop.IsEnabled && copy.IsEnabled && !port.IsEnabled,
                 "retry must run the service and expose stop and explicit configuration copy");
+            Console.WriteLine("MCP dashboard smoke: loopback service recovered. Pairing clients.");
             var firstClient = new AuditRequest(chooser, testEndpoint);
             var secondClient = new AuditRequest(chooser, testEndpoint);
             Require(firstClient.HasDistinctCredential(secondClient), "distinct identities and credentials for separate pairings");
@@ -87,6 +91,7 @@ internal static partial class McpDashboardSmoke
             VerifyPairedClients(clients, firstClient, secondClient);
             var successfulRequestId = firstClient.SendSuccess();
             WaitFor(() => audit.Items.Count == 1 && !auditEmpty.IsVisible, "successful discovery in the open audit view");
+            Console.WriteLine("MCP dashboard smoke: initial audit verified. Closing and reopening the dashboard.");
             SetWriteRequests(writeRequests, enabled: true);
             dashboard.Close();
             Require(IsListening(testPort), "closing the panel must leave the launcher-owned service running");
@@ -116,6 +121,7 @@ internal static partial class McpDashboardSmoke
             Require(ReadAuditCell(audit.Items[1], "Action") == "列出进程", "live Chinese audit action");
             localization.SetLanguage("en-US");
 
+            Console.WriteLine("MCP dashboard smoke: retained audit verified. Revoking a pairing and stopping the service.");
             clients.SelectedItem = firstClient.ClientId;
             WaitFor(() => revoke.IsEnabled, "the selected paired client can be revoked");
             Click(revoke);
@@ -139,15 +145,18 @@ internal static partial class McpDashboardSmoke
             Require(audit.Items.Count == 5 && !auditEmpty.IsVisible, "audit history retained after stopping the service");
             Require(clients.Items.Count == 0 && clientsEmpty.IsVisible && !revoke.IsEnabled, "pairings cleared when stopping the service");
 
+            Console.WriteLine("MCP dashboard smoke: listener released. Restarting the service.");
             Click(Find<Button>(dashboard, "McpHostStartButton"));
             WaitFor(() => status.Text == localization["Mcp.StateRunning"], "running state before closing the launcher");
             Require(writeRequests.IsChecked == false && writeRequests.IsEnabled, "the new Host run starts in read-only mode");
             Require(audit.Items.Count == 0 && auditEmpty.IsVisible, "empty audit history for a new service run");
             Require(clients.Items.Count == 0 && clientsEmpty.IsVisible && !revoke.IsEnabled, "empty paired-client view for a new service run");
             secondClient.SendRevoked();
+            Console.WriteLine("MCP dashboard smoke: new service run verified. Checking attach consent.");
             VerifyAttachConsent(chooser, dashboard, testEndpoint);
             Click(Find<Button>(dashboard, "McpHostStartButton"));
             WaitFor(() => status.Text == localization["Mcp.StateRunning"], "running state before launcher cleanup");
+            Console.WriteLine("MCP dashboard smoke: closing the launcher with pending consent.");
             VerifyLauncherCloseWithConsent(chooser, testEndpoint);
             WaitFor(() => !IsListening(testPort), "listener cleanup after closing the launcher");
             Console.WriteLine("PASS: MCP dashboard starts stopped, recovers from a loopback port conflict, and releases its listener on stop or launcher close");
@@ -163,6 +172,7 @@ internal static partial class McpDashboardSmoke
         }
         finally
         {
+            Console.WriteLine("MCP dashboard smoke: cleaning up the launcher and WPF.");
             occupiedPort.Stop();
             if (chooser.IsVisible)
             {
@@ -171,6 +181,7 @@ internal static partial class McpDashboardSmoke
 
             localization.SetLanguage(originalLanguage);
             app.Shutdown();
+            Console.WriteLine("MCP dashboard smoke: cleanup complete.");
         }
     }
 

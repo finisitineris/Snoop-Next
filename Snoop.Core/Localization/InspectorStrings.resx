@@ -122,6 +122,14 @@
   <data name="zh-CN.Density.Comfortable" xml:space="preserve"><value>舒适</value></data>
   <data name="en-US.Density.Compact" xml:space="preserve"><value>Compact</value></data>
   <data name="zh-CN.Density.Compact" xml:space="preserve"><value>紧凑</value></data>
+  <data name="en-US.Language.Label" xml:space="preserve"><value>Language</value></data>
+  <data name="zh-CN.Language.Label" xml:space="preserve"><value>语言</value></data>
+  <data name="en-US.Language.English" xml:space="preserve"><value>English</value></data>
+  <data name="zh-CN.Language.English" xml:space="preserve"><value>English</value></data>
+  <data name="en-US.Language.Chinese" xml:space="preserve"><value>简体中文</value></data>
+  <data name="zh-CN.Language.Chinese" xml:space="preserve"><value>简体中文</value></data>
+  <data name="en-US.Language.System" xml:space="preserve"><value>System</value></data>
+  <data name="zh-CN.Language.System" xml:space="preserve"><value>系统</value></data>
   <data name="en-US.Tooltip.ClearFilter" xml:space="preserve"><value>Clear any filter applied to the tree view</value></data>
   <data name="zh-CN.Tooltip.ClearFilter" xml:space="preserve"><value>清除应用于可视化树的筛选条件</value></data>
   <data name="en-US.Tooltip.ShowBindingErrors" xml:space="preserve"><value>Show only elements with binding errors</value></data>

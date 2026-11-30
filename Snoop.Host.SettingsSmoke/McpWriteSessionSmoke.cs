@@ -41,6 +41,11 @@ internal static partial class McpDashboardSmoke
             OriginalSaveContent, FirstSessionContent);
         WaitForFixtureButtonContent(target, targetWindow, SaveButtonName, FirstSessionContent);
 
+        VerifyInspectorAppearanceWhileAttached(target, inspectorWindow);
+        VerifyLauncherLanguageWhileAttached(chooser, dashboard, owner, attachmentId, saveHandle, firstId);
+        WaitForFixtureButtonContent(target, targetWindow, SaveButtonName, FirstSessionContent);
+        WaitForMcpRateLimitRefill();
+
         var secondCallerId = Guid.NewGuid();
         var secondArguments = BuildButtonContentWrite(attachmentId, saveHandle, secondCallerId, SecondSessionContent);
         var second = ReadCallWithoutPrompt(() => owner.SendSetProperty(secondArguments));
@@ -48,6 +53,7 @@ internal static partial class McpDashboardSmoke
         Require(secondId != firstId && secondId != secondCallerId, "each granted write has a fresh Host correlation ID");
         VerifyProbeReadAudit(audit, owner, secondId, SetPropertyAuditAction, "Mcp.Audit.Succeeded");
         WaitForFixtureButtonContent(target, targetWindow, SaveButtonName, SecondSessionContent);
+        Console.WriteLine("MCP packaged smoke: appearance changes preserved the selected element, edit, and active authorization.");
 
         var foreignArguments = BuildButtonContentWrite(attachmentId, saveHandle, Guid.NewGuid(), "Foreign edit");
         var foreign = ReadCallWithoutPrompt(() => otherClient.SendSetProperty(foreignArguments));

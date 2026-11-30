@@ -254,6 +254,22 @@
                             </MenuItem.Style>
                         </MenuItem>
                     </MenuItem>
+                    <MenuItem x:Name="WorkbenchLanguageMenu"
+                              Header="{localization:InspectorLoc Language.Label}"
+                              SubmenuOpened="HandleWorkbenchLanguageMenuOpened">
+                        <MenuItem x:Name="EnglishLanguageItem"
+                                  Header="{localization:InspectorLoc Language.English}"
+                                  Tag="en-US"
+                                  Click="HandleSetWorkbenchLanguage_OnClick" />
+                        <MenuItem x:Name="ChineseLanguageItem"
+                                  Header="{localization:InspectorLoc Language.Chinese}"
+                                  Tag="zh-CN"
+                                  Click="HandleSetWorkbenchLanguage_OnClick" />
+                        <MenuItem x:Name="SystemLanguageItem"
+                                  Header="{localization:InspectorLoc Language.System}"
+                                  Tag="system"
+                                  Click="HandleSetWorkbenchLanguage_OnClick" />
+                    </MenuItem>
                     <MenuItem x:Name="WorkbenchLayoutMenu"
                               Header="{localization:InspectorLoc Workbench.Layout}"
                               SubmenuOpened="HandleWorkbenchLayoutMenuOpened">

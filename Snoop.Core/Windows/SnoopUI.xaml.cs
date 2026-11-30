@@ -1516,6 +1516,26 @@ public sealed partial class SnoopUI : INotifyPropertyChanged
         }
     }
 
+    private void HandleWorkbenchLanguageMenuOpened(object sender, RoutedEventArgs e)
+        => this.RefreshWorkbenchLanguageMenu();
+
+    private void HandleSetWorkbenchLanguage_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string language })
+        {
+            InspectorLocalization.Default.SetLanguage(language);
+            this.RefreshWorkbenchLanguageMenu();
+        }
+    }
+
+    private void RefreshWorkbenchLanguageMenu()
+    {
+        var language = InspectorLocalization.Default.LanguageTag;
+        this.EnglishLanguageItem.IsChecked = language == "en-US";
+        this.ChineseLanguageItem.IsChecked = language == "zh-CN";
+        this.SystemLanguageItem.IsChecked = language == "system";
+    }
+
     private void RestoreWorkbenchLayout()
     {
         var settings = Settings.Default;
