@@ -14,7 +14,7 @@ using Snoop.Infrastructure;
 using Snoop.Windows;
 using static Snoop.Host.SettingsSmoke.PropertyOriginFilterSmoke;
 
-internal static class WorkbenchReturnToPickerSmoke
+internal static partial class WorkbenchReturnToPickerSmoke
 {
     internal const string FixtureArgument = "--workbench-return-fixture";
     private const string ScenarioDirectory = "workbench-return";
@@ -84,6 +84,8 @@ internal static class WorkbenchReturnToPickerSmoke
                     return ordinaryClose.Elapsed >= TimeSpan.FromMilliseconds(250);
                 }, "Observe the origin chooser after ordinary Close.");
 
+                VerifyPaletteDestinations(chooser, picker, otherChooser, fixture, directory);
+                chooser.WindowState = WindowState.Minimized;
                 Touch(directory, DisconnectRequested);
                 Await(() => Exists(directory, Disconnected) && chooser.IsVisible && chooser.WindowState == WindowState.Normal
                             && picker.IsDropDownOpen && FindTarget(picker) is { } refreshedTargetRow
@@ -177,6 +179,17 @@ internal static class WorkbenchReturnToPickerSmoke
 
             Open().Close();
             Touch(directory, ClosedNormally);
+            if (!WaitForPaletteRequest(directory, PaletteRequested))
+            {
+                return 0;
+            }
+
+            var inspector = Open();
+            if (!RunFixturePaletteDestinations(inspector, target, directory))
+            {
+                return 0;
+            }
+
             Await(() => Exists(directory, DisconnectRequested) || Exists(directory, StopRequested),
                 "The fixture must receive a request to disconnect.", fixtureTimeout);
             if (Exists(directory, StopRequested))
@@ -184,7 +197,6 @@ internal static class WorkbenchReturnToPickerSmoke
                 return 0;
             }
 
-            var inspector = Open();
             var item = (MenuItem)inspector.FindName("DisconnectTargetItem");
             var peer = UIElementAutomationPeer.CreatePeerForElement(item);
             ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();

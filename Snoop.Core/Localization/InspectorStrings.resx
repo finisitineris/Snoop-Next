@@ -142,6 +142,10 @@
   <data name="zh-CN.CommandPalette.Search" xml:space="preserve"><value>搜索命令</value></data>
   <data name="en-US.CommandPalette.Empty" xml:space="preserve"><value>No matching commands</value></data>
   <data name="zh-CN.CommandPalette.Empty" xml:space="preserve"><value>没有匹配的命令</value></data>
+  <data name="en-US.CommandPalette.McpDashboard" xml:space="preserve"><value>MCP service</value></data>
+  <data name="zh-CN.CommandPalette.McpDashboard" xml:space="preserve"><value>MCP 服务</value></data>
+  <data name="en-US.CommandPalette.Settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="zh-CN.CommandPalette.Settings" xml:space="preserve"><value>设置</value></data>
   <data name="en-US.Tooltip.TreeSelect" xml:space="preserve"><value>Hold down Ctrl + Shift and mouse over elements in the target app to select them.</value></data>
   <data name="zh-CN.Tooltip.TreeSelect" xml:space="preserve"><value>在目标应用中按住 Ctrl + Shift 并将鼠标悬停在元素上以选择它们。</value></data>
   <data name="en-US.Tab.Properties" xml:space="preserve"><value>Properties</value></data>
