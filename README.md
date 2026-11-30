@@ -24,6 +24,13 @@ You can change property values, view triggers, set breakpoints on property chang
 
 Use `Snoop.exe` to open the graphical launcher. The package also includes `Snoop.com`, a Windows console executable that uses the same command parser and writes its help and errors to the terminal. Run `.\Snoop.com --help` from the installation directory to see the available commands.
 
+## Optional MCP dashboard
+
+The launcher starts with MCP stopped. To start it, install [ASP.NET Core Runtime 10](https://dotnet.microsoft.com/download/dotnet/10.0)
+for the native Windows architecture, open **MCP** in the launcher and select **Start**. The default endpoint is
+`http://127.0.0.1:39001/mcp`. **Copy connection configuration** includes a bearer credential that expires when
+the service stops. The current endpoint supports service discovery.
+
 ## Supported .NET versions
 
 - .NET Framework >= 4.6.2

@@ -13,6 +13,12 @@ on:
       - 'Snoop.Next.Localization.Demo/**'
       - 'Snoop.Host.SettingsSmoke/**'
       - 'Snoop.Host.SettingsSmoke.Fixture/**'
+      - 'Snoop.McpHost/**'
+      - 'Snoop/McpHostController.cs'
+      - 'Snoop/McpDashboard.*'
+      - 'Shared/McpHostControl.cs'
+      - 'scripts/Test-McpHost.ps1'
+      - 'Directory.packages.props'
       - 'Snoop.InjectorLauncher/**'
       - 'Snoop/Snoop.csproj'
       - 'Snoop/Settings.cs'
@@ -154,6 +160,17 @@ jobs:
           $smoke = (Resolve-Path 'bin/Release/net462/Snoop.Host.SettingsSmoke.exe').Path
           & $smoke --workbench-history-restart-smoke
           if ($LASTEXITCODE -ne 0) { throw 'Snoop workbench restart smoke failed' }
+      - name: Verify MCP host transport and launcher lifecycle
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $output = Join-Path $PWD.Path 'bin/Release/net462/McpHost/x64'
+          dotnet publish Snoop.McpHost/Snoop.McpHost.csproj -c Release --nologo -r win-x64 --self-contained false -o $output
+          if ($LASTEXITCODE -ne 0) { throw 'MCP host compilation failed' }
+          ./scripts/Test-McpHost.ps1 -HostPath (Join-Path $output 'Snoop.McpHost.exe')
+          $smoke = (Resolve-Path 'bin/Release/net462/Snoop.Host.SettingsSmoke.exe').Path
+          & $smoke --mcp-dashboard-smoke
+          if ($LASTEXITCODE -ne 0) { throw 'MCP dashboard smoke failed' }
       - name: Check host-side DLL and explicit install manifests
         shell: pwsh
         run: |

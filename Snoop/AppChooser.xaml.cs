@@ -438,6 +438,7 @@ public partial class AppChooser
         this.launcherReturnEvent?.Dispose();
         SystemEvents.UserPreferenceChanged -= this.HandleSystemPreferenceChanged;
         this.keyboardHook?.Stop();
+        this.mcpHostController?.Dispose();
 
         base.OnClosed(e);
     }

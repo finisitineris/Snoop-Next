@@ -93,4 +93,27 @@
   <data name="Chooser.TargetUnavailable" xml:space="preserve"><value>The selected process instance could not be verified. Refresh the list and select the target again.</value></data>
   <data name="Chooser.TargetExited" xml:space="preserve"><value>Target process has exited.</value></data>
   <data name="Chooser.Retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="Mcp.ToolbarLabel" xml:space="preserve"><value>MCP</value></data>
+  <data name="Mcp.Title" xml:space="preserve"><value>MCP service</value></data>
+  <data name="Mcp.Endpoint" xml:space="preserve"><value>Local endpoint</value></data>
+  <data name="Mcp.Port" xml:space="preserve"><value>Port</value></data>
+  <data name="Mcp.InvalidPort" xml:space="preserve"><value>Enter a port from 1 to 65535.</value></data>
+  <data name="Mcp.Retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="Mcp.Stop" xml:space="preserve"><value>Stop</value></data>
+  <data name="Mcp.CopyConfiguration" xml:space="preserve"><value>Copy client configuration</value></data>
+  <data name="Mcp.CopyTooltip" xml:space="preserve"><value>The configuration includes the access token for this run.</value></data>
+  <data name="Mcp.ConfigurationCopied" xml:space="preserve"><value>Client configuration copied to the clipboard.</value></data>
+  <data name="Mcp.CopyFailed" xml:space="preserve"><value>Could not write to the clipboard. Try copying again.</value></data>
+  <data name="Mcp.StateStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="Mcp.StateStarting" xml:space="preserve"><value>Starting…</value></data>
+  <data name="Mcp.StateRunning" xml:space="preserve"><value>Running</value></data>
+  <data name="Mcp.StateStopping" xml:space="preserve"><value>Stopping…</value></data>
+  <data name="Mcp.StateFailed" xml:space="preserve"><value>Service failed</value></data>
+  <data name="Mcp.ErrorMissingExecutable" xml:space="preserve"><value>The MCP service executable is missing. Reinstall Snoop or extract the full portable package, then try again.</value></data>
+  <data name="Mcp.ErrorPortInUse" xml:space="preserve"><value>This port is already in use. Choose another port or free this port, then try again.</value></data>
+  <data name="Mcp.ErrorRuntimeUnavailable" xml:space="preserve"><value>Install the ASP.NET Core Runtime 10 for Windows that matches your system architecture, then try again.</value></data>
+  <data name="Mcp.ErrorStartFailed" xml:space="preserve"><value>The MCP service could not start. Try again.</value></data>
+  <data name="Mcp.ErrorStopFailed" xml:space="preserve"><value>The MCP service could not stop. Try stopping it again.</value></data>
+  <data name="Mcp.ErrorUnexpectedExit" xml:space="preserve"><value>The MCP service exited unexpectedly. Try starting it again.</value></data>
+  <data name="Mcp.ErrorUnsupportedArchitecture" xml:space="preserve"><value>The MCP service is unavailable for this Windows architecture.</value></data>
 </root>

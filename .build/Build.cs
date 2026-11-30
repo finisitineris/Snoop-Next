@@ -244,16 +244,44 @@ class Build : NukeBuild
                 .SetResultsDirectory(TestResultDirectory));
         });
 
+    Target PublishMcpHost => _ => _
+        .DependsOn(Compile)
+        .Executes(() =>
+        {
+            var projectFile = RootDirectory / "Snoop.McpHost" / "Snoop.McpHost.csproj";
+            foreach (var architecture in new[] { "x86", "x64", "arm64" })
+            {
+                var publishDirectory = CurrentBuildOutputDirectory / "McpHost" / architecture;
+                publishDirectory.CreateOrCleanDirectory();
+
+                // Use the installed ASP.NET Core runtime and bundle only the sidecar and its dependencies.
+                DotNetPublish(s => s
+                    .SetProject(projectFile)
+                    .SetConfiguration(Configuration)
+                    .SetRuntime($"win-{architecture}")
+                    .SetSelfContained(false)
+                    .SetOutput(publishDirectory)
+                    .AddProperty("PublishSingleFile", "true")
+                    .AddProperty("IncludeNativeLibrariesForSelfExtract", "false")
+                    .AddProperty("DebugType", "embedded")
+                    .AddProperty("IsTransformWebConfigDisabled", "true")
+                    .AddProperty("StaticWebAssetsEnabled", "false")
+                    .AddProperty("AssemblyVersion", AssemblySemVer)
+                    .AddProperty("FileVersion", AssemblySemFileVer)
+                    .AddProperty("InformationalVersion", InformationalVersion));
+            }
+        });
+
     Target Pack => _ => _
         .DependsOn(CleanOutput)
-        .DependsOn(Compile)
+        .DependsOn(PublishMcpHost)
         .Produces(ArtifactsDirectory / "*.nupkg", ArtifactsDirectory / "*.zip")
         .Executes(() =>
         {
             // Generate ignore files to prevent chocolatey from generating shims for them
-            foreach (var launcher in CurrentBuildOutputDirectory.GlobFiles($"{ProjectName}.InjectorLauncher.*.exe"))
+            foreach (var executable in CurrentBuildOutputDirectory.GlobFiles($"{ProjectName}.InjectorLauncher.*.exe", "McpHost/*/Snoop.McpHost.exe"))
             {
-                using var _ = File.Create(launcher + ".ignore");
+                using var _ = File.Create(executable + ".ignore");
             }
 
             ProcessTasks.StartProcess("choco", $"pack \"{ChocolateyDirectory / $"{ProjectName}.nuspec"}\" --version {SemVer} configuration={Configuration} --outputdirectory \"{ArtifactsDirectory}\"")
@@ -280,7 +308,7 @@ class Build : NukeBuild
 
     Target Setup => _ => _
         .DependsOn(CleanOutput)
-        .DependsOn(Compile)
+        .DependsOn(PublishMcpHost)
         .After(Pack)
         .Produces(ArtifactsDirectory / "*.msi")
         .Executes(() =>
