@@ -8,16 +8,31 @@ using System.Windows.Controls;
 internal static partial class McpDashboardSmoke
 {
     private const string InterruptedSaveContent = "Save after target exit";
+    private const string GrantedCancelContent = "Cancel under retiring grant";
 
-    private static (Guid AttachmentId, string Handle, object Request) VerifyPendingWriteOnTargetExit(
+    private static (Guid AttachmentId, DateTime StartedUtc, string GrantedHandle, string PendingHandle, object Request)
+        VerifyPendingWriteOnTargetExit(
         AppChooser chooser, Window dashboard, Process target, string targetTitle, AuditRequest owner, Guid attachmentId)
     {
         var toggle = Find<CheckBox>(dashboard, "McpAllowWriteRequests");
         var audit = Find<ItemsControl>(dashboard, "McpAuditList");
-        var node = FindFixtureButtonNode(owner, attachmentId, SaveButtonName);
-        var handle = ReadNodeHandle(node);
+        var retiredRow = VerifyLauncherTracksAttachedTarget(chooser, target, targetTitle);
+        var targetSearch = chooser.TargetSearch;
+        var startedUtc = target.StartTime.ToUniversalTime();
         var targetWindow = FindOwnedAutomationWindow(target, targetTitle);
         SetWriteRequests(toggle, enabled: true);
+
+        var grantedNode = FindFixtureButtonNode(owner, attachmentId, CancelButtonName);
+        var grantedHandle = ReadNodeHandle(grantedNode);
+        var grantReview = BeginButtonContentReview(chooser, target, owner, attachmentId, grantedNode,
+            OriginalCancelContent, GrantedCancelContent);
+        ApproveSessionButtonContent(grantReview, owner, audit, Find<Button>(dashboard, "McpRevokeWriteGrantButton"),
+            Find<TextBlock>(dashboard, "McpWriteGrantStatus"), attachmentId, grantedHandle,
+            OriginalCancelContent, GrantedCancelContent);
+        WaitForFixtureButtonContent(target, targetWindow, CancelButtonName, GrantedCancelContent);
+
+        var node = FindFixtureButtonNode(owner, attachmentId, SaveButtonName);
+        var handle = ReadNodeHandle(node);
         var pending = BeginButtonContentReview(chooser, target, owner, attachmentId, node,
             OriginalSaveContent, InterruptedSaveContent);
         var approval = CaptureWriteConsentRequest(pending.Prompt);
@@ -32,20 +47,28 @@ internal static partial class McpDashboardSmoke
         VerifyWriteConsentError(pending.Response, "TARGET_EXITED", pending.RequestId);
         VerifyProbeReadAudit(audit, owner, pending.RequestId, SetPropertyAuditAction, "Mcp.Audit.TargetExited");
         VerifyLateWriteConsentRejected(chooser, approval);
+        VerifyLauncherAfterTargetExit(chooser, dashboard, retiredRow, targetSearch, owner);
+
+        var retiredGrantArguments = BuildButtonContentWrite(attachmentId, grantedHandle, Guid.NewGuid(), OriginalCancelContent);
+        RequireProbeReadError(ReadCallWithoutPrompt(() => owner.SendSetProperty(retiredGrantArguments)),
+            "TARGET_NOT_ATTACHED", null, out var retiredGrantId);
+        VerifyProbeReadAudit(audit, owner, retiredGrantId, SetPropertyAuditAction, "Mcp.Audit.TargetNotAttached");
 
         var retiredArguments = BuildButtonContentWrite(attachmentId, handle, Guid.NewGuid(), InterruptedSaveContent);
         RequireProbeReadError(ReadCallWithoutPrompt(() => owner.SendSetProperty(retiredArguments)),
             "TARGET_NOT_ATTACHED", null, out var retiredId);
         VerifyProbeReadAudit(audit, owner, retiredId, SetPropertyAuditAction, "Mcp.Audit.TargetNotAttached");
-        return (attachmentId, handle, approval);
+        return (attachmentId, startedUtc, grantedHandle, handle, approval);
     }
 
     private static Guid VerifyReplacementAfterPendingWriteTargetExit(
         AppChooser chooser, Window dashboard, Process replacement, string replacementTitle, AuditRequest owner,
-        (Guid AttachmentId, string Handle, object Request) retired, string[] expectedCapabilities)
+        (Guid AttachmentId, DateTime StartedUtc, string GrantedHandle, string PendingHandle, object Request) retired,
+        string[] expectedCapabilities)
     {
         var audit = Find<ItemsControl>(dashboard, "McpAuditList");
         WaitFor(() => HasWindow(replacement), "the newly launched, test-owned replacement window");
+        VerifyRetiredCreationTimeRejected(chooser, audit, replacement, replacementTitle, owner, retired.StartedUtc);
         var pending = BeginConsent(owner, replacement, out var callerId);
         var prompt = WaitForConsentWindow(chooser, pending);
         var approvedId = VerifyConsentWindow(prompt, owner, replacement, callerId);
@@ -58,7 +81,7 @@ internal static partial class McpDashboardSmoke
                       && !chooser.IsAttaching,
             "the replacement Inspector and Probe");
 
-        var staleArguments = BuildButtonContentWrite(replacementId, retired.Handle, Guid.NewGuid(), InterruptedSaveContent);
+        var staleArguments = BuildButtonContentWrite(replacementId, retired.PendingHandle, Guid.NewGuid(), InterruptedSaveContent);
         RequireProbeReadError(ReadCallWithoutPrompt(() => owner.SendSetProperty(staleArguments)),
             "STALE_HANDLE", null, out var staleId);
         VerifyProbeReadAudit(audit, owner, staleId, SetPropertyAuditAction, "Mcp.Audit.StaleHandle");
@@ -72,6 +95,7 @@ internal static partial class McpDashboardSmoke
         DenyButtonContentReview(replacementReview, owner, audit);
         WaitForFixtureButtonContent(replacement, FindOwnedAutomationWindow(replacement, replacementTitle), SaveButtonName,
             OriginalSaveContent);
+        VerifyRetiredWriteGrantRejected(chooser, audit, replacement, replacementTitle, owner, replacementId, retired.GrantedHandle);
         SetWriteRequests(Find<CheckBox>(dashboard, "McpAllowWriteRequests"), enabled: false);
         Console.WriteLine("MCP packaged smoke: target exit cancelled its pending write and stale approval and handles left the replacement unchanged.");
         return replacementId;
