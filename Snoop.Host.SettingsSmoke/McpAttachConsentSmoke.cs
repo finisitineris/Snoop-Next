@@ -140,21 +140,35 @@ internal static partial class McpDashboardSmoke
 
     private static void VerifyLauncherCloseWithConsent(AppChooser chooser, string endpoint)
     {
+        var elapsed = Stopwatch.StartNew();
+        void Trace(string phase) => Console.WriteLine($"MCP launcher close smoke [{elapsed.ElapsedMilliseconds} ms]: {phase}.");
+
+        Trace("starting the WPF fixture");
         using var target = StartConsentFixture();
         try
         {
             WaitFor(() => HasWindow(target), "the launcher shutdown approval fixture");
+            Trace("fixture window ready, pairing a client");
             var client = new AuditRequest(chooser, endpoint);
+            Trace("paired the client, requesting attach consent");
             var closing = BeginConsent(client, target, out var callerId);
             var prompt = WaitForConsentWindow(chooser, closing);
             var requestId = VerifyConsentWindow(prompt, client, target, callerId);
+            chooser.Closing += (_, _) => Trace("launcher Closing raised");
+            chooser.Closed += (_, _) => Trace("launcher Closed raised");
+            prompt.Closed += (_, _) => Trace("consent dialog Closed raised");
+            Trace("verified the pending dialog, calling launcher Close");
             chooser.Dispatcher.Invoke(chooser.Close);
+            Trace("launcher Close returned");
             Require(!prompt.IsVisible, "launcher close dismisses the open approval window");
             VerifyConsentCancelledOnShutdown(closing, requestId);
+            Trace("client request completed with cancellation or disconnect");
         }
         finally
         {
+            Trace("stopping the WPF fixture");
             StopConsentFixture(target);
+            Trace("fixture stopped");
         }
     }
 

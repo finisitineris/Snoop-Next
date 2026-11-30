@@ -8,8 +8,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
-using System.Windows.Automation.Peers;
-using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Snoop;
@@ -60,13 +58,7 @@ internal static partial class PackagedLauncherSmoke
         progress.IsVisibleChanged += ObserveProgress;
         try
         {
-            var peer = UIElementAutomationPeer.CreatePeerForElement(attach);
-            if (peer?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider invoke)
-            {
-                throw new InvalidOperationException("The Launcher Attach button must expose its normal invoke action.");
-            }
-
-            invoke.Invoke();
+            InvokeButton(attach);
             Await(() => sawProgress, "Native attachment must briefly show the Launcher progress indicator.");
             Await(() => !chooser.IsAttaching && !progress.IsVisible && picker.IsEnabled && attach.IsEnabled
                         && ReferenceEquals(chooser.WindowInfos.CurrentItem, row)

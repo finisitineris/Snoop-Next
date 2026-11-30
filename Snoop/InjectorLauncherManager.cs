@@ -6,6 +6,7 @@
 namespace Snoop;
 
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -123,6 +124,11 @@ Snoop requires this component, which is part of the Snoop project, to do it's jo
         if (exitCode == InjectorLauncherCommandLineOptions.TargetInstanceUnavailableExitCode)
         {
             throw new InvalidOperationException(LocalizationManager.Default["Chooser.TargetUnavailable"]);
+        }
+
+        if (exitCode == InjectorLauncherCommandLineOptions.TargetAccessDeniedExitCode)
+        {
+            throw new Win32Exception(NativeMethods.ERROR_ACCESS_DENIED);
         }
 
         if (exitCode != 0)

@@ -1,7 +1,9 @@
 namespace Snoop.InjectorLauncher;
 
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Snoop.Infrastructure;
 
 public class ProcessWrapper
@@ -10,7 +12,15 @@ public class ProcessWrapper
     {
         this.Process = process ?? throw new ArgumentNullException(nameof(process));
         this.Id = process.Id;
-        this.Handle = NativeMethods.OpenProcess(NativeMethods.ProcessAccessFlags.All, false, process.Id);
+        var handle = NativeMethods.OpenProcess(NativeMethods.ProcessAccessFlags.All, false, process.Id);
+        if (handle.IsInvalid)
+        {
+            var error = Marshal.GetLastWin32Error();
+            handle.Dispose();
+            throw new Win32Exception(error);
+        }
+
+        this.Handle = handle;
         this.WindowHandle = windowHandle;
 
         this.Architecture = NativeMethods.GetArchitectureWithoutException(this.Process);
@@ -38,7 +48,7 @@ public class ProcessWrapper
 
             return new ProcessWrapper(processFromId, windowHandle);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not Win32Exception { NativeErrorCode: NativeMethods.ERROR_ACCESS_DENIED })
         {
             Injector.LogMessage(exception.ToString());
             return null;

@@ -28,10 +28,12 @@ internal static partial class PackagedLauncherSmoke
         var chooser = new AppChooser();
         try
         {
+            OwnedProcessWriteDenial.RemoveTestDebugPrivilege();
             Settings.Default.LanguageTag = "zh-CN";
             localization.SetLanguage("zh-CN");
             Settings.Default.GlobalHotKey = null;
             chooser.Show();
+            VerifyNativeAccessDenied(chooser, fixtureFramework);
             var targetTitle = $"Snoop native launcher fixture {Guid.NewGuid():N}";
             using var target = StartNativeFixture(fixtureFramework, targetTitle);
             try
