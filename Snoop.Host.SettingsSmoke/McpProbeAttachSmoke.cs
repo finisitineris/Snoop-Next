@@ -62,13 +62,18 @@ internal static partial class McpDashboardSmoke
                 InspectionProbeAttachArgument => new[] { "visual_tree", "inspect_element" },
                 _ => new[] { "visual_tree", "inspect_element", "get_properties" },
             };
-            VerifyPackagedProbeAttach(chooser, dashboard, $"http://127.0.0.1:{port}/mcp", fixtureFramework, expectedCapabilities);
+            var endpoint = $"http://127.0.0.1:{port}/mcp";
+            VerifyPackagedProbeAttach(chooser, dashboard, endpoint, fixtureFramework, expectedCapabilities);
+            if (mode == ProbeAttachArgument)
+            {
+                VerifyPendingButtonWriteOnHostStop(chooser, dashboard, endpoint, fixtureFramework, expectedCapabilities);
+            }
 
             chooser.Close();
             WaitFor(() => !IsListening(port), "the launcher to stop its packaged MCP Host");
             Console.WriteLine(mode switch
             {
-                ProbeAttachArgument => $"PASS: approved MCP attach opens the packaged inspector for the exact {fixtureFramework} WPF target, reads its Probe tree and properties, applies one-shot and scoped session writes with local undo, revokes session grants, and retires the attachment on unpair",
+                ProbeAttachArgument => $"PASS: approved MCP attach opens the packaged inspector for the exact {fixtureFramework} WPF target, reads its Probe tree and properties, applies and undoes approved writes, retires revoked attachments, and cancels pending writes on target exit or Host stop",
                 InspectionProbeAttachArgument => $"PASS: approved MCP attach supports an element-inspection Probe for the {fixtureFramework} WPF target and returns NOT_SUPPORTED for property reads",
                 _ => $"PASS: approved MCP attach supports a legacy tree-only Probe for the {fixtureFramework} WPF target and returns NOT_SUPPORTED for element inspection and property reads",
             });
@@ -120,6 +125,7 @@ internal static partial class McpDashboardSmoke
         try
         {
             using var target = StartPackagedProbeFixture(fixtureFramework, targetTitle);
+            Process? recoveryTarget = null;
             try
             {
                 WaitFor(() => HasWindow(selected) && HasWindow(target), "the two test-owned WPF windows");
@@ -198,6 +204,13 @@ internal static partial class McpDashboardSmoke
                     activeAttachmentId = VerifySessionGrantTargetReplacement(chooser, dashboard, selected, selectedTitle,
                         client, attachmentId, grantedHandle, expectedCapabilities);
                     WaitForMcpRateLimitRefill();
+                    var retired = VerifyPendingWriteOnTargetExit(chooser, dashboard, selected, selectedTitle,
+                        client, activeAttachmentId);
+                    var recoveryTitle = $"Probe fixture recovery {Guid.NewGuid():N}";
+                    recoveryTarget = StartPackagedProbeFixture(fixtureFramework, recoveryTitle);
+                    activeAttachmentId = VerifyReplacementAfterPendingWriteTargetExit(chooser, dashboard, recoveryTarget,
+                        recoveryTitle, client, retired, expectedCapabilities);
+                    WaitForMcpRateLimitRefill();
                 }
 
                 clients.SelectedItem = client.ClientId;
@@ -205,7 +218,8 @@ internal static partial class McpDashboardSmoke
                 Click(revoke);
                 WaitFor(() => !clients.Items.Contains(client.ClientId) && !ProbePipeExists(activeAttachmentId),
                     "revocation to retire the owned Probe endpoint");
-                Require(!target.HasExited && !selected.HasExited, "revocation leaves the test-owned target processes running");
+                Require(!target.HasExited && !(recoveryTarget ?? selected).HasExited,
+                    "revocation leaves the test-owned target processes running");
                 client.SendRevoked();
                 RequireProbeReadError(ReadVisualTree(otherClient, attachmentId, 0, 1), "TARGET_NOT_ATTACHED", null, out _);
                 var retiredInspection = RequireProbeReadError(ReadElementInspection(otherClient, attachmentId, rootHandle),
@@ -231,6 +245,14 @@ internal static partial class McpDashboardSmoke
             }
             finally
             {
+                if (recoveryTarget is not null)
+                {
+                    using (recoveryTarget)
+                    {
+                        StopConsentFixture(recoveryTarget);
+                    }
+                }
+
                 StopConsentFixture(target);
             }
         }
