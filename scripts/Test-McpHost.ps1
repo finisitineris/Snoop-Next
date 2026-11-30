@@ -140,7 +140,7 @@ function Assert-McpAudit($Instance, [hashtable]$ExpectedRecords, [int]$ExpectedR
             if ($fields.Count -ne 6 -or $fields[0] -cne 'AUDIT2' -or
                 $fields[2] -cnotin @('Request', 'ListProcesses', 'RequestAttach', 'GetVisualTree', 'InspectElement', 'GetProperties', 'SetProperty') -or
                 $fields[3] -cnotin @('Succeeded', 'Denied', 'InvalidValue', 'StaleCursor', 'RateLimited', 'InspectorError', 'Cancelled',
-                    'Approved', 'ConsentBusy', 'TargetExited', 'TimedOut', 'TargetNotAttached', 'StaleHandle') -or
+                    'Approved', 'ConsentBusy', 'TargetExited', 'TimedOut', 'TargetNotAttached', 'StaleHandle', 'TargetChanged') -or
                 $fields[4] -cnotmatch '\A[0-9a-f]{32}\z' -or $fields[5] -cnotmatch '\A(?:[0-9a-f]{32}|-)\z') {
                 throw 'MCP Host emitted an invalid audit record.'
             }

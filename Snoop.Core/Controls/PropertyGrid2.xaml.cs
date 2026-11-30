@@ -117,14 +117,18 @@ public partial class PropertyGrid2 : INotifyPropertyChanged
         return filter.EditHistory.Replay(undo, (target, dp, value, edited) =>
         {
             filter.SetEdited(target, dp, edited);
-            foreach (var row in this.Properties.Where(p => ReferenceEquals(p.Target, target) && p.DependencyProperty == dp).ToList())
-            {
-                row.SetEditValidation(PropertyEditValidation.None);
-                row.IsValueChangedByUser = edited;
-            }
-
+            this.MarkPropertyEditRows(target, dp, edited);
             this.EditReplayed?.Invoke(target, dp, value, edited);
         });
+    }
+
+    internal void MarkPropertyEditRows(DependencyObject target, DependencyProperty dp, bool edited)
+    {
+        foreach (var row in this.Properties.Where(p => ReferenceEquals(p.Target, target) && p.DependencyProperty == dp).ToList())
+        {
+            row.SetEditValidation(PropertyEditValidation.None);
+            row.IsValueChangedByUser = edited;
+        }
     }
 
     public object? Target

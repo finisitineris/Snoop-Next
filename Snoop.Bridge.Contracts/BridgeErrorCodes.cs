@@ -11,4 +11,6 @@ public static class BridgeErrorCodes
     public const string TargetExited = "TARGET_EXITED";
     public const string RateLimited = "RATE_LIMITED";
     public const string InspectorError = "INSPECTOR_ERROR";
+    public const string ReadOnlyProperty = "READ_ONLY_PROPERTY";
+    public const string TargetChanged = "TARGET_CHANGED";
 }

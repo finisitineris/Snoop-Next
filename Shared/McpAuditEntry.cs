@@ -29,6 +29,7 @@ internal enum McpAuditOutcome
     TimedOut,
     TargetNotAttached,
     StaleHandle,
+    TargetChanged,
 }
 
 internal sealed class McpAuditEntry

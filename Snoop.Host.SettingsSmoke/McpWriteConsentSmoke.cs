@@ -35,6 +35,8 @@ internal static partial class McpDashboardSmoke
         var prompt = WaitForWriteConsent(chooser, pending);
         Console.WriteLine("MCP packaged smoke: write review visible.");
         var requestId = VerifyWriteConsentWindow(prompt, owner, target, attachmentId, root, callerId);
+        Require((prompt.FindName("McpWriteApproveOnceButton") as Button)?.IsVisible != true,
+            "the review-only Opacity proposal does not offer once-only approval");
         var overlappingWrite = ReadConsentResult(BeginWriteReview(owner, attachmentId, rootHandle, out _, proposedValue: 0.5));
         RequireProbeReadError(overlappingWrite, "CONSENT_BUSY", null, out var busyWriteId);
         VerifyProbeReadAudit(audit, owner, busyWriteId, writeAction, "Mcp.Audit.ConsentBusy");
@@ -55,6 +57,8 @@ internal static partial class McpDashboardSmoke
         var closingPrompt = WaitForWriteConsent(chooser, closing);
         var closingId = VerifyWriteConsentWindow(closingPrompt, owner, target, attachmentId, root, closingCallerId,
             property: "Tag", valueType: "string", valuePreview: "\"审批\\n\\t拒绝\"");
+        Require((closingPrompt.FindName("McpWriteApproveOnceButton") as Button)?.IsVisible != true,
+            "the review-only Tag proposal does not offer once-only approval");
         Require(closingId != requestId, "the second review has its own correlation ID");
         closingPrompt.Dispatcher.Invoke(closingPrompt.Close);
         VerifyWriteConsentError(closing, "PERMISSION_DENIED", closingId);
@@ -112,7 +116,7 @@ internal static partial class McpDashboardSmoke
 
     private static Guid VerifyWriteConsentWindow(
         Window prompt, AuditRequest client, Process target, Guid attachmentId, IDictionary<string, object> root, Guid callerId,
-        string property = "Opacity", string valueType = "double", string valuePreview = "0.25")
+        string property = "Opacity", string valueType = "double", string valuePreview = "0.25", string mode = "overwrite_local")
     {
         var name = Find<TextBlock>(prompt, "McpWriteProcessName").Text;
         var start = target.StartTime.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.fffffff 'UTC'", CultureInfo.InvariantCulture);
@@ -130,8 +134,8 @@ internal static partial class McpDashboardSmoke
         Require(Find<TextBlock>(prompt, "McpWriteProperty").Text == property
                 && Find<TextBlock>(prompt, "McpWriteValueType").Text == valueType
                 && Find<TextBlock>(prompt, "McpWriteValue").Text == valuePreview
-                && Find<TextBlock>(prompt, "McpWriteMode").Text == "overwrite_local",
-            "the write review displays the requested property, typed value, and overwrite mode");
+                && Find<TextBlock>(prompt, "McpWriteMode").Text == mode,
+            "the write review displays the requested property, typed value, and mode");
         Require(Guid.TryParse(Find<TextBlock>(prompt, "McpWriteRequestId").Text, out var correlationId)
                 && correlationId != Guid.Empty && correlationId != callerId,
             "the write review shows a Host-generated correlation ID");

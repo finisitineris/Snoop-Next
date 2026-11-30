@@ -2,6 +2,8 @@ namespace Snoop.Host.SettingsSmoke.Fixture;
 
 using System;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Threading;
 
@@ -12,6 +14,9 @@ internal static class Program
     {
         Console.Error.WriteLine("Entered the WPF fixture.");
         var window = new Window { Title = args[0], Width = 240, Height = 100, ShowActivated = false };
+        var save = new Button { Name = "SaveButton", Content = "Save" };
+        AutomationProperties.SetAutomationId(save, "SaveButton");
+        window.Content = save;
         window.SetBinding(UIElement.OpacityProperty, new Binding
         {
             Source = 0.75,

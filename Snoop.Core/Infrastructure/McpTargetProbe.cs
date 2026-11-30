@@ -152,6 +152,15 @@ internal sealed class McpTargetProbe
 
     private async Task<byte[]> ReadAsync(byte[] frame, CancellationToken cancellationToken)
     {
+        if (ButtonContentRequestCodec.IsContentOperation(frame))
+        {
+            var change = this.inspector is SnoopUI workbench
+                ? await this.probe.ChangeButtonContentAsync(frame, workbench.CanApplyMcpButtonContent,
+                    workbench.TryApplyMcpButtonContent, cancellationToken).ConfigureAwait(false)
+                : ButtonContentResult.Failure(null, Guid.Empty, BridgeErrorCodes.NotSupported);
+            return ButtonContentResponseCodec.Encode(change);
+        }
+
         if (ElementInspectRequestCodec.IsInspectOperation(frame))
         {
             var inspection = await this.probe.InspectAsync(frame, cancellationToken).ConfigureAwait(false);

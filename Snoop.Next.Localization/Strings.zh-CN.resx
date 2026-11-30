@@ -148,6 +148,9 @@
   <data name="Mcp.Write.Property" xml:space="preserve"><value>属性</value></data>
   <data name="Mcp.Write.ValueType" xml:space="preserve"><value>值类型</value></data>
   <data name="Mcp.Write.Value" xml:space="preserve"><value>请求值</value></data>
+  <data name="Mcp.Write.BeforeValue" xml:space="preserve"><value>当前值</value></data>
+  <data name="Mcp.Write.ApproveOnce" xml:space="preserve"><value>仅本次允许</value></data>
+  <data name="Mcp.Write.OnceHint" xml:space="preserve"><value>仅本次允许会执行所示修改并向这个客户端返回修改前后的值。可在检查器中撤销。</value></data>
   <data name="Mcp.Write.Mode" xml:space="preserve"><value>请求模式</value></data>
   <data name="Mcp.Audit.Title" xml:space="preserve"><value>最近的 MCP 活动</value></data>
   <data name="Mcp.Audit.Empty" xml:space="preserve"><value>暂无 MCP 活动。</value></data>
@@ -163,6 +166,7 @@
   <data name="Mcp.Audit.InvalidValue" xml:space="preserve"><value>参数无效</value></data>
   <data name="Mcp.Audit.StaleCursor" xml:space="preserve"><value>游标已失效</value></data>
   <data name="Mcp.Audit.StaleHandle" xml:space="preserve"><value>元素句柄或游标不可用</value></data>
+  <data name="Mcp.Audit.TargetChanged" xml:space="preserve"><value>目标值在审批后发生变化</value></data>
   <data name="Mcp.Audit.RateLimited" xml:space="preserve"><value>请求受限</value></data>
   <data name="Mcp.Audit.InspectorError" xml:space="preserve"><value>发现失败</value></data>
   <data name="Mcp.Audit.TreeUnavailable" xml:space="preserve"><value>无法读取视觉树</value></data>

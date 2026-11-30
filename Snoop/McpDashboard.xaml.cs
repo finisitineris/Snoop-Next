@@ -213,6 +213,7 @@ internal partial class McpDashboard
                 McpAuditOutcome.InvalidValue => "Mcp.Audit.InvalidValue",
                 McpAuditOutcome.StaleCursor => "Mcp.Audit.StaleCursor",
                 McpAuditOutcome.StaleHandle => "Mcp.Audit.StaleHandle",
+                McpAuditOutcome.TargetChanged => "Mcp.Audit.TargetChanged",
                 McpAuditOutcome.RateLimited => "Mcp.Audit.RateLimited",
                 McpAuditOutcome.InspectorError when entry.Action == McpAuditAction.RequestAttach => "Mcp.Audit.ConsentUnavailable",
                 McpAuditOutcome.InspectorError when entry.Action == McpAuditAction.GetVisualTree => "Mcp.Audit.TreeUnavailable",

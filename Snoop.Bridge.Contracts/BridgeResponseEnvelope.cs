@@ -136,5 +136,6 @@ internal static class BridgeResponseEnvelope
     private static bool IsKnownErrorCode(string? code)
         => code is BridgeErrorCodes.InvalidValue or BridgeErrorCodes.NotSupported or BridgeErrorCodes.TargetNotAttached
             or BridgeErrorCodes.StaleHandle or BridgeErrorCodes.Timeout or BridgeErrorCodes.Cancelled
-            or BridgeErrorCodes.TargetExited or BridgeErrorCodes.RateLimited or BridgeErrorCodes.InspectorError;
+            or BridgeErrorCodes.TargetExited or BridgeErrorCodes.RateLimited or BridgeErrorCodes.InspectorError
+            or BridgeErrorCodes.ReadOnlyProperty or BridgeErrorCodes.TargetChanged;
 }

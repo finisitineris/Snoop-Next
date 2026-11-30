@@ -75,7 +75,7 @@ MCP 会话字段与客户端自报元数据不参与授权。面板同时记录�
 | `get_properties` | Read | `attachmentId`, `elementHandle`, `filter?`, `pageSize?` | 允许读取的属性值、值源、可写性与绑定状态 | 仅布局、可见性与交互状态属性 |
 | `get_binding_diagnostics` | Read | `attachmentId`, `elementHandle?`, `limit?` | Binding 错误和来源 | 同步到 UI 诊断中心 |
 | `capture_element` | ReadSensitive | `attachmentId`, `elementHandle?`, `maxWidth?` | image metadata + image content | 截图可能含敏感内容；单独开关与频率限制 |
-| `set_property` | Write | `attachmentId`, `elementHandle`, `property`, `value`, `mode`, `requestId` | 默认返回 `PERMISSION_DENIED`，开启后可进入本地审查 | 审查支持拒绝或关闭，属性值与绑定保持 |
+| `set_property` | Write | `attachmentId`, `elementHandle`, `property`, `value`, `mode`, `requestId` | 改前/后值、值源、绑定保留和撤销能力 | 默认只读。符合条件的按钮文本可由用户仅本次允许 |
 | `invoke_element` | Write | `attachmentId`, `elementHandle`, `action`, `requestId` | 操作结果 | UI Automation 允许动作白名单；方法调用等高风险另开能力 |
 | `detach_target` | WriteControl | `attachmentId`, `requestId` | 断开状态 | 用户可撤销，AI 控制操作需单独许可 |
 
@@ -139,7 +139,7 @@ MCP Tool Result 使用 SDK 与对应规范要求的外层消息；工具的 `str
 }
 ```
 
-错误码：`UNAUTHENTICATED`, `CLIENT_DISCONNECTED`, `PERMISSION_REQUIRED`, `PERMISSION_DENIED`, `CONSENT_BUSY`, `TARGET_NOT_ATTACHED`, `TARGET_EXITED`, `STALE_HANDLE`, `NOT_SUPPORTED`, `READ_ONLY_PROPERTY`, `INVALID_VALUE`, `TIMEOUT`, `CANCELLED`, `RATE_LIMITED`, `INSPECTOR_ERROR`。
+错误码：`UNAUTHENTICATED`, `CLIENT_DISCONNECTED`, `PERMISSION_REQUIRED`, `PERMISSION_DENIED`, `CONSENT_BUSY`, `TARGET_NOT_ATTACHED`, `TARGET_EXITED`, `TARGET_CHANGED`, `STALE_HANDLE`, `NOT_SUPPORTED`, `READ_ONLY_PROPERTY`, `INVALID_VALUE`, `TIMEOUT`, `CANCELLED`, `RATE_LIMITED`, `INSPECTOR_ERROR`。
 
 所有 ToolError 要映射到 MCP 规定的 tool-level 错误或协议层错误，不把业务错误伪装 HTTP 500；客户端没有结构化支持时给简短文本摘要，避免泄漏业务机密。
 
@@ -155,6 +155,7 @@ MCP Tool Result 使用 SDK 与对应规范要求的外层消息；工具的 `str
 - 树读取 `payload` 必须提供 `depth`（0–6）和 `pageSize`（1–250）。这两个值采用十进制 JSON 整数字面量，不带小数或指数。可省略 `root` 和 `cursor`，也可显式传 `null`。非空值仅使用 ASCII 字母、数字、`_`、`-`，长度分别限制在 1–128 和 1–256。请求和 `payload` 都拒绝未定义字段。
 - [元素摘要请求 Schema](contracts/ipc-inspect-element.schema.json) 使用相同版本、关联字段和截止时间。它的 `payload` 仅含 `elementHandle`，字符与树根句柄相同，长度限于 1–128。
 - [属性读取请求 Schema](contracts/ipc-get-properties.schema.json) 使用相同版本、关联字段和截止时间。`payload` 包含 `elementHandle` 及可选的 `filter`、`pageSize`，范围与工具参数一致。
+- 按钮文本写入使用同一关联 ID 的 `prepare_button_content` 和 `set_button_content`。准备操作只读取已批准元素的本地字符串，申请执行时还要发送审批展示的 `expectedBefore`。Probe 仅消费一次仍有效的匹配快照。
 - 请求编解码器限制 UTF-8 JSON 帧为 16 KiB，验证日期和时间是否真实存在，并根据接收方的 UTC 时钟和当前 `attachmentId` 校验截止时间与目标范围。只读 Probe 通过已认证的命名管道接收该帧，并在目标 Dispatcher 上读取真实 WPF 视觉树。
 - 树读取可根据运行环境采用低于 Schema 上限的分页和深度预算。视觉树响应限制为 2 MiB，失败响应只携带关联字段和预定义错误码。截图另走有界的分块或二进制传输。
 - IPC 线程不能直接触碰 WPF `DependencyObject`，须 marshal 到对应目标 `Dispatcher`。目标死锁/挂起时返回超时；禁止无限同步阻塞。
@@ -265,8 +266,12 @@ Probe 只读取允许列表中适用于节点的 WPF 依赖属性。允许的属
 拒绝、关闭窗口或按 Escape 会返回 `PERMISSION_DENIED`，保留目标属性和绑定。关闭写入请求模式、客户端撤销、Host 停止、目标会话失效或超时会撤下待审请求。
 审计仅记录操作、结果、认证客户端和 Host 关联 ID。拟写入值只通过启动器私有控制通道传送。
 
-后续获准执行的写入将返回 `before`、`after`、`valueSource`、`bindingPreserved`、`canUndo` 和可选的 `undoToken`。
-覆盖绑定或清除来源需要明确确认 `overwrite_local`，可无损回滚的情况应单独标记。
+当前可执行的写入范围为标准 WPF `Button.Content` 的本地字符串，使用 `preserve_binding`。原值和请求值最多各 256 个 UTF-16 代码单元。
+启动器显示原值和请求值，用户选择“仅本次允许”后，Host 再核对会话，Probe 再核对元素范围、值来源和原值。原值变化时返回 `TARGET_CHANGED`。
+执行结果返回 `before`、`after`、`valueSource`、`bindingPreserved` 和 `canUndo`。修改进入本地检查器的现有属性编辑历史，可通过检查器撤销。
+
+审批消费后，Host 在当前配对与附加会话中保留最多 128 条结果。相同 `requestId` 和参数回放原结果，提交不同参数复用该 ID 返回 `INVALID_VALUE`。
+回放使用新的审计关联 ID。传输中断导致结果无法确认时，回放保留该结果且不会重发修改。独立的写入请求需要重新审批。
 
 ## 8. 生产级测试要求
 

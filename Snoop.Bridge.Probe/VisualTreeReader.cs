@@ -2,8 +2,11 @@ namespace Snoop.Bridge.Probe;
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using Snoop.Bridge.Contracts;
@@ -15,12 +18,14 @@ internal sealed class VisualTreeReader
     // A tree read can issue handles for descendants below its permitted subtree root depth.
     private const int MaxIssuedHandleParentLinks = MaxScopeParentLinks + IpcRequestCodec.MaxTreeDepth;
     private const int MaxTextLength = 256;
+    private const int PreparationSeconds = 40;
     private static readonly string[] InspectCapabilities = { "visual_tree" };
 
     private readonly WeakReference<DependencyObject> attachedRoot;
     private readonly VisualHandleTable handles = new();
     private readonly Dictionary<string, Cursor> cursors = new(StringComparer.Ordinal);
     private readonly List<string> cursorOrder = new(MaxCursors);
+    private PreparedButtonContent? preparedButtonContent;
 
     public VisualTreeReader(DependencyObject root)
     {
@@ -222,6 +227,120 @@ internal sealed class VisualTreeReader
 
         PropertiesReadResult Fail(string errorCode)
             => PropertiesReadResult.Failure(request.RequestId, request.AttachmentId, errorCode);
+    }
+
+    public ButtonContentResult ChangeButtonContent(
+        ButtonContentRequest request,
+        Func<bool> canRecordEdit,
+        Func<Button, string, string, CancellationToken, DateTimeOffset, bool> applyEdit,
+        CancellationToken cancellationToken,
+        DateTimeOffset stopBy)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (request.ExpectedBefore is null)
+        {
+            // The attached Host coordinates one pending approval for this Probe at a time.
+            this.preparedButtonContent = null;
+        }
+        else if (!this.TryConsumeButtonContentPreparation(request))
+        {
+            return Fail(BridgeErrorCodes.TargetChanged);
+        }
+
+        if (!this.attachedRoot.TryGetTarget(out var root))
+        {
+            return Fail(BridgeErrorCodes.TargetExited);
+        }
+
+        var target = this.ResolveScopedElement(root, request.ElementHandle, cancellationToken, out _);
+        if (target is null)
+        {
+            return Fail(BridgeErrorCodes.StaleHandle);
+        }
+
+        if (target is not Button button || button.GetType() != typeof(Button)
+            || !canRecordEdit() || ReadLocalButtonContent(button) is not { } before)
+        {
+            return Fail(BridgeErrorCodes.ReadOnlyProperty);
+        }
+
+        if (request.ExpectedBefore is { } expected && !string.Equals(before, expected, StringComparison.Ordinal))
+        {
+            return Fail(BridgeErrorCodes.TargetChanged);
+        }
+
+        if (string.Equals(before, request.NewContent, StringComparison.Ordinal))
+        {
+            return Fail(BridgeErrorCodes.InvalidValue);
+        }
+
+        var inScope = FindScopePathLength(button, root, cancellationToken, MaxIssuedHandleParentLinks) != 0;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (DateTimeOffset.UtcNow >= stopBy)
+        {
+            return Fail(BridgeErrorCodes.Timeout);
+        }
+
+        if (!inScope)
+        {
+            return Fail(BridgeErrorCodes.StaleHandle);
+        }
+
+        if (request.ExpectedBefore is null)
+        {
+            this.preparedButtonContent = new PreparedButtonContent(request.RequestId, request.ElementHandle, request.NewContent, before);
+            return ButtonContentResult.Success(request.RequestId, request.AttachmentId,
+                new ButtonContentChange(request.ElementHandle, before, before, canUndo: false));
+        }
+
+        if (!applyEdit(button, before, request.NewContent, cancellationToken, stopBy))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Fail(DateTimeOffset.UtcNow >= stopBy ? BridgeErrorCodes.Timeout : BridgeErrorCodes.InspectorError);
+        }
+
+        return ButtonContentResult.Success(request.RequestId, request.AttachmentId,
+            new ButtonContentChange(request.ElementHandle, before, request.NewContent, canUndo: true));
+
+        ButtonContentResult Fail(string errorCode)
+            => ButtonContentResult.Failure(request.RequestId, request.AttachmentId, errorCode);
+    }
+
+    private bool TryConsumeButtonContentPreparation(ButtonContentRequest request)
+    {
+        if (this.preparedButtonContent is not { } prepared)
+        {
+            return false;
+        }
+
+        if (Stopwatch.GetTimestamp() - prepared.CreatedAt >= PreparationSeconds * Stopwatch.Frequency)
+        {
+            this.preparedButtonContent = null;
+            return false;
+        }
+
+        if (prepared.RequestId != request.RequestId || prepared.ElementHandle != request.ElementHandle
+            || prepared.NewContent != request.NewContent || prepared.Before != request.ExpectedBefore)
+        {
+            return false;
+        }
+
+        this.preparedButtonContent = null;
+        return true;
+    }
+
+    private static string? ReadLocalButtonContent(Button button)
+    {
+        var property = ContentControl.ContentProperty;
+        var source = DependencyPropertyHelper.GetValueSource(button, property);
+        if (button.IsSealed || source.BaseValueSource != BaseValueSource.Local || source.IsExpression
+            || source.IsAnimated || source.IsCoerced || source.IsCurrent || BindingOperations.IsDataBound(button, property))
+        {
+            return null;
+        }
+
+        return button.ReadLocalValue(property) is string { Length: <= ButtonContentRequestCodec.MaximumContentLength } content
+            ? content : null;
     }
 
     private DependencyObject? ResolveScopedElement(DependencyObject root, string handle, CancellationToken cancellationToken,
@@ -436,6 +555,27 @@ internal sealed class VisualTreeReader
         public bool DepthPruned { get; }
 
         public IReadOnlyList<Frame> Frontier { get; }
+    }
+
+    private sealed class PreparedButtonContent
+    {
+        public PreparedButtonContent(string requestId, string elementHandle, string newContent, string before)
+        {
+            this.RequestId = requestId;
+            this.ElementHandle = elementHandle;
+            this.NewContent = newContent;
+            this.Before = before;
+        }
+
+        public string RequestId { get; }
+
+        public string ElementHandle { get; }
+
+        public string NewContent { get; }
+
+        public string Before { get; }
+
+        public long CreatedAt { get; } = Stopwatch.GetTimestamp();
     }
 
     private readonly struct NodeDraft

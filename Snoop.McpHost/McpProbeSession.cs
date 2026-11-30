@@ -1,6 +1,7 @@
 namespace Snoop;
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -11,15 +12,19 @@ using Snoop.Bridge.Transport;
 
 internal sealed record McpProbeReadResult(object? Data, string? ErrorCode);
 
+internal sealed record McpWriteReplay(McpPropertyWriteRequest Request, McpProbeReadResult Reply);
+
 internal sealed class McpProbeSession : IDisposable
 {
     private const string CapabilityCheckHandle = "inspect-capability-check";
+    private const int MaximumConsumedWrites = 128;
 
     private readonly object gate = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly BridgeProcessIdentity target;
     private readonly byte[] key;
     private readonly BridgeBootstrapConnection connection;
+    private readonly Dictionary<string, McpWriteReplay> writeReplays = new(StringComparer.Ordinal);
     private bool reading;
     private bool disposed;
 
@@ -46,6 +51,16 @@ internal sealed class McpProbeSession : IDisposable
     public bool SupportsElementInspection { get; private set; }
 
     public bool SupportsPropertyReads { get; private set; }
+
+    // The consent gate serializes all replay access. Keeping the cache on the session
+    // binds caller IDs to the exact pairing and attachment that consumed the approvals.
+    public bool HasWriteReplaySpace => this.writeReplays.Count < MaximumConsumedWrites;
+
+    public McpWriteReplay? FindWriteReplay(string callerRequestId)
+        => this.writeReplays.TryGetValue(callerRequestId, out var replay) ? replay : null;
+
+    public void RememberWriteReply(McpPropertyWriteRequest request, McpProbeReadResult reply)
+        => this.writeReplays[request.CallerRequestId] = new McpWriteReplay(request, reply);
 
     public async Task<bool> VerifyReadyAsync(CancellationToken cancellationToken)
     {
@@ -96,6 +111,9 @@ internal sealed class McpProbeSession : IDisposable
             ? this.ExchangeAsync(frame, response => DecodeProperties(response, request), cancellationToken)
             : Task.FromResult(Failure(BridgeErrorCodes.NotSupported));
 
+    public Task<McpProbeReadResult> ExchangeButtonContentAsync(ButtonContentRequest request, CancellationToken cancellationToken)
+        => this.ExchangeAsync(ButtonContentRequestCodec.Encode(request), response => DecodeButtonContent(response, request), cancellationToken);
+
     private static McpProbeReadResult DecodeInspection(
         byte[] response, ElementInspectRequest request, bool allowLegacyUnsupported = false)
     {
@@ -143,6 +161,34 @@ internal sealed class McpProbeSession : IDisposable
         }
 
         return new McpProbeReadResult(result.Page, result.ErrorCode);
+    }
+
+    private static McpProbeReadResult DecodeButtonContent(byte[] response, ButtonContentRequest request)
+    {
+        if (!ButtonContentResponseCodec.TryDecode(response, out var result) || result is null)
+        {
+            return Failure(BridgeErrorCodes.InspectorError);
+        }
+
+        if (request.ExpectedBefore is null && IsLegacyUnsupported(result.RequestId, result.AttachmentId, result.ErrorCode))
+        {
+            return Failure(BridgeErrorCodes.NotSupported);
+        }
+
+        if (result.RequestId != request.RequestId || result.AttachmentId != request.AttachmentId)
+        {
+            return Failure(BridgeErrorCodes.InspectorError);
+        }
+
+        if (result.Change is { } change && (change.ElementHandle != request.ElementHandle
+            || (request.ExpectedBefore is null
+                ? change.CanUndo || change.Before != change.After
+                : !change.CanUndo || change.Before != request.ExpectedBefore || change.After != request.NewContent)))
+        {
+            return Failure(BridgeErrorCodes.InspectorError);
+        }
+
+        return new McpProbeReadResult(result.Change, result.ErrorCode);
     }
 
     // Older probes reject unknown operations before reading correlation fields.
