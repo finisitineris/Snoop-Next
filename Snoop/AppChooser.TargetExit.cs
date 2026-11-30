@@ -64,14 +64,20 @@ public partial class AppChooser
             return;
         }
 
-        if (!IsTargetWindowAvailable(window, processId))
+        if (!WindowInfo.IsOwnedByProcess(window.HWnd, processId))
         {
             this.CheckUnavailableTarget(window, processId, windowUnavailable: true);
             return;
         }
 
-        var process = NativeMethods.OpenProcess(NativeMethods.ProcessAccessFlags.Synchronize, false, processId);
-        var windowUnavailable = !IsTargetWindowAvailable(window, processId);
+        if (window.ProcessCreationTime == 0)
+        {
+            return;
+        }
+
+        var process = NativeMethods.OpenProcess(
+            NativeMethods.ProcessAccessFlags.QueryLimitedInformation | NativeMethods.ProcessAccessFlags.Synchronize, false, processId);
+        var windowUnavailable = !WindowInfo.IsOwnedByProcess(window.HWnd, processId);
         if (process.IsInvalid || windowUnavailable)
         {
             var processExited = !process.IsInvalid
@@ -89,12 +95,21 @@ public partial class AppChooser
             return;
         }
 
+        var currentCreationTime = NativeMethods.GetProcessCreationFileTime(process);
+        if (currentCreationTime != window.ProcessCreationTime)
+        {
+            process.Dispose();
+            if (currentCreationTime != 0)
+            {
+                this.InvalidateSelectedTarget(window, processExited: false);
+            }
+
+            return;
+        }
+
         this.observedTarget = new TargetObservation(window, process);
         this.targetExitTimer.Start();
     }
-
-    private static bool IsTargetWindowAvailable(WindowInfo window, int processId)
-        => NativeMethods.GetWindowThreadProcessId(window.HWnd, out var ownerId) != 0 && ownerId == processId;
 
     private void CheckUnavailableTarget(WindowInfo window, int processId, bool windowUnavailable)
     {

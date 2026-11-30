@@ -90,7 +90,7 @@
   <data name="Chooser.AttachAccessDenied" xml:space="preserve"><value>Windows denied access. Check that Snoop can run and that you have permission to inspect this target. Retry to choose a target again.</value></data>
   <data name="Chooser.AttachElevationCanceled" xml:space="preserve"><value>Windows canceled the elevation request. Retry to choose a target and review the Windows prompt if it appears.</value></data>
   <data name="Chooser.FailureDetails" xml:space="preserve"><value>Technical details</value></data>
-  <data name="Chooser.TargetUnavailable" xml:space="preserve"><value>The selected target process is no longer available.</value></data>
+  <data name="Chooser.TargetUnavailable" xml:space="preserve"><value>The selected process instance could not be verified. Refresh the list and select the target again.</value></data>
   <data name="Chooser.TargetExited" xml:space="preserve"><value>Target process has exited.</value></data>
   <data name="Chooser.Retry" xml:space="preserve"><value>Retry</value></data>
 </root>

@@ -182,6 +182,10 @@ internal static class LauncherAttachFailureSmoke
                 VerifyAttempt(target.Id);
                 Console.WriteLine("PASS: the native attach error clears target actions, localizes its retry and close buttons, and retries only after explicit reselection.");
 
+                var targetRow = SelectableTarget(picker, target.Id)
+                    ?? throw new InvalidOperationException("The launcher must still list the live fixture after the failed attempt.");
+                LauncherProcessInstanceSmoke.Verify(chooser, picker, targetRow, target, () => SetHelperExitCode(0),
+                    () => File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ObservationFile)), VerifyAttempt);
                 WorkbenchReturnToPickerSmoke.Verify(chooser, picker, () => SetHelperExitCode(0), VerifyAttempt);
                 LauncherTargetExitSmoke.Verify(chooser, picker, target, () => SetHelperExitCode(0), VerifyAttempt);
                 CheckCloseDuringAttempt();

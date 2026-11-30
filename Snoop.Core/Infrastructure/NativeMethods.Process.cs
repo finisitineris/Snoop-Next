@@ -22,6 +22,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security;
 using Microsoft.Win32.SafeHandles;
+using FILETIME = System.Runtime.InteropServices.ComTypes.FILETIME;
 
 public static partial class NativeMethods
 {
@@ -169,6 +170,16 @@ public static partial class NativeMethods
     {
         return OpenProcess(flags, false, proc.Id);
     }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessTimes(ProcessHandle process, out FILETIME creation, out FILETIME exit,
+        out FILETIME kernel, out FILETIME user);
+
+    public static long GetProcessCreationFileTime(ProcessHandle process)
+        => !process.IsInvalid && GetProcessTimes(process, out var creation, out _, out _, out _)
+            ? ((long)creation.dwHighDateTime << 32) | (uint)creation.dwLowDateTime
+            : 0;
 
     [DebuggerDisplay("{" + nameof(szModule) + "}")]
     [StructLayout(LayoutKind.Sequential)]
