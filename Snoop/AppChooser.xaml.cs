@@ -92,6 +92,8 @@ public partial class AppChooser
         this.WindowInfos.SortDescriptions.Add(new SortDescription(nameof(WindowInfo.OwningProcessId), ListSortDirection.Ascending));
 
         this.InitializeComponent();
+        this.WindowInfos.CurrentChanged += this.HandleCurrentTargetChanged;
+        this.targetExitTimer.Tick += this.HandleTargetExitTick;
         this.singleRowMinimumWidth = this.MinWidth;
         this.preferredWidth = this.Width;
         this.Loaded += this.HandleChooserLoaded;
@@ -285,7 +287,7 @@ public partial class AppChooser
         this.Top = Math.Max(work.Top, Math.Min(origin.Y, work.Bottom - this.Height));
     }
 
-    public void Refresh() => this.Refresh(selectSingleTarget: true);
+    public void Refresh() => this.Refresh(selectSingleTarget: !this.HasTargetExitNotice);
 
     private void Refresh(bool selectSingleTarget)
     {
@@ -422,6 +424,11 @@ public partial class AppChooser
     protected override void OnClosed(EventArgs e)
     {
         this.isClosed = true;
+        this.WindowInfos.CurrentChanged -= this.HandleCurrentTargetChanged;
+        this.targetObservationUpdate?.Abort();
+        this.targetExitTimer.Tick -= this.HandleTargetExitTick;
+        this.StopObservingTarget();
+        this.pendingExitedTarget = null;
         this.launcherReturnWait?.Unregister(null);
         this.launcherReturnEvent?.Dispose();
         SystemEvents.UserPreferenceChanged -= this.HandleSystemPreferenceChanged;
@@ -463,14 +470,25 @@ public partial class AppChooser
             return;
         }
 
+        if (ReferenceEquals(this.WindowInfos.CurrentItem, window))
+        {
+            this.ObserveCurrentTarget();
+            this.CheckSelectedTargetExit();
+            if (!ReferenceEquals(this.WindowInfos.CurrentItem, window))
+            {
+                return;
+            }
+        }
+
         var target = window.Description;
         this.windowsComboBox.IsDropDownOpen = false;
+        this.SetValue(HasTargetExitNoticePropertyKey, false);
         this.SetValue(IsAttachingPropertyKey, true);
         CommandManager.InvalidateRequerySuggested();
 
         var returnToken = startTarget == SnoopStartTarget.SnoopUI ? this.GetLauncherReturnToken() : Guid.Empty;
         var result = await window.AttachAsync(startTarget, returnToken).ConfigureAwait(false);
-        _ = this.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => this.CompleteAttach(startTarget, target, result)));
+        _ = this.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => this.CompleteAttach(window, startTarget, target, result)));
     }
 
     private Guid GetLauncherReturnToken()
@@ -534,16 +552,11 @@ public partial class AppChooser
         ApplicationCommands.Find.Execute(null, this);
     }
 
-    private void CompleteAttach(SnoopStartTarget startTarget, string target, AttachResult result)
+    private void CompleteAttach(WindowInfo window, SnoopStartTarget startTarget, string target, AttachResult result)
     {
         if (this.isClosed)
         {
             return;
-        }
-
-        if (!result.Success)
-        {
-            this.WindowInfos.MoveCurrentToPosition(-1);
         }
 
         this.SetValue(IsAttachingPropertyKey, false);
@@ -556,12 +569,14 @@ public partial class AppChooser
             return;
         }
 
-        if (result.Success)
+        var exitedTarget = this.CheckSelectedTargetExit();
+        if (result.Success || ReferenceEquals(exitedTarget, window))
         {
             this.TryReturnToTargetPicker();
             return;
         }
 
+        this.WindowInfos.MoveCurrentToPosition(-1);
         var failureTitleKey = startTarget == SnoopStartTarget.Zoomer ? "Chooser.MagnifyFailed" : "Chooser.InspectFailed";
         var failure = new AttachFailureDialog(failureTitleKey, target, result.AttachException);
         if (this.IsVisible)

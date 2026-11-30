@@ -91,5 +91,6 @@
   <data name="Chooser.AttachElevationCanceled" xml:space="preserve"><value>Windows 已取消提权请求。点击「重试」可重新选择目标。如有 Windows 提示，请查看后再决定。</value></data>
   <data name="Chooser.FailureDetails" xml:space="preserve"><value>技术详情</value></data>
   <data name="Chooser.TargetUnavailable" xml:space="preserve"><value>所选目标进程已经不可用。</value></data>
+  <data name="Chooser.TargetExited" xml:space="preserve"><value>目标进程已退出。</value></data>
   <data name="Chooser.Retry" xml:space="preserve"><value>重试</value></data>
 </root>

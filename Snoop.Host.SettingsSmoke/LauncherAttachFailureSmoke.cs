@@ -183,6 +183,7 @@ internal static class LauncherAttachFailureSmoke
                 Console.WriteLine("PASS: the native attach error clears target actions, localizes its retry and close buttons, and retries only after explicit reselection.");
 
                 WorkbenchReturnToPickerSmoke.Verify(chooser, picker, () => SetHelperExitCode(0), VerifyAttempt);
+                LauncherTargetExitSmoke.Verify(chooser, picker, target, () => SetHelperExitCode(0), VerifyAttempt);
                 CheckCloseDuringAttempt();
 
                 void SelectTarget()
