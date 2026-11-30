@@ -108,11 +108,13 @@ MCP Tool Result 使用 SDK 与对应规范要求的外层消息；工具的 `str
 
 ## 5. 原生 IPC 约束（Named Pipes）
 
-- Named Pipes 只在本机，访问 ACL 限定同一用户 SID + UI/probe 授权用户，Host 与 Probe 需双向证明身份/连接方，防同机冒用。
+- 命名管道由 Windows 内核拒绝远程客户端。端点 ACL 允许创建端点的用户 SID，双方核对 Windows 会话，并将内核报告的两个进程 ID 与各自的随机数纳入双向 HMAC-SHA256 握手。
+- 每个端点处理一次请求。创建方应随机生成管道名称和 32 字节密钥，通过受控通道交给通信双方。握手及帧使用独立用途标识，帧校验通过后才转交 Probe。响应由客户端确认后关闭连接。
+- 接入 Probe 后，断连或提前收到额外数据会取消在途读取。连接后的握手与收发最多等待五秒，Probe 自己的读取截止时间仍适用。
 - 初始 [IPC 请求 Schema](contracts/ipc-envelope.schema.json) 定义 `protocolVersion`、`requestId`、`attachmentId`、`operation`、`deadlineUtc`、`payload` 六个必填字段。`protocolVersion` 固定为 `1.0`，`operation` 固定为 `get_visual_tree`。`requestId` 长 1–128，字符限于 ASCII 字母、数字、`_`、`.`、`-`。`attachmentId` 为非零连字符 UUID，`deadlineUtc` 使用以 `Z` 结尾的 UTC 时间，可带 1–7 位小数秒。
 - 树读取 `payload` 必须提供 `depth`（0–6）和 `pageSize`（1–250）。这两个值采用十进制 JSON 整数字面量，不带小数或指数。可省略 `root` 和 `cursor`，也可显式传 `null`。非空值仅使用 ASCII 字母、数字、`_`、`-`，长度分别限制在 1–128 和 1–256。请求和 `payload` 都拒绝未定义字段。
-- 请求编解码器限制 UTF-8 JSON 帧为 16 KiB，验证日期和时间是否真实存在，并根据接收方的 UTC 时钟和当前 `attachmentId` 校验截止时间与目标范围。当前只读 Probe 已接收该帧并在目标 Dispatcher 上读取真实 WPF 视觉树。命名管道传输、身份认证和 MCP 工具接入属于后续阶段。
-- 树读取可根据运行环境采用低于 Schema 上限的分页和深度预算。响应还需限制输出总字节（初始建议为 2 MiB 结构化文本）。截图另走有界的分块或二进制传输。
+- 请求编解码器限制 UTF-8 JSON 帧为 16 KiB，验证日期和时间是否真实存在，并根据接收方的 UTC 时钟和当前 `attachmentId` 校验截止时间与目标范围。只读 Probe 可通过已认证的命名管道接收该帧并在目标 Dispatcher 上读取真实 WPF 视觉树。MCP 工具注册和客户端授权属于后续阶段。
+- 树读取可根据运行环境采用低于 Schema 上限的分页和深度预算。视觉树响应限制为 2 MiB，失败响应只携带关联字段和预定义错误码。截图另走有界的分块或二进制传输。
 - IPC 线程不能直接触碰 WPF `DependencyObject`，须 marshal 到对应目标 `Dispatcher`。目标死锁/挂起时返回超时；禁止无限同步阻塞。
 - 版本协商：`protocolVersion=1.0`；兼容扩展使用 capabilities；breaking changes 升大版本。旧 Probe 明确返回不支持，不猜测数据字段。
 - 如果 UI 在目标进程中，不能把高权限审批绕过 Host 直接进入 Probe；所有来自外部 AI 的写入要带上经 Host 校验的最小能力授权上下文，Probe 也检查 attachmentId/operation。
