@@ -16,12 +16,6 @@ public static class VisualTreeResponseCodec
     private const int MaxCursorLength = 256;
     private const int MaxMetadataLength = 256;
 
-    private static readonly JsonDocumentOptions DocumentOptions = new()
-    {
-        AllowDuplicateProperties = false,
-        MaxDepth = 8,
-    };
-
     private static readonly string[] CaptureTimeFormats =
     {
         "yyyy-MM-dd'T'HH:mm:ss'Z'",
@@ -94,7 +88,7 @@ public static class VisualTreeResponseCodec
 
         try
         {
-            using var document = JsonDocument.Parse(frame, DocumentOptions);
+            using var document = BridgeJsonDocument.Parse(frame);
             response = ReadResponse(document.RootElement);
             return response is not null;
         }
@@ -233,7 +227,7 @@ public static class VisualTreeResponseCodec
     }
 
     private static bool IsObjectWithPropertyCount(JsonElement element, int count)
-        => element.ValueKind == JsonValueKind.Object && element.GetPropertyCount() == count;
+        => element.ValueKind == JsonValueKind.Object && BridgeJsonDocument.GetPropertyCount(element) == count;
 
     private static bool IsValidPage(VisualTreePage page)
     {

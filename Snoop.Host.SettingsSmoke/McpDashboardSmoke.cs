@@ -146,7 +146,7 @@ internal static partial class McpDashboardSmoke
             Console.WriteLine("PASS: MCP dashboard starts stopped, recovers from a loopback port conflict, and releases its listener on stop or launcher close");
             Console.WriteLine("PASS: MCP dashboard displays redacted, correlated audit outcomes, retains them after closing and stopping, and clears them on restart");
             Console.WriteLine("PASS: MCP dashboard shows distinct pairings and client audit IDs, revokes only the selected pairing, and invalidates remaining credentials on restart");
-            Console.WriteLine("PASS: MCP attach consent identifies the owned WPF target, audits approval and dismissal, and clears pending requests on revocation, Host stop or launcher close");
+            Console.WriteLine("PASS: MCP attach consent identifies the owned WPF target, refuses a session without its helper, and clears pending requests on revocation, Host stop or launcher close");
             return 0;
         }
         catch (Exception exception)
@@ -184,7 +184,7 @@ internal static partial class McpDashboardSmoke
         => IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
                              .Any(endpoint => endpoint.Address.Equals(IPAddress.Loopback) && endpoint.Port == port);
 
-    private static void WaitFor(Func<bool> condition, string expected)
+    private static void WaitFor(Func<bool> condition, string expected, TimeSpan? timeout = null)
     {
         if (condition())
         {
@@ -195,7 +195,8 @@ internal static partial class McpDashboardSmoke
         var stopwatch = Stopwatch.StartNew();
         var frame = new DispatcherFrame();
         var timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(25) };
-        timer.Tick += (_, _) => frame.Continue = !condition() && stopwatch.Elapsed < TimeSpan.FromSeconds(20);
+        var budget = timeout ?? TimeSpan.FromSeconds(20);
+        timer.Tick += (_, _) => frame.Continue = !condition() && stopwatch.Elapsed < budget;
         timer.Start();
         try
         {

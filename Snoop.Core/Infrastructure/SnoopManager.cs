@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
@@ -64,12 +65,34 @@ public class SnoopManager
         }
     }
 
+    [PublicAPI]
+    public static int StartMcpSnoop(string settingsFile)
+    {
+        try
+        {
+            var settingsData = TransientSettingsData.LoadCurrent(settingsFile);
+            if (settingsData.McpAttachmentId == Guid.Empty || settingsData.McpHostProcessId <= 0 || settingsData.McpHostCreationTime <= 0)
+            {
+                return 2;
+            }
+
+            InspectorLocalization.Default.InitializeFrom(settingsData);
+            AttachAssemblyResolveHandler(AppDomain.CurrentDomain);
+            McpProbeAssemblyResolver.Initialize();
+            return ScheduleMcpTargetProbe(settingsData) ? 0 : 2;
+        }
+        catch (Exception exception)
+        {
+            LogHelper.WriteWarning($"The MCP Probe startup request failed ({exception.GetType().Name}).");
+            return 1;
+        }
+    }
+
     private bool StartSnoopInstance(string settingsFile)
     {
         LogHelper.WriteLine("Starting snoop...");
 
         var settingsData = TransientSettingsData.LoadCurrent(settingsFile);
-
         IList<AppDomain>? appDomains = null;
 
         if (settingsData.MultipleAppDomainMode != MultipleAppDomainMode.NeverUse)
@@ -170,6 +193,13 @@ public class SnoopManager
 
         return succeeded;
     }
+
+    // The process that loaded Snoop.Core may be outside the install directory.
+    // Install the scoped resolver before the JIT resolves the Probe's dependencies.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool ScheduleMcpTargetProbe(TransientSettingsData settingsData)
+        => McpTargetProbe.TrySchedule(settingsData, target =>
+            CreateSnoopWindow(settingsData, new DispatcherRootObjectPair(target.Dispatcher, target), () => new SnoopUI()));
 
     public bool RunInCurrentAppDomain(TransientSettingsData settingsData)
     {

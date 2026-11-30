@@ -20,6 +20,17 @@
                  ConfigurableDirectory="INSTALLDIR">
             <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\Snoop.*" />
             <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\System.Management.Automation.dll" />
+            <!-- Runtime dependencies of the injected .NET Framework Probe assemblies. -->
+            <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\Microsoft.Bcl.AsyncInterfaces.dll" />
+            <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\System.Buffers.dll" />
+            <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\System.IO.Pipelines.dll" />
+            <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\System.Memory.dll" />
+            <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\System.Numerics.Vectors.dll" />
+            <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\System.Runtime.CompilerServices.Unsafe.dll" />
+            <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\System.Text.Encodings.Web.dll" />
+            <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\System.Text.Json.dll" />
+            <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\System.Threading.Tasks.Extensions.dll" />
+            <Files Directory="net462" Include="$(var.BuildOutputDirectory)\net462\System.ValueTuple.dll" />
 
             <Files Directory="net60" Include="$(var.BuildOutputDirectory)\net6.0-windows\Snoop.*" />
 

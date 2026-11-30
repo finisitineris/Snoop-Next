@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>$(MinTargetFramework);netstandard2.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>$(MinTargetFramework);netstandard2.0;net6.0;net10.0</TargetFrameworks>
     <OutputPath>$(MSBuildThisFileDirectory)bin/$(Configuration)/</OutputPath>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
-  <ItemGroup Condition="'$(TargetFramework)' != 'net10.0'">
+  <ItemGroup Condition="'$(TargetFramework)' == '$(MinTargetFramework)' or '$(TargetFramework)' == 'netstandard2.0'">
     <PackageReference Include="System.Text.Json" />
   </ItemGroup>
 </Project>

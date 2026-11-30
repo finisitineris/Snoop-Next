@@ -144,7 +144,8 @@ public partial class AppChooser
 
     public bool IsAttaching => (bool)this.GetValue(IsAttachingProperty);
 
-    private bool CanStartAttach => !this.IsAttaching && !this.isClosed && this.IsEnabled && !ComponentDispatcher.IsThreadModal;
+    private bool CanStartAttach => !this.IsAttaching && this.mcpAttachWorker is not { IsCompleted: false }
+                                   && !this.isClosed && this.IsEnabled && !ComponentDispatcher.IsThreadModal;
 
     private void ClearTargetFilters()
     {
@@ -412,7 +413,7 @@ public partial class AppChooser
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (this.IsAttaching)
+        if (this.IsAttaching && !this.waitingForMcpAttach)
         {
             this.closeAfterAttach = true;
             base.OnClosing(e);
@@ -450,7 +451,7 @@ public partial class AppChooser
 
     private void HandleCanInspectOrMagnifyCommand(object sender, CanExecuteRoutedEventArgs e)
     {
-        e.CanExecute = !this.IsAttaching && this.WindowInfos.CurrentItem is not null;
+        e.CanExecute = this.CanStartAttach && this.WindowInfos.CurrentItem is not null;
         e.Handled = true;
     }
 
@@ -492,14 +493,19 @@ public partial class AppChooser
         }
 
         var target = window.Description;
-        this.windowsComboBox.IsDropDownOpen = false;
-        this.SetValue(HasTargetExitNoticePropertyKey, false);
-        this.SetValue(IsAttachingPropertyKey, true);
-        CommandManager.InvalidateRequerySuggested();
+        this.BeginAttachProgress();
 
         var returnToken = startTarget == SnoopStartTarget.SnoopUI ? this.GetLauncherReturnToken() : Guid.Empty;
         var result = await window.AttachAsync(startTarget, returnToken).ConfigureAwait(false);
         _ = this.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() => this.CompleteAttach(window, startTarget, target, result)));
+    }
+
+    private void BeginAttachProgress()
+    {
+        this.windowsComboBox.IsDropDownOpen = false;
+        this.SetValue(HasTargetExitNoticePropertyKey, false);
+        this.SetValue(IsAttachingPropertyKey, true);
+        CommandManager.InvalidateRequerySuggested();
     }
 
     private Guid GetLauncherReturnToken()

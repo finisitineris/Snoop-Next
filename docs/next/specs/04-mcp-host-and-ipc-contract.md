@@ -12,7 +12,7 @@
 - Host 不加载目标进程的 `Visual`、`DependencyObject` 或 Snoop UI 控件程序集；IPC 用基本 JSON DTO。
 
 当前 Host 使用锁定的 `ModelContextProtocol.AspNetCore 2.4.0`，覆盖 2026-07-28 的无状态
-`server/discover`、只读 `list_processes` 以及 `request_attach` 的审批阶段。面板默认停止并预览
+`server/discover`、只读 `list_processes` 和经用户批准的 `request_attach`。面板默认停止并预览
 `http://127.0.0.1:39001/mcp`。用户手动启动时可以更改端口。
 Windows 安装包和便携包包含 x86、x64、ARM64 Host，启用 MCP 需要对应架构的 ASP.NET Core Runtime 10。
 服务启动时没有可用的客户端凭据。用户每次点击「配对客户端并复制配置」，启动器生成独立客户端 ID 和 32 字节随机令牌，
@@ -65,7 +65,7 @@ MCP 会话字段与客户端自报元数据不参与授权。面板同时记录�
 | Tool | 权限 | 关键参数 | 结果 | 行为 |
 |---|---|---|---|---|
 | `list_processes` | Discovery | `query?`, `pageSize?`, `cursor?` | 进程摘要及分页 | 不自动附加，按 OS 权限与进程可见性过滤 |
-| `request_attach` | Approval | `processId`, `processStartUtc`, `requestId` | 当前返回独立审批结果。连接 Probe 后才会产生 targetSession | 无论是否已被 UI 附加，AI 新目标请求均需用户确认 |
+| `request_attach` | Approval | `processId`, `processStartUtc`, `requestId` | 经过认证且通过读取验证的 Probe 会话 | 每个请求均需用户确认 |
 | `get_visual_tree` | Read | `attachmentId`, `root?`, `depth`, `pageSize`, `cursor?` | 部分节点 + opaque handles | 有界返回，避免完整树倾倒 |
 | `get_logical_tree` | Read | 同上 | 逻辑树节点列表 | 与 WPF 逻辑树一致 |
 | `get_automation_tree` | Read | 同上 | 自动化模式元素摘要 | 受 UIA 能力与安全限制 |
@@ -86,13 +86,19 @@ MCP 会话字段与客户端自报元数据不参与授权。面板同时记录�
 省略搜索词时沿用原搜索条件。不同客户端提交同一游标时返回 `STALE_HANDLE`，原客户端仍可续页。
 CLR 类型过滤留待有低权限来源时接入。
 
-目前 `request_attach` 实现审批阶段。已配对客户端提交从 `list_processes` 得到的 PID 和精确 UTC 启动时间，
+已配对客户端调用 `request_attach` 时提交从 `list_processes` 得到的 PID 和精确 UTC 启动时间，
 另带 1–128 字符的 ASCII 请求 ID（字母、数字、`_`、`.` 或 `-`）。启动器在独立窗口中显示可执行文件、
 PID、启动时间、已认证客户端 ID 和 Host 生成的关联 ID。可执行文件路径仅在本机窗口显示。
-批准后复核目标实例，结果包含 `data.state = "approved"`、`processId` 和 `processStartUtc`，
-此时 `attachmentId` 为 `null`，启动器当前选择保持不变。连接 Probe 并建立可读取的 TargetSession 属于下一阶段。
+批准后，Host 再确认客户端和目标进程实例。启动器复用现有检查器的启动流程，以当前 Windows 权限为批准的窗口打开检查器。
+目标侧在该窗口的 WPF Dispatcher 上创建只读 Probe。Host 完成相关 ID 匹配的一节点读取后才确认成功，并通知启动器切换选择。
+成功结果含 `attachmentId`，以及 `data.state = "attached"`、`processId`、`processStartUtc`、`architecture`
+和 `capabilities = ["visual_tree"]`。`visual_tree` 是 Probe 内部能力，MCP 树工具仍为后续工作。
 
-每个启动器同一时间显示一项审批，等待上限 30 秒。并发请求收到 `CONSENT_BUSY`，原审批保持有效。
+每次服务运行同一时间保留一个活跃 Probe 会话，归已认证的客户端注册所有。新的附加成功后替换原 Probe 会话。
+撤销该客户端、停止服务、关闭检查器或目标退出都会关闭会话，检查器可在服务停止后继续供用户手动使用。
+
+每个启动器同一时间处理一项审批或附加，审批上限 30 秒，后续检查器与 Probe 启动上限 20 秒。
+并发请求收到 `CONSENT_BUSY`，原请求保持有效。
 拒绝和关闭审批窗口都返回 `PERMISSION_DENIED`。客户端取消、凭据撤销、Host 停止和超时会撤下待办审批，
 已失效的目标实例返回 `TARGET_EXITED`。启动器不可见或最小化时不会弹出审批窗口。
 审计记录操作、结果、已认证客户端和 Host 生成的关联 ID。
@@ -136,11 +142,14 @@ MCP Tool Result 使用 SDK 与对应规范要求的外层消息；工具的 `str
 ## 5. 原生 IPC 约束（Named Pipes）
 
 - 命名管道由 Windows 内核拒绝远程客户端。端点 ACL 允许创建端点的用户 SID，双方核对 Windows 会话，并将内核报告的两个进程 ID 与各自的随机数纳入双向 HMAC-SHA256 握手。
-- 每个端点处理一次请求。创建方应随机生成管道名称和 32 字节密钥，通过受控通道交给通信双方。握手及帧使用独立用途标识，帧校验通过后才转交 Probe。响应由客户端确认后关闭连接。
+- 每条连接处理一次请求。创建方应随机生成管道名称和 32 字节密钥，通过受控通道交给通信双方。握手及帧使用独立用途标识，帧校验通过后才转交 Probe。响应由客户端确认后关闭连接。
+- 生产附加使用独立的启动管道交换 32 字节随机密钥。目标与 Host 校验 Windows 内核报告的对端 PID、会话和进程创建时间。
+  临时启动配置仅含会话定位信息与 Host 进程实例，文件保持只读共享直到帮助进程结束，并随最后一个句柄关闭而删除。
+  启动管道在交换密钥后成为会话存续通道。目标侧持续使用同一 Probe 管道实例，每次请求重新认证，并在单次连接结束后等待下一次请求。
 - 接入 Probe 后，断连或提前收到额外数据会取消在途读取。连接后的握手与收发最多等待五秒，Probe 自己的读取截止时间仍适用。
 - 初始 [IPC 请求 Schema](contracts/ipc-envelope.schema.json) 定义 `protocolVersion`、`requestId`、`attachmentId`、`operation`、`deadlineUtc`、`payload` 六个必填字段。`protocolVersion` 固定为 `1.0`，`operation` 固定为 `get_visual_tree`。`requestId` 长 1–128，字符限于 ASCII 字母、数字、`_`、`.`、`-`。`attachmentId` 为非零连字符 UUID，`deadlineUtc` 使用以 `Z` 结尾的 UTC 时间，可带 1–7 位小数秒。
 - 树读取 `payload` 必须提供 `depth`（0–6）和 `pageSize`（1–250）。这两个值采用十进制 JSON 整数字面量，不带小数或指数。可省略 `root` 和 `cursor`，也可显式传 `null`。非空值仅使用 ASCII 字母、数字、`_`、`-`，长度分别限制在 1–128 和 1–256。请求和 `payload` 都拒绝未定义字段。
-- 请求编解码器限制 UTF-8 JSON 帧为 16 KiB，验证日期和时间是否真实存在，并根据接收方的 UTC 时钟和当前 `attachmentId` 校验截止时间与目标范围。只读 Probe 可通过已认证的命名管道接收该帧并在目标 Dispatcher 上读取真实 WPF 视觉树。MCP 工具注册和客户端授权属于后续阶段。
+- 请求编解码器限制 UTF-8 JSON 帧为 16 KiB，验证日期和时间是否真实存在，并根据接收方的 UTC 时钟和当前 `attachmentId` 校验截止时间与目标范围。只读 Probe 可通过已认证的命名管道接收该帧并在目标 Dispatcher 上读取真实 WPF 视觉树。将树读取注册为 MCP 工具属于后续阶段。
 - 树读取可根据运行环境采用低于 Schema 上限的分页和深度预算。视觉树响应限制为 2 MiB，失败响应只携带关联字段和预定义错误码。截图另走有界的分块或二进制传输。
 - IPC 线程不能直接触碰 WPF `DependencyObject`，须 marshal 到对应目标 `Dispatcher`。目标死锁/挂起时返回超时；禁止无限同步阻塞。
 - 版本协商：`protocolVersion=1.0`；兼容扩展使用 capabilities；breaking changes 升大版本。旧 Probe 明确返回不支持，不猜测数据字段。

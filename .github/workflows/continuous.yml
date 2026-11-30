@@ -70,8 +70,9 @@ jobs:
           }
       - name: Run './build.cmd CI'
         run: ./build.cmd CI
-      - name: Verify MSI and portable ZIP payloads
+      - name: Verify MSI and portable ZIP payloads and attach to an owned WPF fixture
         id: verify-msi
+        timeout-minutes: 6
         shell: pwsh
         run: |
           $packages = @(Get-ChildItem -LiteralPath artifacts -File -Filter 'Snoop.*.msi')
@@ -85,10 +86,22 @@ jobs:
           ./.build/AssertMsiPayload.ps1 -MsiPath $packages[0].FullName -PortableZipPath $portable[0].FullName
           $portableSmoke = Join-Path $env:RUNNER_TEMP 'snoop-portable-smoke'
           Expand-Archive -LiteralPath $portable[0].FullName -DestinationPath $portableSmoke
-          dotnet build Snoop.Host.SettingsSmoke.Fixture/Snoop.Host.SettingsSmoke.Fixture.csproj -c Release -f net10.0-windows --nologo
-          if ($LASTEXITCODE -ne 0) { throw 'MCP discovery fixture compilation failed' }
-          $fixture = 'bin/Release/net462/fixtures/net10.0-windows/Snoop.Host.SettingsSmoke.Fixture.exe'
+          dotnet build Snoop.Host.SettingsSmoke/Snoop.Host.SettingsSmoke.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'MCP attach smoke and fixture compilation failed' }
+          $smokeSource = Join-Path $PWD.Path 'bin/Release/net462'
+          $fixtureSource = Join-Path $smokeSource 'fixtures/net10.0-windows'
+          $fixture = Join-Path $fixtureSource 'Snoop.Host.SettingsSmoke.Fixture.exe'
           ./scripts/Test-McpHost.ps1 -HostPath (Join-Path $portableSmoke 'McpHost/x64/Snoop.McpHost.exe') -WpfFixturePath $fixture
+          $smokeName = 'Snoop.Host.SettingsSmoke.exe'
+          Copy-Item -LiteralPath @((Join-Path $smokeSource $smokeName), (Join-Path $smokeSource "$smokeName.config")) -Destination $portableSmoke
+          foreach ($framework in @('net10.0-windows', 'net462')) {
+            $fixtureSource = Join-Path $smokeSource "fixtures/$framework"
+            $fixtureTarget = Join-Path $portableSmoke "fixtures/$framework"
+            New-Item -ItemType Directory -Path $fixtureTarget -Force | Out-Null
+            Get-ChildItem -LiteralPath $fixtureSource -File | Copy-Item -Destination $fixtureTarget
+            & (Join-Path $portableSmoke $smokeName) --mcp-probe-attach-smoke $framework
+            if ($LASTEXITCODE -ne 0) { throw "Packaged MCP attach and Probe smoke failed for $framework" }
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: test-results

@@ -2,17 +2,25 @@ namespace Snoop;
 
 using System;
 using System.Diagnostics;
+using System.IO;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using Snoop.Bridge.Transport;
+
+internal sealed record McpAttachmentResult(
+    McpAttachOutcome Outcome, Guid? AttachmentId = null, DiscoveryCandidate? Target = null);
 
 internal sealed class McpAttachConsent
 {
     private static readonly TimeSpan ConsentTimeout = TimeSpan.FromSeconds(McpAttachRequest.ConsentTimeoutSeconds);
+    private static readonly TimeSpan LaunchTimeout = TimeSpan.FromSeconds(20);
     private readonly object gate = new();
     private readonly McpClientRegistry clients;
     private readonly McpControlWriter output;
     private Pending? pending;
+    private McpProbeSession? activeSession;
     private bool stopped;
 
     public McpAttachConsent(McpClientRegistry clients, McpControlWriter output)
@@ -21,52 +29,83 @@ internal sealed class McpAttachConsent
         this.output = output;
     }
 
-    public async Task<McpAttachOutcome> RequestAsync(McpAttachRequest request, ClaimsPrincipal principal, CancellationToken cancellationToken)
+    public async Task<McpAttachmentResult> RequestAsync(
+        McpAttachRequest request, ClaimsPrincipal principal,
+        Func<CancellationToken, DiscoveryCandidate?> findTarget, CancellationToken cancellationToken)
     {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Pending current;
         lock (this.gate)
         {
-            if (this.stopped || cancellationToken.IsCancellationRequested)
+            var availability = this.CheckAvailability(principal, cancellationToken);
+            if (availability != McpAttachOutcome.Approved)
             {
-                return McpAttachOutcome.Cancelled;
-            }
-
-            if (!this.clients.IsCurrent(principal))
-            {
-                return McpAttachOutcome.ClientDisconnected;
+                return new(availability);
             }
 
             if (this.pending is not null)
             {
-                return McpAttachOutcome.Busy;
+                return new(McpAttachOutcome.Busy);
             }
 
             if (!this.output.TryWrite(request.ToWireLine()))
             {
-                return McpAttachOutcome.Unavailable;
+                return new(McpAttachOutcome.Unavailable);
             }
 
-            current = new Pending(request.RequestId, principal, cancellationToken);
+            current = new Pending(request, principal, lifetime);
             this.pending = current;
         }
 
         try
         {
-            return await current.Completion.Task.WaitAsync(ConsentTimeout, cancellationToken);
+            var decision = await current.Decision.Task.WaitAsync(ConsentTimeout, lifetime.Token);
+            if (decision != McpAttachOutcome.Approved)
+            {
+                return new(decision);
+            }
+
+            var target = findTarget(lifetime.Token);
+            if (target is null)
+            {
+                return new(McpAttachOutcome.TargetExited);
+            }
+
+            return await this.LaunchAsync(current, target, lifetime.Token);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
-            return McpAttachOutcome.Cancelled;
+            lock (this.gate)
+            {
+                return new(this.CheckAvailability(principal, cancellationToken));
+            }
         }
-        catch (TimeoutException)
+        catch (Exception exception) when (exception is IOException or TimeoutException or OperationCanceledException)
         {
-            return McpAttachOutcome.TimedOut;
+            lock (this.gate)
+            {
+                var availability = this.CheckAvailability(principal, cancellationToken);
+                if (availability != McpAttachOutcome.Approved)
+                {
+                    return new(availability);
+                }
+            }
+
+            if (current.LaunchRequested && findTarget(cancellationToken) is null)
+            {
+                return new(McpAttachOutcome.TargetExited);
+            }
+
+            return new(exception is TimeoutException or OperationCanceledException
+                ? McpAttachOutcome.TimedOut : McpAttachOutcome.Unavailable);
         }
         finally
         {
             lock (this.gate)
             {
-                if (!current.DecisionReceived)
+                var approved = current.Decision.Task.IsCompletedSuccessfully
+                               && current.Decision.Task.Result == McpAttachOutcome.Approved;
+                if (!current.DecisionReceived || (approved && !current.Committed))
                 {
                     this.output.TryWrite(McpAttachRequest.FormatCancel(request.RequestId));
                 }
@@ -80,71 +119,212 @@ internal sealed class McpAttachConsent
     {
         lock (this.gate)
         {
-            if (this.pending is { } current && current.RequestId == requestId
-                && !current.CancellationToken.IsCancellationRequested
-                && Stopwatch.GetElapsedTime(current.StartedAt) < ConsentTimeout)
+            if (this.pending is { } current && current.Request.RequestId == requestId
+                && !current.Lifetime.IsCancellationRequested
+                && Stopwatch.GetElapsedTime(current.StartedAt) < ConsentTimeout
+                && current.Decision.TrySetResult(outcome))
             {
-                var decision = this.clients.IsCurrent(current.Principal) ? outcome : McpAttachOutcome.ClientDisconnected;
-                if (current.Completion.TrySetResult(decision))
-                {
-                    current.DecisionReceived = true;
-                }
+                current.DecisionReceived = true;
             }
         }
     }
 
-    public McpAttachOutcome ConfirmApproval(ClaimsPrincipal principal, CancellationToken cancellationToken)
+    public void CompleteLaunch(Guid requestId, McpAttachOutcome outcome)
     {
         lock (this.gate)
         {
-            if (this.stopped || cancellationToken.IsCancellationRequested)
+            if (this.pending is { LaunchRequested: true } current && current.Request.RequestId == requestId)
             {
-                return McpAttachOutcome.Cancelled;
+                current.Launch.TrySetResult(outcome);
             }
-
-            return this.clients.IsCurrent(principal) ? McpAttachOutcome.Approved : McpAttachOutcome.ClientDisconnected;
         }
     }
 
     public void Revoke(ClaimsPrincipal principal)
     {
+        McpProbeSession? retired = null;
         lock (this.gate)
         {
             if (this.pending is { } current && ReferenceEquals(current.Principal, principal))
             {
-                current.Completion.TrySetResult(McpAttachOutcome.ClientDisconnected);
+                current.Lifetime.Cancel();
+            }
+
+            if (this.activeSession is { } session && ReferenceEquals(session.Principal, principal))
+            {
+                retired = session;
+                this.activeSession = null;
             }
         }
+
+        retired?.Dispose();
     }
 
     public void Stop()
     {
+        McpProbeSession? retired;
         lock (this.gate)
         {
             this.stopped = true;
-            this.pending?.Completion.TrySetResult(McpAttachOutcome.Cancelled);
+            this.pending?.Lifetime.Cancel();
+            retired = this.activeSession;
+            this.activeSession = null;
+        }
+
+        retired?.Dispose();
+    }
+
+    private async Task<McpAttachmentResult> LaunchAsync(Pending current, DiscoveryCandidate target, CancellationToken cancellationToken)
+    {
+        var attachmentId = Guid.NewGuid();
+        var identity = new BridgeProcessIdentity(current.Request.ProcessId, current.Request.ProcessCreationTime);
+        using var bootstrap = new BridgeBootstrapServer(attachmentId, identity);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(LaunchTimeout);
+        var key = RandomNumberGenerator.GetBytes(32);
+        var connection = bootstrap.AcceptAsync(key, timeout.Token);
+        McpProbeSession? session = null;
+        try
+        {
+            lock (this.gate)
+            {
+                var availability = this.CheckAvailability(current.Principal, cancellationToken);
+                if (availability != McpAttachOutcome.Approved)
+                {
+                    return new(availability);
+                }
+
+                current.LaunchRequested = this.output.TryWrite(McpAttachRequest.FormatLaunch(current.Request.RequestId, attachmentId));
+                if (!current.LaunchRequested)
+                {
+                    return new(McpAttachOutcome.Unavailable);
+                }
+            }
+
+            var launch = current.Launch.Task.WaitAsync(timeout.Token);
+            if (await Task.WhenAny(connection, launch) == connection && !connection.IsCompletedSuccessfully)
+            {
+                await connection;
+            }
+
+            var launched = await launch;
+            if (launched != McpAttachOutcome.Launched)
+            {
+                return new(launched);
+            }
+
+            session = new McpProbeSession(current.Principal, attachmentId, identity, key, await connection);
+            if (!await session.VerifyReadyAsync(timeout.Token))
+            {
+                return new(McpAttachOutcome.Unavailable);
+            }
+
+            McpProbeSession? retired;
+            lock (this.gate)
+            {
+                var availability = this.CheckAvailability(current.Principal, cancellationToken);
+                if (availability != McpAttachOutcome.Approved)
+                {
+                    return new(availability);
+                }
+
+                if (session.ConnectionClosed.IsCompleted)
+                {
+                    return new(McpAttachOutcome.TargetExited);
+                }
+
+                timeout.Token.ThrowIfCancellationRequested();
+                if (!this.output.TryWrite(McpAttachRequest.FormatReady(current.Request.RequestId)))
+                {
+                    return new(McpAttachOutcome.Unavailable);
+                }
+
+                retired = this.activeSession;
+                this.activeSession = session;
+                current.Committed = true;
+            }
+
+            retired?.Dispose();
+            _ = this.ObserveSessionAsync(session);
+            return new(McpAttachOutcome.Attached, attachmentId, target);
+        }
+        finally
+        {
+            timeout.Cancel();
+            if (!current.Committed && session is not null)
+            {
+                session.Dispose();
+                _ = this.ObserveSessionAsync(session);
+            }
+            else if (!current.Committed)
+            {
+                CryptographicOperations.ZeroMemory(key);
+                try
+                {
+                    (await connection).Dispose();
+                }
+                catch (Exception exception) when (exception is IOException or TimeoutException or OperationCanceledException or ObjectDisposedException)
+                {
+                    // A failed or abandoned bootstrap never transfers ownership of its lease.
+                }
+            }
+        }
+    }
+
+    private McpAttachOutcome CheckAvailability(ClaimsPrincipal principal, CancellationToken cancellationToken)
+        => this.stopped || cancellationToken.IsCancellationRequested
+            ? McpAttachOutcome.Cancelled
+            : this.clients.IsCurrent(principal) ? McpAttachOutcome.Approved : McpAttachOutcome.ClientDisconnected;
+
+    private async Task ObserveSessionAsync(McpProbeSession session)
+    {
+        try
+        {
+            await session.ConnectionClosed;
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            // An interrupted lease has the same lifetime semantics as EOF.
+        }
+        finally
+        {
+            lock (this.gate)
+            {
+                if (ReferenceEquals(this.activeSession, session))
+                {
+                    this.activeSession = null;
+                }
+            }
+
+            session.Dispose();
         }
     }
 
     private sealed class Pending
     {
-        public Pending(Guid requestId, ClaimsPrincipal principal, CancellationToken cancellationToken)
+        public Pending(McpAttachRequest request, ClaimsPrincipal principal, CancellationTokenSource lifetime)
         {
-            this.RequestId = requestId;
+            this.Request = request;
             this.Principal = principal;
-            this.CancellationToken = cancellationToken;
+            this.Lifetime = lifetime;
         }
 
-        public Guid RequestId { get; }
+        public McpAttachRequest Request { get; }
 
         public ClaimsPrincipal Principal { get; }
 
-        public CancellationToken CancellationToken { get; }
+        public CancellationTokenSource Lifetime { get; }
 
         public long StartedAt { get; } = Stopwatch.GetTimestamp();
 
-        public TaskCompletionSource<McpAttachOutcome> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<McpAttachOutcome> Decision { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource<McpAttachOutcome> Launch { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public bool DecisionReceived { get; set; }
+
+        public bool LaunchRequested { get; set; }
+
+        public bool Committed { get; set; }
     }
 }

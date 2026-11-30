@@ -47,7 +47,7 @@ internal sealed class McpClientConfiguration
     public string Configuration { get; }
 }
 
-internal sealed class McpHostController : IDisposable
+internal sealed partial class McpHostController : IDisposable
 {
     public const int DefaultPort = McpHostControl.DefaultPort;
     private const int DotnetRuntimeNotFound = unchecked((int)0x80008083);
@@ -267,6 +267,11 @@ internal sealed class McpHostController : IDisposable
                 this.SetPendingAttach(null);
             }
 
+            if (this.approvedAttach?.Request.ClientId == clientId)
+            {
+                this.ClearApprovedAttach();
+            }
+
             return this.clients.Remove(clientId);
         }
         finally
@@ -275,7 +280,7 @@ internal sealed class McpHostController : IDisposable
         }
     }
 
-    public async Task<bool> CompleteAttachConsentAsync(McpAttachRequest request, McpAttachOutcome outcome)
+    public async Task<bool> CompleteAttachConsentAsync(McpAttachRequest request, McpAttachOutcome outcome, WindowInfo? approvedTarget = null)
     {
         this.dispatcher.VerifyAccess();
         if (!ReferenceEquals(this.PendingAttach, request) || this.host is not { } current
@@ -286,8 +291,28 @@ internal sealed class McpHostController : IDisposable
             return false;
         }
 
+        if (outcome == McpAttachOutcome.Approved)
+        {
+            if (approvedTarget is null)
+            {
+                return false;
+            }
+
+            this.approvedAttach = new ApprovedAttach(request, approvedTarget);
+        }
+
         this.SetPendingAttach(null);
-        return await this.TryWriteControlAsync(current, McpAttachRequest.FormatDecision(request.RequestId, outcome));
+        if (await this.TryWriteControlAsync(current, McpAttachRequest.FormatDecision(request.RequestId, outcome)))
+        {
+            return true;
+        }
+
+        if (this.approvedAttach?.Request.RequestId == request.RequestId)
+        {
+            this.ClearApprovedAttach();
+        }
+
+        return false;
     }
 
     public void Dispose()
@@ -467,6 +492,7 @@ internal sealed class McpHostController : IDisposable
         this.clientOperation = null;
         this.clients.Clear();
         this.SetPendingAttach(null);
+        this.ClearApprovedAttach();
     }
 
     private void SetPendingAttach(McpAttachRequest? request)
@@ -490,7 +516,7 @@ internal sealed class McpHostController : IDisposable
         {
             await this.TryWriteControlAsync(current, McpAttachRequest.FormatDecision(request.RequestId, McpAttachOutcome.Cancelled));
         }
-        else if (this.PendingAttach is not null)
+        else if (this.PendingAttach is not null || this.approvedAttach is not null)
         {
             await this.TryWriteControlAsync(current, McpAttachRequest.FormatDecision(request.RequestId, McpAttachOutcome.Busy));
         }
@@ -502,9 +528,19 @@ internal sealed class McpHostController : IDisposable
 
     private void HandleAttachCancelled(McpAuditReader reader, Guid requestId)
     {
-        if (ReferenceEquals(this.auditReader, reader) && this.PendingAttach?.RequestId == requestId)
+        if (!ReferenceEquals(this.auditReader, reader))
+        {
+            return;
+        }
+
+        if (this.PendingAttach?.RequestId == requestId)
         {
             this.SetPendingAttach(null);
+        }
+
+        if (this.approvedAttach?.Request.RequestId == requestId)
+        {
+            this.ClearApprovedAttach();
         }
     }
 
@@ -515,6 +551,8 @@ internal sealed class McpHostController : IDisposable
             previous.Changed -= this.HandleAuditReaderChanged;
             previous.AttachRequested -= this.HandleAttachRequested;
             previous.AttachCancelled -= this.HandleAttachCancelled;
+            previous.AttachLaunchRequested -= this.HandleAttachLaunchRequested;
+            previous.AttachmentReady -= this.HandleAttachmentReady;
         }
 
         this.auditReader = reader;
@@ -523,6 +561,8 @@ internal sealed class McpHostController : IDisposable
             reader.Changed += this.HandleAuditReaderChanged;
             reader.AttachRequested += this.HandleAttachRequested;
             reader.AttachCancelled += this.HandleAttachCancelled;
+            reader.AttachLaunchRequested += this.HandleAttachLaunchRequested;
+            reader.AttachmentReady += this.HandleAttachmentReady;
         }
 
         if (!this.disposed)

@@ -127,7 +127,7 @@ internal static class Program
         output.Start();
         audit.Start();
         // The launcher owns the only writer. EOF also stops the Host when the launcher exits unexpectedly.
-        var controlClosed = Task.Run(() => clients.ReadCommands(control, output, consent.Complete));
+        var controlClosed = Task.Run(() => clients.ReadCommands(control, output, consent));
         var stopped = app.WaitForShutdownAsync();
         if (await Task.WhenAny(controlClosed, stopped) == controlClosed)
         {

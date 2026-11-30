@@ -20,7 +20,7 @@ internal sealed class RequestAttachTool
     public static readonly Tool Definition = new()
     {
         Name = Name,
-        Description = "Ask the Snoop launcher to approve this WPF target. Approval does not open an inspector or create a target session.",
+        Description = "Ask the Snoop launcher to approve and attach to this WPF target, then establish a read-only Probe session.",
         InputSchema = JsonSerializer.Deserialize<JsonElement>(
             @"{""type"":""object"",""additionalProperties"":false,
                ""required"":[""processId"",""processStartUtc"",""requestId""],""properties"":{
@@ -78,28 +78,21 @@ internal sealed class RequestAttachTool
             }
             else
             {
-                outcome = await this.consent.RequestAsync(
-                    new McpAttachRequest(correlationId, clientId, pid, creationTime), principal, cancellationToken);
-            }
-
-            if (outcome == McpAttachOutcome.Approved)
-            {
-                // Approval is bound to the registration and exact WPF process instance.
-                var target = this.discovery.Find(pid, creationTime, cancellationToken);
-                outcome = this.consent.ConfirmApproval(principal, cancellationToken);
-                if (outcome == McpAttachOutcome.Approved && target is null)
+                var result = await this.consent.RequestAsync(
+                    new McpAttachRequest(correlationId, clientId, pid, creationTime), principal,
+                    token => this.discovery.Find(pid, creationTime, token), cancellationToken);
+                outcome = result.Outcome;
+                if (result is { Outcome: McpAttachOutcome.Attached, Target: { } target, AttachmentId: { } attachmentId })
                 {
-                    outcome = McpAttachOutcome.TargetExited;
-                }
-                else if (outcome == McpAttachOutcome.Approved && target is not null)
-                {
-                    this.audit.Record(McpAuditAction.RequestAttach, McpAuditOutcome.Approved, correlationId, clientId);
+                    this.audit.Record(McpAuditAction.RequestAttach, McpAuditOutcome.Succeeded, correlationId, clientId);
                     return McpToolResult.Create(correlationId, new
                     {
-                        state = "approved",
+                        state = "attached",
                         processId = target.Pid,
                         processStartUtc = target.ProcessStartUtc,
-                    }, error: null);
+                        architecture = target.Architecture,
+                        capabilities = new[] { "visual_tree" },
+                    }, error: null, attachmentId);
                 }
             }
         }
@@ -125,9 +118,9 @@ internal sealed class RequestAttachTool
             McpAttachOutcome.Cancelled => this.Error(correlationId, clientId, McpAuditOutcome.Cancelled,
                 "CANCELLED", "The request was cancelled."),
             McpAttachOutcome.TimedOut => this.Error(correlationId, clientId, McpAuditOutcome.TimedOut,
-                "TIMEOUT", "The launcher did not respond before the approval deadline.", retryable: true),
+                "TIMEOUT", "Approval or Probe startup did not complete before its deadline.", retryable: true),
             _ => this.Error(correlationId, clientId, McpAuditOutcome.InspectorError,
-                "INSPECTOR_ERROR", "The launcher could not review the request.", retryable: true),
+                "INSPECTOR_ERROR", "The launcher could not establish a Probe session.", retryable: true),
         };
     }
 

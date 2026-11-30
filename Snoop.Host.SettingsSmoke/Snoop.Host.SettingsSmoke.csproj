@@ -7,6 +7,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="System.Web.Extensions" />
     <ProjectReference Include="../Snoop/Snoop.csproj" />
     <ProjectReference Include="../Snoop.Host.SettingsSmoke.Fixture/Snoop.Host.SettingsSmoke.Fixture.csproj"
                       ReferenceOutputAssembly="false"

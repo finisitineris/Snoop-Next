@@ -84,6 +84,12 @@ internal static class WindowsPipe
         serverPid = server ? localPid : peerPid;
     }
 
+    public static SafeProcessHandle PinExpectedPeer(PipeStream pipe, bool server, BridgeProcessIdentity identity)
+    {
+        GetProcessIds(pipe, server, out var clientPid, out var serverPid);
+        return identity.PinExpected(server ? clientPid : serverPid);
+    }
+
     private static class NativeMethods
     {
         [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]

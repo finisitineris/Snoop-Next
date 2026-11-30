@@ -79,7 +79,9 @@ public class ProcessInfo
 
     public AttachResult Magnify(IntPtr targetHwnd) => this.Attach(targetHwnd, SnoopStartTarget.Zoomer);
 
-    internal static Task<AttachResult> AttachAsync(int processId, IntPtr targetHwnd, long processCreationTime, SnoopStartTarget startTarget, Guid launcherReturnToken)
+    internal static Task<AttachResult> AttachAsync(
+        int processId, IntPtr targetHwnd, long processCreationTime, SnoopStartTarget startTarget, Guid launcherReturnToken,
+        Guid attachmentId = default, int hostProcessId = 0, long hostCreationTime = 0, CancellationToken cancellationToken = default)
     {
         if (processCreationTime == 0)
         {
@@ -90,6 +92,9 @@ public class ProcessInfo
         {
             // Capture mutable host settings and system language before leaving the dispatcher.
             var settings = CreateTransientSettingsData(startTarget, targetHwnd);
+            settings.McpAttachmentId = attachmentId;
+            settings.McpHostProcessId = hostProcessId;
+            settings.McpHostCreationTime = hostCreationTime;
             if (launcherReturnToken != Guid.Empty)
             {
                 using var launcher = Process.GetCurrentProcess();
@@ -98,10 +103,12 @@ public class ProcessInfo
             }
 
             var completion = new TaskCompletionSource<AttachResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var worker = new Thread(() => completion.SetResult(AttachOnWorker(processId, targetHwnd, processCreationTime, settings)))
+            var worker = new Thread(() => completion.SetResult(
+                AttachOnWorker(processId, targetHwnd, processCreationTime, settings, cancellationToken)))
             {
                 Name = "Snoop_AttachWorker",
-                IsBackground = true
+                // An MCP helper may still read the guarded file after the chooser closes.
+                IsBackground = attachmentId == Guid.Empty
             };
             worker.SetApartmentState(ApartmentState.STA);
             worker.Start();
@@ -113,10 +120,12 @@ public class ProcessInfo
         }
     }
 
-    private static AttachResult AttachOnWorker(int processId, IntPtr targetHwnd, long processCreationTime, TransientSettingsData settings)
+    private static AttachResult AttachOnWorker(
+        int processId, IntPtr targetHwnd, long processCreationTime, TransientSettingsData settings, CancellationToken cancellationToken)
     {
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             // Keep the verified process object alive until the helper returns, so its PID cannot be reused.
             using var verifiedProcess = NativeMethods.OpenVerifiedWindowProcess(targetHwnd, processId, processCreationTime);
             if (verifiedProcess is null)
@@ -125,7 +134,7 @@ public class ProcessInfo
             }
 
             using var process = Process.GetProcessById(processId);
-            new ProcessInfo(process, processCreationTime).Launch(targetHwnd, settings);
+            new ProcessInfo(process, processCreationTime).Launch(targetHwnd, settings, cancellationToken);
             return new AttachResult();
         }
         catch (Exception ex)
@@ -164,8 +173,11 @@ public class ProcessInfo
         return new AttachResult();
     }
 
-    private void Launch(IntPtr targetHwnd, TransientSettingsData settings)
-        => InjectorLauncherManager.Launch(this, targetHwnd, typeof(SnoopManager).GetMethod(nameof(SnoopManager.StartSnoop))!, settings);
+    private void Launch(IntPtr targetHwnd, TransientSettingsData settings, CancellationToken cancellationToken = default)
+    {
+        var entryPoint = settings.McpAttachmentId == Guid.Empty ? nameof(SnoopManager.StartSnoop) : nameof(SnoopManager.StartMcpSnoop);
+        InjectorLauncherManager.Launch(this, targetHwnd, typeof(SnoopManager).GetMethod(entryPoint)!, settings, cancellationToken);
+    }
 
     private static TransientSettingsData CreateTransientSettingsData(SnoopStartTarget startTarget, IntPtr targetWindowHandle)
     {

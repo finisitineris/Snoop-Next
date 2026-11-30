@@ -181,7 +181,9 @@ internal partial class McpDashboard
             }];
             var outcome = text[entry.Outcome switch
             {
-                McpAuditOutcome.Succeeded => "Mcp.Audit.Succeeded",
+                McpAuditOutcome.Succeeded => entry.Action == McpAuditAction.RequestAttach
+                    ? "Mcp.Audit.Attached"
+                    : "Mcp.Audit.Succeeded",
                 McpAuditOutcome.Denied => "Mcp.Audit.Denied",
                 McpAuditOutcome.InvalidValue => "Mcp.Audit.InvalidValue",
                 McpAuditOutcome.StaleCursor => "Mcp.Audit.StaleCursor",

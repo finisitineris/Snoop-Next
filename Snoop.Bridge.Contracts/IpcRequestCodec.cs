@@ -13,12 +13,6 @@ public static class IpcRequestCodec
     public const int MaxTreeDepth = 6;
     public const int MaxTreePageSize = 250;
 
-    private static readonly JsonDocumentOptions DocumentOptions = new()
-    {
-        AllowDuplicateProperties = false,
-        MaxDepth = 8,
-    };
-
     private static readonly string[] DeadlineFormats =
     {
         "yyyy-MM-dd'T'HH:mm:ss'Z'",
@@ -75,7 +69,7 @@ public static class IpcRequestCodec
 
         try
         {
-            using var document = JsonDocument.Parse(frame, DocumentOptions);
+            using var document = BridgeJsonDocument.Parse(frame);
             var envelope = document.RootElement;
             if (envelope.ValueKind != JsonValueKind.Object
                 || !TryReadString(envelope, "protocolVersion", out var version)
@@ -127,7 +121,7 @@ public static class IpcRequestCodec
 
     private static VisualTreeReadRequest? ReadVisualTreeRequest(JsonElement envelope)
     {
-        if (envelope.GetPropertyCount() != 6
+        if (BridgeJsonDocument.GetPropertyCount(envelope) != 6
             || !TryReadString(envelope, "requestId", out var requestId)
             || !TryReadString(envelope, "attachmentId", out var attachmentIdText)
             || attachmentIdText.Length != 36
@@ -143,7 +137,7 @@ public static class IpcRequestCodec
 
         var hasRoot = payload.TryGetProperty("root", out var rootElement);
         var hasCursor = payload.TryGetProperty("cursor", out var cursorElement);
-        if (payload.GetPropertyCount() != 2 + (hasRoot ? 1 : 0) + (hasCursor ? 1 : 0)
+        if (BridgeJsonDocument.GetPropertyCount(payload) != 2 + (hasRoot ? 1 : 0) + (hasCursor ? 1 : 0)
             || !TryReadInteger(payload, "depth", out var depth)
             || !TryReadInteger(payload, "pageSize", out var pageSize)
             || !TryReadOptionalString(rootElement, out var root)

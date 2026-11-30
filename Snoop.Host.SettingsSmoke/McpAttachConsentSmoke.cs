@@ -25,8 +25,8 @@ internal static partial class McpDashboardSmoke
         using var requestedTarget = StartConsentFixture();
         var originalSearch = chooser.TargetSearch;
         var attaching = DependencyPropertyDescriptor.FromProperty(AppChooser.IsAttachingProperty, typeof(AppChooser));
-        var startedAttachment = false;
-        EventHandler observeAttachment = (_, _) => startedAttachment |= chooser.IsAttaching;
+        var attachmentAttempts = 0;
+        EventHandler observeAttachment = (_, _) => attachmentAttempts += chooser.IsAttaching ? 1 : 0;
         attaching.AddValueChanged(chooser, observeAttachment);
         try
         {
@@ -69,15 +69,17 @@ internal static partial class McpDashboardSmoke
             dismissPrompt.Dispatcher.Invoke(dismissPrompt.Close);
             VerifyConsentError(ReadConsentResult(dismissed), "PERMISSION_DENIED", dismissId);
             VerifyConsentAudit(audit, client, dismissId, "Mcp.Audit.Denied");
+            Require(attachmentAttempts == 0, "denial and dismissal never enter the attachment workflow");
 
             var allowed = BeginConsent(client, requestedTarget, out var allowCallerId);
             var allowPrompt = WaitForConsentWindow(chooser, allowed);
             var allowedId = VerifyConsentWindow(allowPrompt, client, requestedTarget, allowCallerId);
             Click(Find<Button>(allowPrompt, "McpAttachApproveButton"));
-            VerifyApprovedConsent(ReadConsentResult(allowed), requestedTarget, allowedId);
-            VerifyConsentAudit(audit, client, allowedId, "Mcp.Audit.Approved");
+            VerifyConsentError(ReadConsentResult(allowed), "INSPECTOR_ERROR", allowedId);
+            VerifyConsentAudit(audit, client, allowedId, "Mcp.Audit.ConsentUnavailable");
             Require(FindConsentWindow(chooser) is null && ReferenceEquals(chooser.WindowInfos.CurrentItem, selectedRow),
-                "approval confirms consent and keeps the existing launcher target selected");
+                "approval without a packaged helper keeps the existing launcher target selected");
+            var attachmentAttemptsAfterFailure = attachmentAttempts;
 
             var stale = BeginConsent(client, requestedTarget, out var staleCallerId);
             var stalePrompt = WaitForConsentWindow(chooser, stale);
@@ -123,8 +125,9 @@ internal static partial class McpDashboardSmoke
                 "the service and its pending consent window to close");
             VerifyConsentCancelledOnShutdown(stopping, stopId);
 
-            Require(!startedAttachment && !chooser.IsAttaching && ReferenceEquals(chooser.WindowInfos.CurrentItem, selectedRow),
-                "the consent milestone does not start an attach worker or switch the selected process");
+            Require(attachmentAttempts == attachmentAttemptsAfterFailure
+                    && !chooser.IsAttaching && ReferenceEquals(chooser.WindowInfos.CurrentItem, selectedRow),
+                "stale targets and cancelled requests do not start an attach worker or switch the selected process");
         }
         finally
         {
@@ -211,28 +214,14 @@ internal static partial class McpDashboardSmoke
 
     private static string ReadConsentResult(Task<string> response)
     {
-        WaitFor(() => response.IsCompleted, "the MCP attach consent response");
+        WaitFor(() => response.IsCompleted, "the MCP attach consent response", TimeSpan.FromSeconds(25));
         return response.GetAwaiter().GetResult();
-    }
-
-    private static void VerifyApprovedConsent(string response, Process target, Guid correlationId)
-    {
-        var timestamp = Regex.Match(response, "\"processStartUtc\"\\s*:\\s*\"(?<timestamp>[^\"]+)\"");
-        // The MCP JSON writer can escape the UTC offset's plus sign as \u002B.
-        var startUtc = Regex.Unescape(timestamp.Groups["timestamp"].Value);
-        Require(AuditRequest.ReadCorrelation(response) == correlationId
-                && Regex.IsMatch(response, "\"ok\"\\s*:\\s*true")
-                && Regex.IsMatch(response, "\"attachmentId\"\\s*:\\s*null")
-                && Regex.IsMatch(response, "\"state\"\\s*:\\s*\"approved\"")
-                && Regex.IsMatch(response, "\"processId\"\\s*:\\s*" + target.Id.ToString(CultureInfo.InvariantCulture) + @"\b")
-                && DateTimeOffset.TryParse(startUtc, CultureInfo.InvariantCulture, DateTimeStyles.None, out var started)
-                && started.UtcDateTime == target.StartTime.ToUniversalTime(),
-            "approval reports the exact process generation without a live attachment ID");
     }
 
     private static void VerifyConsentError(string response, string code, Guid correlationId)
         => Require(AuditRequest.ReadCorrelation(response) == correlationId
                    && Regex.IsMatch(response, "\"ok\"\\s*:\\s*false")
+                   && Regex.IsMatch(response, "\"attachmentId\"\\s*:\\s*null")
                    && Regex.IsMatch(response, "\"code\"\\s*:\\s*\"" + code + "\""),
             "the correlated MCP consent error " + code);
 
