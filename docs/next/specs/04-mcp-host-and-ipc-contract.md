@@ -111,7 +111,7 @@ MCP Tool Result 使用 SDK 与对应规范要求的外层消息；工具的 `str
 - Named Pipes 只在本机，访问 ACL 限定同一用户 SID + UI/probe 授权用户，Host 与 Probe 需双向证明身份/连接方，防同机冒用。
 - 初始 [IPC 请求 Schema](contracts/ipc-envelope.schema.json) 定义 `protocolVersion`、`requestId`、`attachmentId`、`operation`、`deadlineUtc`、`payload` 六个必填字段。`protocolVersion` 固定为 `1.0`，`operation` 固定为 `get_visual_tree`。`requestId` 长 1–128，字符限于 ASCII 字母、数字、`_`、`.`、`-`。`attachmentId` 为非零连字符 UUID，`deadlineUtc` 使用以 `Z` 结尾的 UTC 时间，可带 1–7 位小数秒。
 - 树读取 `payload` 必须提供 `depth`（0–6）和 `pageSize`（1–250）。这两个值采用十进制 JSON 整数字面量，不带小数或指数。可省略 `root` 和 `cursor`，也可显式传 `null`。非空值仅使用 ASCII 字母、数字、`_`、`-`，长度分别限制在 1–128 和 1–256。请求和 `payload` 都拒绝未定义字段。
-- 请求编解码器限制 UTF-8 JSON 帧为 16 KiB，验证日期和时间是否真实存在，并根据接收方的 UTC 时钟和当前 `attachmentId` 校验截止时间与目标范围。命名管道传输、身份认证和实际树读取是后续阶段。运行时处理超时或拒绝时必须释放 Dispatcher work item。
+- 请求编解码器限制 UTF-8 JSON 帧为 16 KiB，验证日期和时间是否真实存在，并根据接收方的 UTC 时钟和当前 `attachmentId` 校验截止时间与目标范围。当前只读 Probe 已接收该帧并在目标 Dispatcher 上读取真实 WPF 视觉树。命名管道传输、身份认证和 MCP 工具接入属于后续阶段。
 - 树读取可根据运行环境采用低于 Schema 上限的分页和深度预算。响应还需限制输出总字节（初始建议为 2 MiB 结构化文本）。截图另走有界的分块或二进制传输。
 - IPC 线程不能直接触碰 WPF `DependencyObject`，须 marshal 到对应目标 `Dispatcher`。目标死锁/挂起时返回超时；禁止无限同步阻塞。
 - 版本协商：`protocolVersion=1.0`；兼容扩展使用 capabilities；breaking changes 升大版本。旧 Probe 明确返回不支持，不猜测数据字段。
@@ -156,6 +156,15 @@ RevalidateAndExecute
 ```
 
 返回 `items[{handle,parentHandle,type,name,childCount,hasMoreChildren}]`, `nextCursor`, `capturedUtc`, `partial`。禁止返回未经截断的大量属性字符串。
+
+当前 Probe 按深度优先顺序返回节点，所请求的根位于第 0 层且没有父句柄。名称和类型最多各 256 字符。
+`hasMoreChildren` 表示本页未包含该节点的所有直接子项。`partial` 表示本次查询产生了续页，或深度限制省略了后代。
+续页游标绑定当前附加会话、查询根和深度。成功生成一页后消耗上一个游标，页大小可在后续请求中调整。
+游标只保存弱引用和遍历位置。续页发现当前位置的子项数量变化，或最近访问的子项已移动或移除时返回 `STALE_HANDLE`。
+探测器最多保留 16 个游标和 4096 个活跃节点句柄。解析作用域根时最多向上检查 256 层。
+
+每次读取最多使用两秒或请求剩余时间中的较短者。超时或取消可让调用方先结束等待。
+若 WPF 正执行目标自身的视觉成员，须等该回调退出后才会受理下一次读取。
 
 **set_property**：
 
