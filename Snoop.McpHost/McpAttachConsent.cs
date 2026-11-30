@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 using Snoop.Bridge.Transport;
 
 internal sealed record McpAttachmentResult(
-    McpAttachOutcome Outcome, Guid? AttachmentId = null, DiscoveryCandidate? Target = null);
+    McpAttachOutcome Outcome, Guid? AttachmentId = null, DiscoveryCandidate? Target = null, bool SupportsElementInspection = false);
 
 internal sealed class McpAttachConsent
 {
@@ -258,7 +258,7 @@ internal sealed class McpAttachConsent
 
             retired?.Dispose();
             _ = this.ObserveSessionAsync(session);
-            return new(McpAttachOutcome.Attached, attachmentId, target);
+            return new(McpAttachOutcome.Attached, attachmentId, target, session.SupportsElementInspection);
         }
         finally
         {

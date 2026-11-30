@@ -12,7 +12,8 @@ using Snoop.Next.Localization;
 
 internal static partial class McpDashboardSmoke
 {
-    private static void VerifyPackagedVisualTree(Guid attachmentId, AuditRequest owner, AuditRequest otherClient, ItemsControl audit)
+    private static IDictionary<string, object> VerifyPackagedVisualTree(
+        Guid attachmentId, AuditRequest owner, AuditRequest otherClient, ItemsControl audit, out IDictionary<string, object> child)
     {
         var first = RequireVisualTreePage(ReadVisualTree(owner, attachmentId, 1, 1), attachmentId, out var firstRequest);
         var root = ReadSingleVisualNode(first);
@@ -27,19 +28,19 @@ internal static partial class McpDashboardSmoke
             throw new InvalidOperationException("The first visual-tree page must return a cursor.");
         }
 
-        var rejected = RequireVisualTreeError(ReadVisualTree(otherClient, attachmentId, 1, 1, cursor: cursor),
+        var rejected = RequireProbeReadError(ReadVisualTree(otherClient, attachmentId, 1, 1, cursor: cursor),
             "TARGET_NOT_ATTACHED", null, out var rejectedRequest);
-        var unknown = RequireVisualTreeError(ReadVisualTree(otherClient, Guid.NewGuid(), 1, 1, cursor: cursor),
+        var unknown = RequireProbeReadError(ReadVisualTree(otherClient, Guid.NewGuid(), 1, 1, cursor: cursor),
             "TARGET_NOT_ATTACHED", null, out _);
         Require(Equals(rejected["message"], unknown["message"]) && Equals(rejected["retryable"], unknown["retryable"]),
             "the tool treats another client's attachment like an unknown attachment");
 
         var next = RequireVisualTreePage(ReadVisualTree(owner, attachmentId, 1, 1, cursor: cursor), attachmentId, out _);
-        var child = ReadSingleVisualNode(next);
+        child = ReadSingleVisualNode(next);
         var childHandle = ReadNodeHandle(child);
         Require(childHandle != rootHandle && Equals(child["parentHandle"], rootHandle),
             "the owner can resume its undisturbed cursor and read a child of the approved Window");
-        RequireVisualTreeError(ReadVisualTree(owner, attachmentId, 1, 1, cursor: cursor),
+        RequireProbeReadError(ReadVisualTree(owner, attachmentId, 1, 1, cursor: cursor),
             "STALE_HANDLE", attachmentId, out var replayRequest);
 
         var scoped = RequireVisualTreePage(ReadVisualTree(owner, attachmentId, 0, 1, root: childHandle), attachmentId, out _);
@@ -47,12 +48,13 @@ internal static partial class McpDashboardSmoke
         Require(ReadNodeHandle(scopedRoot) == childHandle && scopedRoot["parentHandle"] is null
                 && Equals(scopedRoot["type"], child["type"]) && scoped["nextCursor"] is null,
             "a subtree read starts at the requested visual without exposing its ancestors");
-        RequireVisualTreeError(ReadVisualTree(owner, attachmentId, 0, 1, root: Guid.NewGuid().ToString("N")),
+        RequireProbeReadError(ReadVisualTree(owner, attachmentId, 0, 1, root: Guid.NewGuid().ToString("N")),
             "STALE_HANDLE", attachmentId, out _);
 
-        VerifyVisualTreeAudit(audit, owner, firstRequest, "Mcp.Audit.Succeeded");
-        VerifyVisualTreeAudit(audit, otherClient, rejectedRequest, "Mcp.Audit.TargetNotAttached");
-        VerifyVisualTreeAudit(audit, owner, replayRequest, "Mcp.Audit.StaleHandle");
+        VerifyProbeReadAudit(audit, owner, firstRequest, "Mcp.Audit.GetVisualTree", "Mcp.Audit.Succeeded");
+        VerifyProbeReadAudit(audit, otherClient, rejectedRequest, "Mcp.Audit.GetVisualTree", "Mcp.Audit.TargetNotAttached");
+        VerifyProbeReadAudit(audit, owner, replayRequest, "Mcp.Audit.GetVisualTree", "Mcp.Audit.StaleHandle");
+        return root;
     }
 
     private static string ReadVisualTree(AuditRequest client, Guid attachmentId, int depth, int pageSize,
@@ -88,7 +90,7 @@ internal static partial class McpDashboardSmoke
         return data;
     }
 
-    private static IDictionary<string, object> RequireVisualTreeError(
+    private static IDictionary<string, object> RequireProbeReadError(
         string response, string code, Guid? attachmentId, out Guid requestId)
     {
         var result = ReadPackagedToolResult(response);
@@ -97,7 +99,7 @@ internal static partial class McpDashboardSmoke
             || !Equals(result["attachmentId"], attachmentId?.ToString("D"))
             || result["error"] is not IDictionary<string, object> error || !Equals(error["code"], code))
         {
-            throw new InvalidOperationException("Expected the correlated visual-tree failure " + code + ".");
+            throw new InvalidOperationException("Expected the correlated Probe read failure " + code + ".");
         }
 
         return error;
@@ -127,13 +129,14 @@ internal static partial class McpDashboardSmoke
             ? handle
             : throw new InvalidOperationException("Expected an opaque visual-tree handle.");
 
-    private static void VerifyVisualTreeAudit(ItemsControl audit, AuditRequest client, Guid requestId, string outcomeKey)
+    private static void VerifyProbeReadAudit(
+        ItemsControl audit, AuditRequest client, Guid requestId, string actionKey, string outcomeKey)
     {
         var text = LocalizationManager.Default;
         WaitFor(() => audit.Items.Cast<object>().Any(row =>
             ReadAuditCell(row, "RequestId") == requestId.ToString("D")
             && ReadAuditCell(row, "ClientId") == client.ClientId.ToString("D")
-            && ReadAuditCell(row, "Action") == text["Mcp.Audit.GetVisualTree"]
-            && ReadAuditCell(row, "Outcome") == text[outcomeKey]), "a correlated visual-tree audit row for " + outcomeKey);
+            && ReadAuditCell(row, "Action") == text[actionKey]
+            && ReadAuditCell(row, "Outcome") == text[outcomeKey]), "a correlated Probe read audit row for " + outcomeKey);
     }
 }

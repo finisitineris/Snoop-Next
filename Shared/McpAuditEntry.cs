@@ -9,6 +9,7 @@ internal enum McpAuditAction
     ListProcesses,
     RequestAttach,
     GetVisualTree,
+    InspectElement,
 }
 
 internal enum McpAuditOutcome

@@ -13,12 +13,6 @@ public static class IpcRequestCodec
     public const int MaxTreeDepth = 6;
     public const int MaxTreePageSize = 250;
 
-    private static readonly string[] DeadlineFormats =
-    {
-        "yyyy-MM-dd'T'HH:mm:ss'Z'",
-        "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'",
-    };
-
     public static byte[] Encode(VisualTreeReadRequest request)
     {
         if (request is null)
@@ -26,30 +20,20 @@ public static class IpcRequestCodec
             throw new ArgumentNullException(nameof(request));
         }
 
-        if (!IsValid(request))
+        if (request.AttachmentId == Guid.Empty
+            || !BridgeWireValidation.IsToken(request.RequestId, BridgeWireValidation.MaxRequestIdLength, allowDot: true)
+            || !IsValidPayload(request))
         {
             throw new ArgumentException("The request does not match the visual-tree IPC contract.", nameof(request));
         }
 
-        using var buffer = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(buffer))
+        return EncodeRequest(request.RequestId, request.AttachmentId, request.DeadlineUtc, VisualTreeOperation, writer =>
         {
-            writer.WriteStartObject();
-            writer.WriteString("protocolVersion", ProtocolVersion);
-            writer.WriteString("requestId", request.RequestId);
-            writer.WriteString("attachmentId", request.AttachmentId);
-            writer.WriteString("operation", VisualTreeOperation);
-            writer.WriteString("deadlineUtc", request.DeadlineUtc.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
-            writer.WriteStartObject("payload");
             writer.WriteNumber("depth", request.Depth);
             writer.WriteNumber("pageSize", request.PageSize);
             writer.WriteString("root", request.Root);
             writer.WriteString("cursor", request.Cursor);
-            writer.WriteEndObject();
-            writer.WriteEndObject();
-        }
-
-        return buffer.ToArray();
+        });
     }
 
     // The receiver supplies its current attachment and clock at the point where the request is read.
@@ -59,6 +43,33 @@ public static class IpcRequestCodec
         DateTimeOffset utcNow,
         out VisualTreeReadRequest? request,
         out string? errorCode)
+        => TryDecodeRequest(frame, currentAttachmentId, utcNow, VisualTreeOperation, ReadVisualTreePayload, out request, out errorCode);
+
+    internal static byte[] EncodeRequest(
+        string requestId, Guid attachmentId, DateTimeOffset deadline, string operation, Action<Utf8JsonWriter> writePayload)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("protocolVersion", ProtocolVersion);
+            writer.WriteString("requestId", requestId);
+            writer.WriteString("attachmentId", attachmentId);
+            writer.WriteString("operation", operation);
+            writer.WriteString("deadlineUtc", deadline.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
+            writer.WriteStartObject("payload");
+            writePayload(writer);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+
+        return buffer.ToArray();
+    }
+
+    internal static bool TryDecodeRequest<T>(
+        byte[]? frame, Guid currentAttachmentId, DateTimeOffset utcNow, string expectedOperation,
+        Func<string, Guid, DateTimeOffset, JsonElement, T?> decodePayload, out T? request, out string? errorCode)
+        where T : class
     {
         request = null;
         errorCode = BridgeErrorCodes.InvalidValue;
@@ -72,19 +83,32 @@ public static class IpcRequestCodec
             using var document = BridgeJsonDocument.Parse(frame);
             var envelope = document.RootElement;
             if (envelope.ValueKind != JsonValueKind.Object
-                || !TryReadString(envelope, "protocolVersion", out var version)
-                || !TryReadString(envelope, "operation", out var operation))
+                || !BridgeWireValidation.TryReadString(envelope, "protocolVersion", out var version)
+                || !BridgeWireValidation.TryReadString(envelope, "operation", out var operation))
             {
                 return false;
             }
 
-            if (version != ProtocolVersion || operation != VisualTreeOperation)
+            if (version != ProtocolVersion || operation != expectedOperation)
             {
                 errorCode = BridgeErrorCodes.NotSupported;
                 return false;
             }
 
-            var candidate = ReadVisualTreeRequest(envelope);
+            if (BridgeJsonDocument.GetPropertyCount(envelope) != 6
+                || !BridgeWireValidation.TryReadString(envelope, "requestId", out var requestId)
+                || !BridgeWireValidation.IsToken(requestId, BridgeWireValidation.MaxRequestIdLength, allowDot: true)
+                || !BridgeWireValidation.TryReadString(envelope, "attachmentId", out var attachmentText)
+                || !BridgeWireValidation.TryReadNonemptyGuid(attachmentText, out var attachmentId)
+                || !BridgeWireValidation.TryReadString(envelope, "deadlineUtc", out var deadlineText)
+                || !BridgeWireValidation.TryReadUtc(deadlineText, out var deadline)
+                || !envelope.TryGetProperty("payload", out var payload)
+                || payload.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            var candidate = decodePayload(requestId, attachmentId, deadline, payload);
             if (candidate is null)
             {
                 return false;
@@ -96,13 +120,13 @@ public static class IpcRequestCodec
                 return false;
             }
 
-            if (candidate.AttachmentId != currentAttachmentId)
+            if (attachmentId != currentAttachmentId)
             {
                 errorCode = BridgeErrorCodes.StaleHandle;
                 return false;
             }
 
-            if (candidate.DeadlineUtc <= utcNow)
+            if (deadline <= utcNow)
             {
                 errorCode = BridgeErrorCodes.Timeout;
                 return false;
@@ -119,22 +143,8 @@ public static class IpcRequestCodec
         }
     }
 
-    private static VisualTreeReadRequest? ReadVisualTreeRequest(JsonElement envelope)
+    private static VisualTreeReadRequest? ReadVisualTreePayload(string requestId, Guid attachmentId, DateTimeOffset deadline, JsonElement payload)
     {
-        if (BridgeJsonDocument.GetPropertyCount(envelope) != 6
-            || !TryReadString(envelope, "requestId", out var requestId)
-            || !TryReadString(envelope, "attachmentId", out var attachmentIdText)
-            || attachmentIdText.Length != 36
-            || !Guid.TryParseExact(attachmentIdText, "D", out var attachmentId)
-            || !string.Equals(attachmentIdText, attachmentId.ToString("D"), StringComparison.OrdinalIgnoreCase)
-            || !TryReadString(envelope, "deadlineUtc", out var deadlineText)
-            || !TryParseUtcDeadline(deadlineText, out var deadline)
-            || !envelope.TryGetProperty("payload", out var payload)
-            || payload.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
-
         var hasRoot = payload.TryGetProperty("root", out var rootElement);
         var hasCursor = payload.TryGetProperty("cursor", out var cursorElement);
         if (BridgeJsonDocument.GetPropertyCount(payload) != 2 + (hasRoot ? 1 : 0) + (hasCursor ? 1 : 0)
@@ -147,19 +157,7 @@ public static class IpcRequestCodec
         }
 
         var request = new VisualTreeReadRequest(requestId, attachmentId, deadline, depth, pageSize, root, cursor);
-        return IsValid(request) ? request : null;
-    }
-
-    private static bool TryReadString(JsonElement parent, string name, out string value)
-    {
-        value = string.Empty;
-        if (!parent.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.String)
-        {
-            return false;
-        }
-
-        value = element.GetString()!;
-        return true;
+        return IsValidPayload(request) ? request : null;
     }
 
     private static bool TryReadInteger(JsonElement parent, string name, out int value)
@@ -187,39 +185,9 @@ public static class IpcRequestCodec
         return true;
     }
 
-    private static bool TryParseUtcDeadline(string value, out DateTimeOffset deadline)
-    {
-        deadline = default;
-        return value.Length is (20 or >= 22 and <= 28)
-               && DateTimeOffset.TryParseExact(
-                   value, DeadlineFormats, CultureInfo.InvariantCulture,
-                   DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out deadline);
-    }
-
-    private static bool IsValid(VisualTreeReadRequest request)
-        => request.AttachmentId != Guid.Empty
-           && request.Depth is >= 0 and <= MaxTreeDepth
+    private static bool IsValidPayload(VisualTreeReadRequest request)
+        => request.Depth is >= 0 and <= MaxTreeDepth
            && request.PageSize is >= 1 and <= MaxTreePageSize
-           && IsToken(request.RequestId, 128, allowDot: true)
-           && (request.Root is null || IsToken(request.Root, 128))
-           && (request.Cursor is null || IsToken(request.Cursor, 256));
-
-    private static bool IsToken(string value, int maximumLength, bool allowDot = false)
-    {
-        if (string.IsNullOrEmpty(value) || value.Length > maximumLength)
-        {
-            return false;
-        }
-
-        foreach (var character in value)
-        {
-            if (character is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_')
-                && !(allowDot && character == '.'))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+           && (request.Root is null || BridgeWireValidation.IsToken(request.Root, BridgeWireValidation.MaxHandleLength))
+           && (request.Cursor is null || BridgeWireValidation.IsToken(request.Cursor, 256));
 }

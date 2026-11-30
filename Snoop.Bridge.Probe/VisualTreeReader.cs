@@ -13,6 +13,7 @@ internal sealed class VisualTreeReader
     private const int MaxCursors = 16;
     private const int MaxScopeParentLinks = 256;
     private const int MaxTextLength = 256;
+    private static readonly string[] InspectCapabilities = { "visual_tree" };
 
     private readonly WeakReference<DependencyObject> attachedRoot;
     private readonly VisualHandleTable handles = new();
@@ -39,7 +40,7 @@ internal sealed class VisualTreeReader
         }
 
         var scopeRoot = request.Root is null ? root : this.handles.Resolve(request.Root);
-        if (scopeRoot is null || !IsWithinScope(scopeRoot, root, cancellationToken))
+        if (scopeRoot is null || FindScopePathLength(scopeRoot, root, cancellationToken) == 0)
         {
             return Fail(BridgeErrorCodes.StaleHandle);
         }
@@ -140,35 +141,124 @@ internal sealed class VisualTreeReader
             }
 
             var childCount = VisualTreeHelper.GetChildrenCount(target);
-            var type = target.GetType();
-            var name = (target as FrameworkElement)?.Name;
-            rows.Add(new NodeDraft(handle, parentHandle, LimitText(type.FullName ?? type.Name),
-                name is null or "" ? null : LimitText(name), childCount));
+            var (type, name) = DescribeVisual(target);
+            rows.Add(new NodeDraft(handle, parentHandle, type, name, childCount));
             depthPruned |= depth == request.Depth && childCount > 0;
             frontier.Add(new Frame(new WeakReference<DependencyObject>(target), handle, depth, childCount));
             return true;
         }
     }
 
-    private static bool IsWithinScope(DependencyObject target, DependencyObject root, CancellationToken cancellationToken)
+    public ElementInspectResult Inspect(ElementInspectRequest request, CancellationToken cancellationToken, DateTimeOffset stopBy)
     {
-        DependencyObject? current = target;
-        for (var steps = 0; current is not null && steps <= MaxScopeParentLinks; steps++)
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!this.attachedRoot.TryGetTarget(out var root))
+        {
+            return Fail(BridgeErrorCodes.TargetExited);
+        }
+
+        root.VerifyAccess();
+        var target = this.handles.Resolve(request.ElementHandle);
+        if (target is null)
+        {
+            return Fail(BridgeErrorCodes.StaleHandle);
+        }
+
+        var path = new List<DependencyObject>(ElementInspectResponseCodec.MaxPathSegments);
+        // A subtree read can issue handles for descendants below its permitted root depth.
+        var pathLength = FindScopePathLength(target, root, cancellationToken,
+            MaxScopeParentLinks + IpcRequestCodec.MaxTreeDepth, path);
+        if (pathLength == 0)
+        {
+            return Fail(BridgeErrorCodes.StaleHandle);
+        }
+
+        var segments = new ElementPathSegment[path.Count];
+        for (var index = 0; index < segments.Length; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (ReferenceEquals(current, root))
+            var (type, name) = DescribeVisual(path[path.Count - 1 - index]);
+            segments[index] = new ElementPathSegment(type, name);
+        }
+
+        var leaf = segments[segments.Length - 1];
+        var bounds = ReadRootRelativeBounds(target, root);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (DateTimeOffset.UtcNow >= stopBy)
+        {
+            return Fail(BridgeErrorCodes.Timeout);
+        }
+
+        var capabilities = pathLength - 1 <= MaxScopeParentLinks ? InspectCapabilities : Array.Empty<string>();
+        return ElementInspectResult.Success(request.RequestId, request.AttachmentId,
+            new ElementSummary(request.ElementHandle, leaf.Type, leaf.Name, segments, pathLength > segments.Length, bounds, capabilities));
+
+        ElementInspectResult Fail(string errorCode)
+            => ElementInspectResult.Failure(request.RequestId, request.AttachmentId, errorCode);
+    }
+
+    private static int FindScopePathLength(DependencyObject target, DependencyObject root, CancellationToken cancellationToken,
+        int maxParentLinks = MaxScopeParentLinks, List<DependencyObject>? nearestVisuals = null)
+    {
+        DependencyObject? current = target;
+        for (var steps = 0; current is not null && steps <= maxParentLinks; steps++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (nearestVisuals is { Count: < ElementInspectResponseCodec.MaxPathSegments })
             {
-                return true;
+                nearestVisuals.Add(current);
             }
 
-            if (steps < MaxScopeParentLinks)
+            if (ReferenceEquals(current, root))
+            {
+                return steps + 1;
+            }
+
+            if (steps < maxParentLinks)
             {
                 current = VisualTreeHelper.GetParent(current);
             }
         }
 
-        return false;
+        return 0;
     }
+
+    private static (string Type, string? Name) DescribeVisual(DependencyObject visual)
+    {
+        var type = visual.GetType();
+        var name = (visual as FrameworkElement)?.Name;
+        return (LimitText(type.FullName ?? type.Name), name is null or "" ? null : LimitText(name));
+    }
+
+    private static ElementBounds? ReadRootRelativeBounds(DependencyObject target, DependencyObject root)
+    {
+        if (target is not UIElement { IsArrangeValid: true } element || root is not Visual ancestor)
+        {
+            return null;
+        }
+
+        try
+        {
+            var bounds = new Rect(element.RenderSize);
+            if (!ReferenceEquals(element, ancestor))
+            {
+                bounds = element.TransformToAncestor(ancestor).TransformBounds(bounds);
+            }
+
+            return !bounds.IsEmpty && IsFinite(bounds.X) && IsFinite(bounds.Y)
+                   && IsFinite(bounds.Width) && IsFinite(bounds.Height)
+                   && bounds.Width >= 0 && bounds.Height >= 0
+                ? new ElementBounds(bounds.X, bounds.Y, bounds.Width, bounds.Height)
+                : null;
+        }
+        catch (InvalidOperationException)
+        {
+            // Some visual ancestry, such as a non-planar 3D projection, has no 2D layout transform.
+            return null;
+        }
+    }
+
+    private static bool IsFinite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
     private static bool IsCurrent(Cursor cursor, DependencyObject scopeRoot, CancellationToken cancellationToken)
     {

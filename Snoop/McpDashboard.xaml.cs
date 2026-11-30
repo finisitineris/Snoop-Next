@@ -178,6 +178,7 @@ internal partial class McpDashboard
                 McpAuditAction.ListProcesses => "Mcp.Audit.ListProcesses",
                 McpAuditAction.RequestAttach => "Mcp.Audit.RequestAttach",
                 McpAuditAction.GetVisualTree => "Mcp.Audit.GetVisualTree",
+                McpAuditAction.InspectElement => "Mcp.Audit.InspectElement",
                 _ => "Mcp.Audit.Request",
             }];
             var outcome = text[entry.Outcome switch
@@ -192,6 +193,7 @@ internal partial class McpDashboard
                 McpAuditOutcome.RateLimited => "Mcp.Audit.RateLimited",
                 McpAuditOutcome.InspectorError when entry.Action == McpAuditAction.RequestAttach => "Mcp.Audit.ConsentUnavailable",
                 McpAuditOutcome.InspectorError when entry.Action == McpAuditAction.GetVisualTree => "Mcp.Audit.TreeUnavailable",
+                McpAuditOutcome.InspectorError when entry.Action == McpAuditAction.InspectElement => "Mcp.Audit.ElementUnavailable",
                 McpAuditOutcome.InspectorError => "Mcp.Audit.InspectorError",
                 McpAuditOutcome.Cancelled => "Mcp.Audit.Cancelled",
                 McpAuditOutcome.Approved => "Mcp.Audit.Approved",

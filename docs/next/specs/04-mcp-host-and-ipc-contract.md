@@ -12,7 +12,8 @@
 - Host 不加载目标进程的 `Visual`、`DependencyObject` 或 Snoop UI 控件程序集；IPC 用基本 JSON DTO。
 
 当前 Host 使用锁定的 `ModelContextProtocol.AspNetCore 2.4.0`，覆盖 2026-07-28 的无状态
-`server/discover`、只读 `list_processes`、经用户批准的 `request_attach` 和附加后的只读 `get_visual_tree`。面板默认停止并预览
+`server/discover`、只读 `list_processes`、经用户批准的 `request_attach`，以及附加后的只读 `get_visual_tree` 和
+`inspect_element`。面板默认停止并预览
 `http://127.0.0.1:39001/mcp`。用户手动启动时可以更改端口。
 Windows 安装包和便携包包含 x86、x64、ARM64 Host，启用 MCP 需要对应架构的 ASP.NET Core Runtime 10。
 服务启动时没有可用的客户端凭据。用户每次点击「配对客户端并复制配置」，启动器生成独立客户端 ID 和 32 字节随机令牌，
@@ -90,9 +91,11 @@ CLR 类型过滤留待有低权限来源时接入。
 另带 1–128 字符的 ASCII 请求 ID（字母、数字、`_`、`.` 或 `-`）。启动器在独立窗口中显示可执行文件、
 PID、启动时间、已认证客户端 ID 和 Host 生成的关联 ID。可执行文件路径仅在本机窗口显示。
 批准后，Host 再确认客户端和目标进程实例。启动器复用现有检查器的启动流程，以当前 Windows 权限为批准的窗口打开检查器。
-目标侧在该窗口的 WPF Dispatcher 上创建只读 Probe。Host 完成相关 ID 匹配的一节点读取后才确认成功，并通知启动器切换选择。
+目标侧在该窗口的 WPF Dispatcher 上创建只读 Probe。Host 先确认 Probe 支持的能力，再验证带关联 ID 的一节点读取。
+确认 Probe 就绪后，Host 通知启动器切换选择。
 成功结果含 `attachmentId`，以及 `data.state = "attached"`、`processId`、`processStartUtc`、`architecture`
-和 `capabilities = ["visual_tree"]`。会话所有者可用返回的 `attachmentId` 调用 `get_visual_tree`。
+和 `capabilities = ["visual_tree", "inspect_element"]`。会话所有者可用返回的 `attachmentId` 调用这两个只读工具。
+旧版 Probe 仅返回 `["visual_tree"]`，会话所有者调用 `inspect_element` 时收到 `NOT_SUPPORTED`。
 
 每次服务运行同一时间保留一个活跃 Probe 会话，归已认证的客户端注册所有。新的附加成功后替换原 Probe 会话。
 撤销该客户端、停止服务、关闭检查器或目标退出都会关闭会话，检查器可在服务停止后继续供用户手动使用。
@@ -149,6 +152,7 @@ MCP Tool Result 使用 SDK 与对应规范要求的外层消息；工具的 `str
 - 接入 Probe 后，断连或提前收到额外数据会取消在途读取。连接后的握手与收发最多等待五秒，Probe 自己的读取截止时间仍适用。
 - 初始 [IPC 请求 Schema](contracts/ipc-envelope.schema.json) 定义 `protocolVersion`、`requestId`、`attachmentId`、`operation`、`deadlineUtc`、`payload` 六个必填字段。`protocolVersion` 固定为 `1.0`，`operation` 固定为 `get_visual_tree`。`requestId` 长 1–128，字符限于 ASCII 字母、数字、`_`、`.`、`-`。`attachmentId` 为非零连字符 UUID，`deadlineUtc` 使用以 `Z` 结尾的 UTC 时间，可带 1–7 位小数秒。
 - 树读取 `payload` 必须提供 `depth`（0–6）和 `pageSize`（1–250）。这两个值采用十进制 JSON 整数字面量，不带小数或指数。可省略 `root` 和 `cursor`，也可显式传 `null`。非空值仅使用 ASCII 字母、数字、`_`、`-`，长度分别限制在 1–128 和 1–256。请求和 `payload` 都拒绝未定义字段。
+- [元素摘要请求 Schema](contracts/ipc-inspect-element.schema.json) 使用相同版本、关联字段和截止时间。它的 `payload` 仅含 `elementHandle`，字符与树根句柄相同，长度限于 1–128。
 - 请求编解码器限制 UTF-8 JSON 帧为 16 KiB，验证日期和时间是否真实存在，并根据接收方的 UTC 时钟和当前 `attachmentId` 校验截止时间与目标范围。只读 Probe 通过已认证的命名管道接收该帧，并在目标 Dispatcher 上读取真实 WPF 视觉树。
 - 树读取可根据运行环境采用低于 Schema 上限的分页和深度预算。视觉树响应限制为 2 MiB，失败响应只携带关联字段和预定义错误码。截图另走有界的分块或二进制传输。
 - IPC 线程不能直接触碰 WPF `DependencyObject`，须 marshal 到对应目标 `Dispatcher`。目标死锁/挂起时返回超时；禁止无限同步阻塞。
@@ -209,6 +213,21 @@ Host 在发出读取之前和返回结果之前都核对会话归属。未知、
 
 每次读取最多使用两秒或请求剩余时间中的较短者。超时或取消可让调用方先结束等待。
 若 WPF 正执行目标自身的视觉成员，须等该回调退出后才会受理下一次读取。
+
+**inspect_element**：
+
+```json
+{"attachmentId":"ee0309aa-80d1-4ad1-a1d8-658e4219ef21","elementHandle":"opaque-handle-from-the-tree"}
+```
+
+传入同一会话的视觉树页所返回的句柄。结果包含 `elementHandle`、`type`、`name`、`path`、`pathPartial`、
+`bounds` 和 `capabilities`。路径按作用域根到元素的顺序返回 `{type,name}`，最多保留离元素最近的 64 项，
+发生截断时 `pathPartial` 为 `true`。边界以获批窗口为坐标系，单位为设备无关像素，无法计算时返回 `null`。
+可作为子树根的元素会返回能力 `visual_tree`。视觉树已返回的更深节点仍可查看摘要，其能力数组为空。
+
+Host 核对会话归属和 Probe 回包中的元素句柄。其他客户端、未知或失效会话返回 `TARGET_NOT_ATTACHED`。
+当前会话中的未知或已脱离视觉树的句柄返回 `STALE_HANDLE`。元素摘要和树读取共享一个在途读取名额，
+并共用 Probe 的 Dispatcher 截止时间。审计只记录操作、结果、客户端和请求关联 ID。
 
 **set_property**：
 

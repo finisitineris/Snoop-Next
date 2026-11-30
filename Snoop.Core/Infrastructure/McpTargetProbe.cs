@@ -152,6 +152,12 @@ internal sealed class McpTargetProbe
 
     private async Task<byte[]> ReadAsync(byte[] frame, CancellationToken cancellationToken)
     {
+        if (ElementInspectRequestCodec.IsInspectOperation(frame))
+        {
+            var inspection = await this.probe.InspectAsync(frame, cancellationToken).ConfigureAwait(false);
+            return ElementInspectResponseCodec.Encode(inspection);
+        }
+
         var result = await this.probe.ReadAsync(frame, cancellationToken).ConfigureAwait(false);
         var response = VisualTreeResponseCodec.Encode(result);
         if (result.IsSuccess && !cancellationToken.IsCancellationRequested)

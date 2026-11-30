@@ -155,6 +155,186 @@ public sealed class VisualTreeProbeTests
     }
 
     [Test]
+    public async Task InspectReturnsOnlyTheApprovedPathAndRootRelativeLayout()
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var fixture = target.Invoke(() =>
+        {
+            var outside = new Canvas { Name = "Outside" };
+            var root = new Canvas { Name = "Approved", Width = 150, Height = 100 };
+            var leaf = new Border { Name = "Leaf", Width = 13, Height = 17 };
+            Canvas.SetLeft(root, 200);
+            Canvas.SetTop(root, 40);
+            Canvas.SetLeft(leaf, 7);
+            Canvas.SetTop(leaf, 11);
+            outside.Children.Add(root);
+            root.Children.Add(leaf);
+            outside.Measure(new Size(500, 500));
+            outside.Arrange(new Rect(0, 0, 500, 500));
+            return (Outside: outside, Root: root, Leaf: leaf);
+        });
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, fixture.Root));
+        var page = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 1))));
+        var handle = page.Items.Single(node => node.Name == "Leaf").Handle;
+
+        var result = await Finish(probe.InspectAsync(InspectFrame(attachment, handle)));
+
+        Assert.That(result.IsSuccess, Is.True, result.ErrorCode);
+        Assert.That(result.RequestId, Is.EqualTo("inspect-1"));
+        Assert.That(result.AttachmentId, Is.EqualTo(attachment));
+        var summary = result.Summary!;
+        Assert.That(summary.ElementHandle, Is.EqualTo(handle));
+        Assert.That(summary.Type, Is.EqualTo(typeof(Border).FullName));
+        Assert.That(summary.Name, Is.EqualTo("Leaf"));
+        Assert.That(summary.Path.Select(segment => segment.Name), Is.EqualTo(new[] { "Approved", "Leaf" }));
+        Assert.That(summary.Path.Select(segment => segment.Type), Is.EqualTo(new[] { typeof(Canvas).FullName, typeof(Border).FullName }));
+        Assert.That(summary.PathPartial, Is.False);
+        Assert.That(summary.Capabilities, Is.EqualTo(new[] { "visual_tree" }));
+        Assert.That(summary.Bounds, Is.Not.Null);
+        var bounds = summary.Bounds!;
+        Assert.That(new[] { bounds.X, bounds.Y, bounds.Width, bounds.Height }, Is.EqualTo(new[] { 7d, 11d, 13d, 17d }));
+
+        target.Invoke(() =>
+        {
+            fixture.Root.Children.Remove(fixture.Leaf);
+            fixture.Outside.Children.Add(fixture.Leaf);
+        });
+        var detached = await Finish(probe.InspectAsync(InspectFrame(attachment, handle)));
+        Assert.That(detached.ErrorCode, Is.EqualTo(BridgeErrorCodes.StaleHandle));
+        Assert.That(detached.RequestId, Is.EqualTo("inspect-1"));
+        Assert.That(detached.AttachmentId, Is.EqualTo(attachment));
+        Assert.That(detached.Summary, Is.Null);
+        Assert.That((await Finish(probe.InspectAsync(InspectFrame(attachment, "unknown")))).ErrorCode,
+            Is.EqualTo(BridgeErrorCodes.StaleHandle));
+
+        var otherAttachment = Guid.NewGuid();
+        using var otherProbe = target.Invoke(() => new VisualTreeProbe(otherAttachment, fixture.Outside));
+        Assert.That((await Finish(otherProbe.InspectAsync(InspectFrame(otherAttachment, handle)))).ErrorCode,
+            Is.EqualTo(BridgeErrorCodes.StaleHandle));
+        GC.KeepAlive(fixture);
+    }
+
+    [Test]
+    public async Task DeepInspectionReturnsTheNearestBoundedPathInRootToLeafOrder()
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var root = target.Invoke(() =>
+        {
+            var outer = new Border { Name = "Root" };
+            var current = outer;
+            for (var level = 1; level <= 66; level++)
+            {
+                var next = new Border { Name = "Layer" + level };
+                current.Child = next;
+                current = next;
+            }
+
+            return outer;
+        });
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, root));
+
+        string? handle = null;
+        for (var depth = 0; depth < 66; depth += 6)
+        {
+            var page = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 6, root: handle))));
+            handle = page.Items.Last().Handle;
+        }
+
+        var result = await Finish(probe.InspectAsync(InspectFrame(attachment, handle!)));
+        Assert.That(result.IsSuccess, Is.True, result.ErrorCode);
+        Assert.That(result.Summary!.Name, Is.EqualTo("Layer66"));
+        Assert.That(result.Summary.PathPartial, Is.True);
+        Assert.That(result.Summary.Path.Select(segment => segment.Name), Is.EqualTo(Enumerable.Range(3, 64).Select(level => "Layer" + level)));
+        GC.KeepAlive(root);
+    }
+
+    [Test]
+    public async Task InspectionAcceptsEveryHandleIssuedAtTheSubtreeDepthLimit()
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var root = target.Invoke(() =>
+        {
+            var outer = new ContainerVisual();
+            var current = outer;
+            for (var level = 1; level <= 262; level++)
+            {
+                var next = new ContainerVisual();
+                current.Children.Add(next);
+                current = next;
+            }
+
+            return outer;
+        });
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, root));
+
+        string? scopeHandle = null;
+        for (var level = 0; level < 256;)
+        {
+            var depth = Math.Min(6, 256 - level);
+            var step = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: depth, root: scopeHandle))));
+            Assert.That(step.Items.Count, Is.EqualTo(depth + 1));
+            scopeHandle = step.Items.Last().Handle;
+            level += depth;
+        }
+
+        var edge = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 6, root: scopeHandle))));
+        Assert.That(edge.Items.Count, Is.EqualTo(7));
+        for (var index = 0; index < edge.Items.Count; index++)
+        {
+            var handle = edge.Items[index].Handle;
+            var inspected = await Finish(probe.InspectAsync(InspectFrame(attachment, handle)));
+            Assert.That(inspected.IsSuccess, Is.True, $"Depth {256 + index}: {inspected.ErrorCode}");
+            Assert.That(inspected.Summary!.ElementHandle, Is.EqualTo(handle));
+            Assert.That(inspected.Summary.Path, Has.Count.EqualTo(64));
+            Assert.That(inspected.Summary.PathPartial, Is.True);
+            Assert.That(inspected.Summary.Capabilities, Is.EqualTo(index == 0 ? new[] { "visual_tree" } : Array.Empty<string>()));
+        }
+
+        AssertFailure(await Finish(probe.ReadAsync(Frame(attachment, depth: 0, root: edge.Items[1].Handle))),
+            BridgeErrorCodes.StaleHandle);
+        GC.KeepAlive(root);
+    }
+
+    [Test]
+    public async Task CancelledInspectionSharesAndReleasesTheSameDispatcherSlotAsTreeReads()
+    {
+        using var target = new DispatcherThread();
+        var attachment = Guid.NewGuid();
+        var root = target.Invoke(CreateVisualTree);
+        using var probe = target.Invoke(() => new VisualTreeProbe(attachment, root));
+        var handle = Page(await Finish(probe.ReadAsync(Frame(attachment, depth: 0)))).Items.Single().Handle;
+        using var cancellation = new CancellationTokenSource();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var blocker = BlockDispatcher(target, entered, release);
+        try
+        {
+            Assert.That(entered.Wait(DispatcherThread.WaitLimit), Is.True);
+            var pending = probe.InspectAsync(InspectFrame(attachment, handle), cancellation.Token);
+            Assert.That(pending.IsCompleted, Is.False);
+            AssertFailure(await Finish(probe.ReadAsync(Frame(attachment))), BridgeErrorCodes.RateLimited);
+
+            cancellation.Cancel();
+            var cancelled = await Finish(pending);
+            Assert.That(cancelled.ErrorCode, Is.EqualTo(BridgeErrorCodes.Cancelled));
+            Assert.That(cancelled.RequestId, Is.EqualTo("inspect-1"));
+            Assert.That(cancelled.Summary, Is.Null);
+            Assert.That(blocker.IsCompleted, Is.False);
+        }
+        finally
+        {
+            release.Set();
+            await blocker;
+        }
+
+        Assert.That((await ReadAfterSlotReleased(probe, Frame(attachment))).IsSuccess, Is.True);
+        GC.KeepAlive(root);
+    }
+
+    [Test]
     public async Task ReportedChildMustActuallyBelongToTheVisualSubtree()
     {
         using var target = new DispatcherThread();
@@ -342,6 +522,9 @@ public sealed class VisualTreeProbeTests
         DateTimeOffset? deadline = null)
         => IpcRequestCodec.Encode(new VisualTreeReadRequest("read-1", attachment, deadline ?? DateTimeOffset.UtcNow.AddSeconds(20),
             depth, pageSize, root, cursor));
+
+    private static byte[] InspectFrame(Guid attachment, string handle)
+        => ElementInspectRequestCodec.Encode(new ElementInspectRequest("inspect-1", attachment, DateTimeOffset.UtcNow.AddSeconds(20), handle));
 
     private static VisualTreePage Page(VisualTreeReadResult result)
     {
