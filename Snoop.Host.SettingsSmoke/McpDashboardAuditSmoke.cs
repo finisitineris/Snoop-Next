@@ -145,6 +145,9 @@ internal static partial class McpDashboardSmoke
         public void SendRevoked()
             => this.Send("{\"query\":\"" + this.query + "\"}", this.authorization, HttpStatusCode.Unauthorized);
 
+        public string SendVisualTree(string arguments)
+            => this.Send(arguments, this.authorization, HttpStatusCode.OK, "get_visual_tree");
+
         public string SendAttachConsent(int processId, DateTime processStartUtc, Guid callerRequestId)
         {
             var processStart = processStartUtc.ToString("O", CultureInfo.InvariantCulture);

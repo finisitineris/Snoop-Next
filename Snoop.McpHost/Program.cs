@@ -149,14 +149,17 @@ internal static class Program
     {
         var listProcesses = new ListProcessesTool(audit);
         var requestAttach = new RequestAttachTool(consent, clients, audit);
+        var visualTree = new VisualTreeTool(consent, audit);
         mcp.WithListToolsHandler((_, _) => ValueTask.FromResult(new ListToolsResult
             {
-                Tools = new[] { ListProcessesTool.Definition, RequestAttachTool.Definition },
+                Tools = new[] { ListProcessesTool.Definition, RequestAttachTool.Definition, VisualTreeTool.Definition },
             }))
-            .WithCallToolHandler((context, cancellationToken) =>
-                context.Params?.Name == RequestAttachTool.Name
-                    ? requestAttach.CallAsync(context, cancellationToken)
-                    : listProcesses.CallAsync(context, cancellationToken));
+            .WithCallToolHandler((context, cancellationToken) => context.Params?.Name switch
+            {
+                RequestAttachTool.Name => requestAttach.CallAsync(context, cancellationToken),
+                VisualTreeTool.Name => visualTree.CallAsync(context, cancellationToken),
+                _ => listProcesses.CallAsync(context, cancellationToken),
+            });
     }
 
     private static Task AuthorizeRequestAsync(

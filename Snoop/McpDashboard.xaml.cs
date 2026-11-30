@@ -177,6 +177,7 @@ internal partial class McpDashboard
             {
                 McpAuditAction.ListProcesses => "Mcp.Audit.ListProcesses",
                 McpAuditAction.RequestAttach => "Mcp.Audit.RequestAttach",
+                McpAuditAction.GetVisualTree => "Mcp.Audit.GetVisualTree",
                 _ => "Mcp.Audit.Request",
             }];
             var outcome = text[entry.Outcome switch
@@ -187,14 +188,16 @@ internal partial class McpDashboard
                 McpAuditOutcome.Denied => "Mcp.Audit.Denied",
                 McpAuditOutcome.InvalidValue => "Mcp.Audit.InvalidValue",
                 McpAuditOutcome.StaleCursor => "Mcp.Audit.StaleCursor",
+                McpAuditOutcome.StaleHandle => "Mcp.Audit.StaleHandle",
                 McpAuditOutcome.RateLimited => "Mcp.Audit.RateLimited",
-                McpAuditOutcome.InspectorError => entry.Action == McpAuditAction.RequestAttach
-                    ? "Mcp.Audit.ConsentUnavailable"
-                    : "Mcp.Audit.InspectorError",
+                McpAuditOutcome.InspectorError when entry.Action == McpAuditAction.RequestAttach => "Mcp.Audit.ConsentUnavailable",
+                McpAuditOutcome.InspectorError when entry.Action == McpAuditAction.GetVisualTree => "Mcp.Audit.TreeUnavailable",
+                McpAuditOutcome.InspectorError => "Mcp.Audit.InspectorError",
                 McpAuditOutcome.Cancelled => "Mcp.Audit.Cancelled",
                 McpAuditOutcome.Approved => "Mcp.Audit.Approved",
                 McpAuditOutcome.ConsentBusy => "Mcp.Audit.ConsentBusy",
                 McpAuditOutcome.TargetExited => "Mcp.Audit.TargetExited",
+                McpAuditOutcome.TargetNotAttached => "Mcp.Audit.TargetNotAttached",
                 McpAuditOutcome.TimedOut => "Mcp.Audit.TimedOut",
                 _ => "Mcp.Audit.UnknownOutcome",
             }];

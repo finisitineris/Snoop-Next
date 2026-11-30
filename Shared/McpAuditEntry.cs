@@ -8,6 +8,7 @@ internal enum McpAuditAction
     Request,
     ListProcesses,
     RequestAttach,
+    GetVisualTree,
 }
 
 internal enum McpAuditOutcome
@@ -23,6 +24,8 @@ internal enum McpAuditOutcome
     ConsentBusy,
     TargetExited,
     TimedOut,
+    TargetNotAttached,
+    StaleHandle,
 }
 
 internal sealed class McpAuditEntry
