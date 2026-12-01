@@ -78,7 +78,7 @@ internal sealed class McpAuditReader
                     {
                         this.Add(entry);
                     }
-                    else if (McpAttachRequest.Parse(line) is { } request)
+                    else if ((McpAttachRequest.Parse(line) ?? McpUiaPrompts.ParseAttach(line)) is { } request)
                     {
                         _ = this.dispatcher.BeginInvoke(new Action(() => this.AttachRequested?.Invoke(this, request)));
                     }
@@ -94,7 +94,7 @@ internal sealed class McpAuditReader
                     {
                         _ = this.dispatcher.BeginInvoke(new Action(() => this.AttachmentReady?.Invoke(this, readyId)));
                     }
-                    else if (McpWritePromptRequest.Parse(line) is { } writeRequest)
+                    else if ((McpWritePromptRequest.Parse(line) ?? McpUiaPrompts.ParseAction(line)) is { } writeRequest)
                     {
                         _ = this.dispatcher.BeginInvoke(new Action(() => this.WriteRequested?.Invoke(this, writeRequest)));
                     }

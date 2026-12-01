@@ -32,6 +32,8 @@ internal enum McpHostError
     UnexpectedExit,
     StopFailed,
     ClientControlFailed,
+    UiaTargetUnavailable,
+    UiaWorkerMissing,
 }
 
 internal sealed class McpClientConfiguration
@@ -126,9 +128,31 @@ internal sealed partial class McpHostController : IDisposable
             return;
         }
 
+        var arguments = port.ToString(CultureInfo.InvariantCulture);
+        using var selectedProcess = this.UiaWindow is { } window ? OpenUiaTarget(window) : null;
+        if (this.IsUiaScope)
+        {
+            if (selectedProcess is null || this.UiaWindow is not { } target)
+            {
+                this.UiaWindow = null;
+                this.SetState(McpHostState.Failed, McpHostError.UiaTargetUnavailable);
+                return;
+            }
+
+            var worker = UiaDesktopClient.GetPackagedWorkerPath(architecture);
+            if (!File.Exists(worker))
+            {
+                this.SetState(McpHostState.Failed, McpHostError.UiaWorkerMissing);
+                return;
+            }
+
+            arguments = FormattableString.Invariant(
+                $"{port} --uia-window {target.HWnd.ToInt64()} {target.OwningProcessId} {target.ProcessCreationTime} \"{worker}\"");
+        }
+
         var candidate = new Process
         {
-            StartInfo = new ProcessStartInfo(executable, port.ToString(CultureInfo.InvariantCulture))
+            StartInfo = new ProcessStartInfo(executable, arguments)
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -309,7 +333,19 @@ internal sealed partial class McpHostController : IDisposable
                 return false;
             }
 
-            this.approvedAttach = new ApprovedAttach(request, approvedTarget);
+            if (request.WindowHandle is { } hwnd)
+            {
+                var target = this.FindUiaTarget(request.ProcessId, request.ProcessCreationTime, hwnd);
+                using var process = ReferenceEquals(target, approvedTarget) ? OpenUiaTarget(approvedTarget) : null;
+                if (process is null)
+                {
+                    outcome = McpAttachOutcome.TargetExited;
+                }
+            }
+            else
+            {
+                this.approvedAttach = new ApprovedAttach(request, approvedTarget);
+            }
         }
 
         this.SetPendingAttach(null);
@@ -531,6 +567,10 @@ internal sealed partial class McpHostController : IDisposable
         if (!this.clients.Contains(request.ClientId))
         {
             await this.TryWriteControlAsync(current, McpAttachRequest.FormatDecision(request.RequestId, McpAttachOutcome.Cancelled));
+        }
+        else if (!this.IsValidRequestScope(request.ProcessId, request.ProcessCreationTime, request.WindowHandle))
+        {
+            await this.TryWriteControlAsync(current, McpAttachRequest.FormatDecision(request.RequestId, McpAttachOutcome.Unavailable));
         }
         else if (this.PendingAttach is not null || this.approvedAttach is not null || this.PendingWrite is not null)
         {

@@ -4,7 +4,7 @@
 
 ## 检查器
 
-UIA 检查器提供只读控件树、节点详情、刷新和断开。详情展示控件名称、类型、AutomationId、状态和支持的 UIA Pattern。WPF 专用树、属性编辑、绑定、资源、事件、预览及放大入口在 UIA 模式中隐藏。
+UIA 检查器提供控件树、节点详情、刷新和断开。详情展示控件名称、类型、AutomationId、状态和支持的 UIA Pattern。选中可操作的控件时，可修改输入值、调用按钮或切换开关。WPF 专用树、属性编辑、绑定、资源、事件、预览及放大入口在 UIA 模式中隐藏。 [UIA 写入与执行](uia-desktop-actions.md)
 
 UIA Worker 读取该窗口的同进程 Control View。应用的 UIA Provider 决定可读内容。结束会话时释放 Snoop 启动的后台组件，目标应用继续运行。
 

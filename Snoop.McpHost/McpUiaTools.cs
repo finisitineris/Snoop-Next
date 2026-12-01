@@ -267,8 +267,8 @@ internal sealed class McpUiaTools
             BridgeErrorCodes.InvalidValue => ("Arguments must match the tool schema and the original request ID payload.", McpAuditOutcome.InvalidValue, false),
             "INVALID_CURSOR" => ("The UI Automation continuation is unavailable for this request.", McpAuditOutcome.StaleCursor, false),
             BridgeErrorCodes.TargetNotAttached => ("The attachment is unavailable to this client.", McpAuditOutcome.TargetNotAttached, false),
-            BridgeErrorCodes.TargetExited => ("The approved fixture process instance exited.", McpAuditOutcome.TargetExited, false),
-            "WINDOW_NOT_FOUND" => ("The fixture window is unavailable.", McpAuditOutcome.TargetExited, false),
+            BridgeErrorCodes.TargetExited => ("The selected UI Automation window or its process is no longer available.", McpAuditOutcome.TargetExited, false),
+            "WINDOW_NOT_FOUND" => ("The UI Automation window is unavailable.", McpAuditOutcome.TargetExited, false),
             BridgeErrorCodes.StaleHandle => ("The UI Automation element handle is no longer available.", McpAuditOutcome.StaleHandle, false),
             BridgeErrorCodes.TargetChanged => ("The element changed after the action was prepared.", McpAuditOutcome.TargetChanged, false),
             BridgeErrorCodes.NotSupported => ("The requested UI Automation operation is unavailable for this element.", McpAuditOutcome.InspectorError, false),
@@ -276,7 +276,7 @@ internal sealed class McpUiaTools
             BridgeErrorCodes.Cancelled => ("The UI Automation request was cancelled.", McpAuditOutcome.Cancelled, false),
             BridgeErrorCodes.Timeout => ("The UI Automation request exceeded its deadline.", McpAuditOutcome.TimedOut, !usedCursor),
             BridgeErrorCodes.RateLimited => ("The UI Automation request exceeds the current resource limits.", McpAuditOutcome.RateLimited, false),
-            "ACTION_OUTCOME_UNKNOWN" => ("The action may have been dispatched. Inspect the fixture state before requesting a new action.", McpAuditOutcome.InspectorError, false),
+            "ACTION_OUTCOME_UNKNOWN" => ("The action may have been dispatched. Inspect the target state before requesting a new action.", McpAuditOutcome.InspectorError, false),
             _ => ("The UI Automation operation could not be completed.", McpAuditOutcome.InspectorError, false),
         };
         this.audit.Record(action, outcome, requestId, clientId);

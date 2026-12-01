@@ -28,12 +28,13 @@ internal sealed class McpAttachRequest
     private const string ReadyPrefix = "ATTACH_READY1";
     private static readonly long MaximumFileTime = DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc).ToFileTimeUtc();
 
-    public McpAttachRequest(Guid requestId, Guid clientId, int processId, long processCreationTime)
+    public McpAttachRequest(Guid requestId, Guid clientId, int processId, long processCreationTime, long? windowHandle = null)
     {
         this.RequestId = requestId;
         this.ClientId = clientId;
         this.ProcessId = processId;
         this.ProcessCreationTime = processCreationTime;
+        this.WindowHandle = windowHandle;
     }
 
     public Guid RequestId { get; }
@@ -43,6 +44,8 @@ internal sealed class McpAttachRequest
     public int ProcessId { get; }
 
     public long ProcessCreationTime { get; }
+
+    public long? WindowHandle { get; }
 
     public string ToWireLine()
         => string.Join("\t", RequestPrefix, this.RequestId.ToString("N"), this.ClientId.ToString("N"),

@@ -8,6 +8,7 @@ param(
     [Parameter(ParameterSetName = 'InvalidReceipt')][switch]$ExpectInvalidActionReceipt,
     [Parameter(ParameterSetName = 'CrashCleanup')][switch]$TestHostCrashCleanup,
     [Parameter(ParameterSetName = 'ReadOnlyWindow')][switch]$TestReadOnlyWindow,
+    [Parameter(ParameterSetName = 'WritableWindow')][switch]$TestWritableWindow,
     [Parameter(ParameterSetName = 'WindowSnapshot')][switch]$TestWindowSnapshot
 )
 
@@ -149,7 +150,7 @@ function Wait-FixtureFile([string]$Name, [scriptblock]$Accept, [string]$Director
     throw "The fixture did not publish the expected $Name state."
 }
 
-function Start-IndependentFixture([string]$Directory, [string]$SnapshotMarker) {
+function Start-IndependentFixture([string]$Directory, [string]$SnapshotMarker, [switch]$IncludeSibling) {
     [void][IO.Directory]::CreateDirectory($Directory)
     $info = [Diagnostics.ProcessStartInfo]::new($fixtureExecutable)
     $info.UseShellExecute = $false
@@ -162,10 +163,12 @@ function Start-IndependentFixture([string]$Directory, [string]$SnapshotMarker) {
         $info.ArgumentList.Add('--snapshot-marker')
         $info.ArgumentList.Add($SnapshotMarker)
     }
+    if ($IncludeSibling) { $info.ArgumentList.Add('--sibling-window') }
     $process = [Diagnostics.Process]::Start($info)
     try {
         $process.StandardInput.WriteLine('START1')
-        $process.StandardInput.Close()
+        $process.StandardInput.Flush()
+        if (!$IncludeSibling) { $process.StandardInput.Close() }
         $fixtureReady = Wait-FixtureFile 'ready.json' { param($state) $state.processId -gt 0 -and $state.windowHandle -ne 0 } $Directory
         Assert-Condition (!$process.HasExited -and $fixtureReady.processId -eq $process.Id) 'Fixture ready file did not identify the process started by this test.'
         return @{ process = $process; ready = $fixtureReady }
@@ -174,6 +177,26 @@ function Start-IndependentFixture([string]$Directory, [string]$SnapshotMarker) {
             if (!$process.HasExited) { $process.Kill(); [void]$process.WaitForExit(5000) }
         } finally { $process.Dispose() }
         throw
+    }
+}
+
+function Assert-WritableStartupRejected([string[]]$Arguments) {
+    $info = [Diagnostics.ProcessStartInfo]::new($hostExecutable)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+    $rejected = [Diagnostics.Process]::Start($info)
+    try {
+        $rejected.StandardInput.WriteLine('CONTROL1')
+        $rejected.StandardInput.Close()
+        $status = $rejected.StandardOutput.ReadToEndAsync()
+        Assert-Condition ($rejected.WaitForExit(5000) -and $rejected.ExitCode -eq 1 -and $status.Wait(2000) -and
+            $status.Result.Trim() -ceq 'START_FAILED') 'The Host accepted a mismatched selected-window startup identity.'
+    } finally {
+        if (!$rejected.HasExited) { $rejected.Kill($true); [void]$rejected.WaitForExit(5000) }
+        $rejected.Dispose()
     }
 }
 
@@ -365,7 +388,7 @@ function New-ActionArguments($Node, [string]$Action, [string]$Value) {
     return $arguments
 }
 
-function Send-UiAction([hashtable]$Arguments, [string]$Decision, [string]$ExpectedError, [scriptblock]$BeforeDecision) {
+function Send-UiAction([hashtable]$Arguments, [string]$Decision, [string]$ExpectedError, [scriptblock]$BeforeDecision, [scriptblock]$CheckPreview) {
     Invoke-UiTool invoke_uia_element $Arguments -ExpectedError $ExpectedError -OnPrompt {
         $fields = (Read-ControlLine) -csplit '\t'
         Assert-Condition ($fields.Count -eq 10 -and $fields[0] -ceq 'UIA_ACTION_PROMPT1' -and $fields[1] -cmatch '^[0-9a-f]{32}$' -and
@@ -377,6 +400,7 @@ function Send-UiAction([hashtable]$Arguments, [string]$Decision, [string]$Expect
         if ($Arguments.action -ceq 'set_value') {
             Assert-Condition ($preview['proposedValue'] -ceq $Arguments.value) 'Value approval did not preview the exact requested text.'
         }
+        if ($CheckPreview) { & $CheckPreview $preview }
         if ($BeforeDecision) { & $BeforeDecision }
         Send-ControlLine "WRITE_RESULT1`t$($fields[1])`t$Decision"
     }
@@ -386,10 +410,10 @@ function Assert-PrototypeShutdown {
     $hostProcess.StandardInput.Close()
     $output = $hostProcess.StandardOutput.ReadToEndAsync()
     Assert-Condition ($hostProcess.WaitForExit(10000) -and $hostProcess.ExitCode -eq 0 -and $output.Wait(2000)) 'MCP Host did not exit cleanly.'
-    if ($TestReadOnlyWindow) {
-        Assert-Condition ($workerProcess.WaitForExit(5000)) 'The Worker survived read-only MCP Host shutdown.'
-        Assert-Condition (!$fixtureProcess.HasExited -and !$unselectedProcess.HasExited) 'Read-only MCP Host shut down an independent fixture.'
-        Write-Host 'PASS read-only Host releases its Worker and leaves both independent fixtures running'
+    if ($TestReadOnlyWindow -or $TestWritableWindow) {
+        Assert-Condition ($workerProcess.WaitForExit(5000)) 'The Worker survived selected-window MCP Host shutdown.'
+        Assert-Condition (!$fixtureProcess.HasExited -and !$unselectedProcess.HasExited) 'Selected-window MCP Host shut down an independent fixture.'
+        Write-Host 'PASS selected-window Host releases its Worker and leaves both independent fixtures running'
     } else {
         Assert-Condition ($fixtureProcess.WaitForExit(5000)) 'The owned fixture survived MCP Host shutdown.'
         Write-Host 'PASS prototype Host and fixture shutdown'
@@ -435,8 +459,8 @@ $hostStarted = $false
 $http = $null
 try {
     [void][IO.Directory]::CreateDirectory($stateDirectory)
-    if ($TestReadOnlyWindow -or $TestWindowSnapshot) {
-        $selected = Start-IndependentFixture $stateDirectory $(if ($TestWindowSnapshot) { 'Selected' })
+    if ($TestReadOnlyWindow -or $TestWritableWindow -or $TestWindowSnapshot) {
+        $selected = Start-IndependentFixture $stateDirectory $(if ($TestWindowSnapshot) { 'Selected' }) -IncludeSibling:$TestWritableWindow
         $fixtureProcess = $selected.process
         $ready = $selected.ready
         $unselected = Start-IndependentFixture (Join-Path $stateDirectory 'unselected') $(if ($TestWindowSnapshot) { 'Unselected' })
@@ -456,7 +480,16 @@ try {
     } finally { $listener.Stop() }
 
     $hostProcess.StartInfo.FileName = $hostExecutable
-    if ($TestReadOnlyWindow) {
+    if ($TestWritableWindow) {
+        $creationTime = $fixtureProcess.StartTime.ToUniversalTime().ToFileTimeUtc().ToString([Globalization.CultureInfo]::InvariantCulture)
+        $hostArguments = @([string]$port, '--uia-window', [string]$ready.windowHandle, [string]$fixtureProcess.Id, $creationTime, $workerExecutable)
+        $wrongOwner = $hostArguments.Clone()
+        $wrongOwner[3] = [string]$unselectedProcess.Id
+        Assert-WritableStartupRejected $wrongOwner
+        $wrongStart = $hostArguments.Clone()
+        $wrongStart[4] = ([long]$creationTime + 1L).ToString([Globalization.CultureInfo]::InvariantCulture)
+        Assert-WritableStartupRejected $wrongStart
+    } elseif ($TestReadOnlyWindow) {
         $hostArguments = @([string]$port, '--uia-readonly', [string]$ready.windowHandle, $workerExecutable)
     } else {
         $hostArguments = @([string]$port, '--uia-fixture', $fixtureExecutable, $workerExecutable, $stateDirectory)
@@ -479,12 +512,13 @@ try {
     $primary = New-PairedClient
     $secondary = New-PairedClient
 
-    if ($TestReadOnlyWindow) {
+    if ($TestReadOnlyWindow -or $TestWritableWindow) {
         Invoke-UiRequest -Method 'tools/list' -Client $null -ExpectedStatus 401
         $catalog = (Invoke-UiRequest -Method 'tools/list')['tools']
-        $readOnlyTools = @('list_uia_windows', 'request_uia_attach', 'get_automation_tree', 'inspect_uia_element')
-        $unexpectedTools = Compare-Object $readOnlyTools @($catalog | ForEach-Object { $_['name'] }) -CaseSensitive
-        Assert-Condition ($catalog.Count -eq $readOnlyTools.Count -and !$unexpectedTools) 'Read-only Host did not expose exactly the selected-window tool catalog.'
+        $selectedTools = @('list_uia_windows', 'request_uia_attach', 'get_automation_tree', 'inspect_uia_element')
+        if ($TestWritableWindow) { $selectedTools += 'invoke_uia_element' }
+        $unexpectedTools = Compare-Object $selectedTools @($catalog | ForEach-Object { $_['name'] }) -CaseSensitive
+        Assert-Condition ($catalog.Count -eq $selectedTools.Count -and !$unexpectedTools) 'The Host did not expose exactly the selected-window tool catalog.'
         Invoke-UiTool list_processes -ExpectedError 'INVALID_VALUE'
     } else {
         $ready = Wait-FixtureFile 'ready.json' { param($state) $state.processId -gt 0 -and $state.windowHandle -gt 0 }
@@ -501,13 +535,19 @@ try {
     Assert-Condition ($window.processId -eq $ready.processId -and $window.windowHandle -ceq [string]$ready.windowHandle -and
         $window.title -ceq $ready.title -and $window.className -clike 'WindowsForms10.*') 'Discovery did not return the owned WinForms window.'
     $target = @{ processId = $window.processId; processCreationTime = $window.processCreationTime; windowHandle = $window.windowHandle }
-    if ($TestReadOnlyWindow) {
+    if ($TestReadOnlyWindow -or $TestWritableWindow) {
         $otherTarget = @{
             processId = $unselected.ready.processId
             processCreationTime = $unselectedProcess.StartTime.ToUniversalTime().ToFileTimeUtc().ToString([Globalization.CultureInfo]::InvariantCulture)
             windowHandle = [string]$unselected.ready.windowHandle
         }
         Invoke-UiTool request_uia_attach $otherTarget -ExpectedError 'TARGET_NOT_ATTACHED'
+    }
+    if ($TestWritableWindow) {
+        $sibling = Wait-FixtureFile 'ready.json.sibling' { param($state) $state.windowHandle -ne 0 }
+        $siblingTarget = $target.Clone()
+        $siblingTarget.windowHandle = [string]$sibling.windowHandle
+        Invoke-UiTool request_uia_attach $siblingTarget -ExpectedError 'WINDOW_NOT_FOUND'
     }
     $wrongProcess = $target.Clone()
     $wrongProcess.processId = $PID
@@ -527,6 +567,8 @@ try {
         Assert-Condition ($session.capabilities.Count -eq $readCapabilities.Count -and
             !(Compare-Object $readCapabilities @($session.capabilities) -CaseSensitive)) 'Read-only attachment exposed an unexpected capability.'
         Invoke-UiTool get_automation_tree @{ attachmentId = $attachmentId; depth = 7; pageSize = 4 } -ExpectedError 'INVALID_VALUE'
+    } elseif ($TestWritableWindow) {
+        Assert-Condition ($session.capabilities -ccontains 'invoke_uia_element') 'Writable attachment omitted its action capability.'
     }
 
     if ($TestHostCrashCleanup) {
@@ -546,7 +588,7 @@ try {
 
     $tree = @{ attachmentId = $attachmentId; depth = 2; pageSize = 4 }
     Invoke-UiTool get_automation_tree $tree -Client $secondary -ExpectedError 'TARGET_NOT_ATTACHED'
-    if (!$TestReadOnlyWindow) { Invoke-UiTool get_visual_tree $tree -ExpectedError 'TARGET_NOT_ATTACHED' }
+    if (!$TestReadOnlyWindow -and !$TestWritableWindow) { Invoke-UiTool get_visual_tree $tree -ExpectedError 'TARGET_NOT_ATTACHED' }
     $names = @{}
     $handles = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $pages = 0
@@ -600,6 +642,18 @@ try {
     Invoke-UiTool invoke_uia_element $invokeArguments -ExpectedError 'PERMISSION_DENIED'
     $mode = [Guid]::NewGuid().ToString('N')
     Assert-ControlReply "WRITE_MODE1`t$mode`t1" "CLIENT1`t$mode`tWriteRequestsAllowed"
+    if ($TestWritableWindow) {
+        Assert-Condition ($null -eq $names['Snoop UIA sibling button'] -and $null -eq $value['value'] -and $null -eq $toggle['toggleState']) `
+            'The selected-window tree exposed a sibling or live control state.'
+        $password = $names['Snoop UIA Password']
+        Assert-Condition ($null -ne $password) 'The selected-window tree omitted the password fixture control.'
+        $passwordInfo = Invoke-UiTool inspect_uia_element @{ attachmentId = $attachmentId; elementHandle = $password.elementHandle }
+        Assert-Condition ($passwordInfo.isPassword -and $null -eq $passwordInfo['value'] -and $null -eq $passwordInfo['isReadOnly'] -and
+            !(($passwordInfo | ConvertTo-Json -Compress).Contains('fixture-secret', [StringComparison]::Ordinal))) 'Password inspection exposed fixture data.'
+        Invoke-UiTool invoke_uia_element (New-ActionArguments $password 'set_value' 'ignored') -ExpectedError 'ACCESS_DENIED'
+        Send-UiAction (New-ActionArguments $value 'set_value' 'denied') 'Denied' 'PERMISSION_DENIED'
+        [void](Wait-FixtureFile 'state.json' { param($state) $state.value -ceq 'initial' })
+    }
     Invoke-UiTool invoke_uia_element $invokeArguments -Client $secondary -ExpectedError 'TARGET_NOT_ATTACHED'
     Send-UiAction (New-ActionArguments $invoke 'invoke') 'Denied' 'PERMISSION_DENIED'
     Send-UiAction (New-ActionArguments $invoke 'invoke') 'ApprovedSession' 'PERMISSION_DENIED'
@@ -644,6 +698,47 @@ try {
     Assert-Condition ($finalState.invokeCount -eq 1) 'An Invoke replay dispatched the action again.'
     Invoke-UiTool inspect_uia_element @{ attachmentId = $attachmentId; elementHandle = $stale.elementHandle } -ExpectedError 'STALE_HANDLE'
     Write-Host 'PASS explicit single-action approval, Invoke, SetValue, Toggle, exact replay, unsupported patterns and stale elements'
+
+    if ($TestWritableWindow) {
+        $longValue = $names['Snoop UIA Long Value']
+        Assert-Condition ($null -ne $longValue) 'The selected-window tree omitted the editable long value fixture control.'
+        $longIdentity = @{ attachmentId = $attachmentId; elementHandle = $longValue.elementHandle }
+        $longPrefix = 'x' * 256
+        [void](Wait-FixtureFile 'ready.json.value' { param($state) $state.value -ceq ($longPrefix + 'original') })
+        $longInfo = Invoke-UiTool inspect_uia_element $longIdentity
+        Assert-Condition ($longInfo.value -ceq $longPrefix -and $longInfo['valueTruncated'] -eq $true -and $longInfo.isReadOnly -eq $false) `
+            'Long value inspection must return a bounded preview and identify the clipped text.'
+        $checkLongPreview = {
+            param($preview)
+            Assert-Condition ($preview['before'] -ceq $longPrefix -and $preview['beforeTruncated'] -eq $true) `
+                'Long action preview must return a bounded prefix and identify the clipped text.'
+        }
+        Send-UiAction (New-ActionArguments $longValue 'set_value' 'rejected-drift') 'ApprovedOnce' 'TARGET_CHANGED' -CheckPreview $checkLongPreview -BeforeDecision {
+            $fixtureProcess.StandardInput.WriteLine('DRIFT_LONG_VALUE1')
+            $fixtureProcess.StandardInput.Flush()
+            [void](Wait-FixtureFile 'ready.json.value' { param($state) $state.value -ceq ($longPrefix + 'drift') })
+        }
+        [void](Wait-FixtureFile 'ready.json.value' { param($state) $state.value -ceq ($longPrefix + 'drift') })
+        [void](Send-UiAction (New-ActionArguments $longValue 'set_value' 'short replacement') 'ApprovedOnce' -CheckPreview $checkLongPreview)
+        [void](Wait-FixtureFile 'ready.json.value' { param($state) $state.value -ceq 'short replacement' })
+        $longInfo = Invoke-UiTool inspect_uia_element $longIdentity
+        Assert-Condition ($longInfo.value -ceq 'short replacement' -and $longInfo['valueTruncated'] -eq $false) `
+            'The replacement should be reported as a complete value.'
+        Write-Host 'PASS long editable UIA values expose bounded previews, reject changed suffixes and accept short replacements'
+
+        $workerProcess = Get-SessionWorker
+        Send-UiAction (New-ActionArguments $value 'set_value' 'after-close') 'ApprovedOnce' 'TARGET_EXITED' -BeforeDecision {
+            $fixtureProcess.StandardInput.WriteLine('CLOSE_SELECTED1')
+            $fixtureProcess.StandardInput.Flush()
+            Assert-Condition ($workerProcess.WaitForExit(5000) -and !$fixtureProcess.HasExited) `
+                'Closing the selected window did not retire the Worker while keeping the fixture process live.'
+        }
+        Invoke-UiTool list_uia_windows -ExpectedError 'TARGET_EXITED'
+        Invoke-UiTool inspect_uia_element $valueIdentity -ExpectedError 'TARGET_EXITED'
+        Invoke-UiTool invoke_uia_element (New-ActionArguments $value 'set_value' 'after-close') -ExpectedError 'TARGET_EXITED'
+        [void](Wait-FixtureFile 'state.json' { param($state) $state.value -ceq $valueArguments.value })
+        Write-Host 'PASS selected external window preserves same-process sibling and password scope and retires on close during approval'
+    }
 
     Assert-PrototypeShutdown
 } finally {

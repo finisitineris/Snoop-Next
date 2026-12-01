@@ -19,6 +19,7 @@ internal sealed partial class UiaInspectorWindow : Window
     private readonly UiaDesktopClient session;
     private readonly HashSet<CancellationTokenSource> treeReads = new();
     private CancellationTokenSource? selectionRead;
+    private CancellationTokenSource? actionRequest;
     private UiaDesktopElement? selectedElement;
     private long treeGeneration;
     private bool connected = true;
@@ -31,6 +32,7 @@ internal sealed partial class UiaInspectorWindow : Window
         this.session = session;
 
         this.InitializeComponent();
+        this.ValueTextBox.MaxLength = UiaDesktopProtocol.MaximumActionValueLength;
         this.UpdateLocalizedContent();
         ThemeManager.Current.ApplyTheme(Core.ThemeMode.Auto, this);
 
@@ -233,6 +235,15 @@ internal sealed partial class UiaInspectorWindow : Window
     private async void HandleSelectionChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
         this.CancelSelectionRead();
+        if (this.actionRequest is { } action)
+        {
+            action.Cancel();
+        }
+        else
+        {
+            this.ShowActionMessage(null);
+        }
+
         this.UpdateLoadMoreButton();
         if (!this.connected || this.refreshing || e.NewValue is not TreeViewItem { Tag: TreeNode node })
         {
@@ -240,6 +251,11 @@ internal sealed partial class UiaInspectorWindow : Window
             return;
         }
 
+        await this.ReadSelectionAsync(node);
+    }
+
+    private async Task ReadSelectionAsync(TreeNode node)
+    {
         this.ShowDetailsMessage("ReadingElement");
         var generation = this.treeGeneration;
         using var cancellation = new CancellationTokenSource();
@@ -284,8 +300,102 @@ internal sealed partial class UiaInspectorWindow : Window
 
         this.selectedElement = reply.Element;
         this.UpdateLocalizedContent();
+        this.UpdateActionControls();
+        this.ValueTextBox.Text = this.ValueEditor.Visibility == Visibility.Visible && !reply.Element.ValueTruncated
+            ? reply.Element.Value ?? string.Empty : string.Empty;
         this.DetailsStatus.Visibility = Visibility.Collapsed;
         this.MetadataPanel.Visibility = Visibility.Visible;
+    }
+
+    private async void HandleInvoke(object sender, RoutedEventArgs e) => await this.ApplyActionAsync("invoke");
+
+    private async void HandleToggle(object sender, RoutedEventArgs e) => await this.ApplyActionAsync("toggle");
+
+    private async void HandleApplyValue(object sender, RoutedEventArgs e) => await this.ApplyActionAsync("set_value", this.ValueTextBox.Text);
+
+    private async Task ApplyActionAsync(string operation, string? value = null)
+    {
+        if (!this.connected || this.closed || this.refreshing || this.actionRequest is not null
+            || this.selectedElement is not { } element || GetActionState(element, operation) is not { } expectedState
+            || this.ControlViewTree.SelectedItem is not TreeViewItem { Tag: TreeNode node }
+            || node.ElementId != element.ElementId)
+        {
+            return;
+        }
+
+        var generation = this.treeGeneration;
+        using var cancellation = new CancellationTokenSource();
+        this.actionRequest = cancellation;
+        this.UpdateActionControls();
+        this.ShowActionMessage("ApplyingAction");
+        UiaDesktopReply reply;
+        try
+        {
+            reply = await this.session.ApplyActionAsync(operation, element.ElementId, expectedState, value, cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            this.ShowActionMessage(null);
+            return;
+        }
+        finally
+        {
+            this.actionRequest = null;
+            this.UpdateActionControls();
+        }
+
+        if (this.closed)
+        {
+            return;
+        }
+
+        var isCurrentSelection = this.IsCurrent(generation) && ReferenceEquals(this.selectedElement, element);
+        var terminal = this.HandleTerminalReply(reply);
+        var actionError = reply.Error;
+        this.ShowActionMessage(actionError == UiaDesktopProtocol.ActionOutcomeUnknown ? "ActionOutcomeUnknown"
+            : isCurrentSelection ? ActionStatusKey(actionError) : null);
+        if (terminal || !isCurrentSelection)
+        {
+            return;
+        }
+
+        await this.ReadSelectionAsync(node);
+    }
+
+    private void UpdateActionControls()
+    {
+        this.InvokeButton.Visibility = ToVisibility(GetActionState(this.selectedElement, "invoke") is not null);
+        this.ToggleButton.Visibility = ToVisibility(GetActionState(this.selectedElement, "toggle") is not null);
+        this.ValueEditor.Visibility = ToVisibility(GetActionState(this.selectedElement, "set_value") is not null);
+        this.ActionPanel.Visibility = ToVisibility(this.InvokeButton.Visibility == Visibility.Visible
+            || this.ToggleButton.Visibility == Visibility.Visible || this.ValueEditor.Visibility == Visibility.Visible);
+        this.ActionPanel.IsEnabled = this.actionRequest is null;
+    }
+
+    private static string? GetActionState(UiaDesktopElement? element, string action)
+    {
+        if (element is not { IsEnabled: true, IsPassword: false })
+        {
+            return null;
+        }
+
+        var state = action switch
+        {
+            "invoke" when Array.IndexOf(element.Patterns, "Invoke") >= 0 => element.InvokeActionState,
+            "toggle" when Array.IndexOf(element.Patterns, "Toggle") >= 0 => element.ToggleActionState,
+            "set_value" when element.IsReadOnly == false && Array.IndexOf(element.Patterns, "Value") >= 0 => element.SetValueActionState,
+            _ => null,
+        };
+        return UiaDesktopProtocol.IsValidActionState(state) ? state : null;
+    }
+
+    private void ShowActionMessage(string? key)
+    {
+        this.ActionStatus.Visibility = ToVisibility(key is not null);
+        if (key is not null)
+        {
+            SetLocalizedText(this.ActionStatus, key);
+        }
     }
 
     private void UpdateLoadMoreButton()
@@ -306,7 +416,9 @@ internal sealed partial class UiaInspectorWindow : Window
     private void ShowDetailsMessage(string? key)
     {
         this.selectedElement = null;
+        this.ValueTextBox.Clear();
         this.UpdateLocalizedContent();
+        this.UpdateActionControls();
         this.MetadataPanel.Visibility = Visibility.Collapsed;
         this.DetailsStatus.Visibility = key is null ? Visibility.Collapsed : Visibility.Visible;
         if (key is not null)
@@ -329,6 +441,19 @@ internal sealed partial class UiaInspectorWindow : Window
         this.ElementIsEnabledValue.Text = FormatBoolean(element?.IsEnabled);
         this.ElementIsOffscreenValue.Text = FormatBoolean(element?.IsOffscreen);
         this.ElementIsPasswordValue.Text = FormatBoolean(element?.IsPassword);
+        this.CurrentValueLabel.Visibility = this.CurrentValueText.Visibility = ToVisibility(element?.Value is not null);
+        this.CurrentValueLabel.Text = localization[element?.ValueTruncated == true ? "UiaInspector.CurrentValuePreview" : "UiaInspector.CurrentValue"];
+        this.CurrentValueText.Text = element?.Value is { Length: > 0 } value ? value : localization["UiaInspector.EmptyValue"];
+        this.ReadOnlyLabel.Visibility = this.ReadOnlyText.Visibility = ToVisibility(element?.IsReadOnly.HasValue == true);
+        this.ReadOnlyText.Text = FormatBoolean(element?.IsReadOnly);
+        this.ToggleStateLabel.Visibility = this.ToggleStateText.Visibility = ToVisibility(element?.ToggleState is not null);
+        this.ToggleStateText.Text = element?.ToggleState switch
+        {
+            "On" => localization["UiaInspector.ToggleOn"],
+            "Off" => localization["UiaInspector.ToggleOff"],
+            "Indeterminate" => localization["UiaInspector.ToggleIndeterminate"],
+            _ => element?.ToggleState ?? string.Empty,
+        };
         this.SupportedPatternsValue.Text = element is null ? string.Empty
             : element.Patterns.Length > 0 ? string.Join(", ", element.Patterns)
             : localization["UiaInspector.NoPatterns"];
@@ -409,6 +534,7 @@ internal sealed partial class UiaInspectorWindow : Window
         {
             this.connected = false;
             this.CancelPendingReads();
+            this.actionRequest?.Cancel();
             this.session.Disconnected -= this.HandleSessionDisconnected;
             this.session.Dispose();
         }
@@ -443,6 +569,17 @@ internal sealed partial class UiaInspectorWindow : Window
 
     private static void SetLocalizedText(TextBlock target, string key)
         => target.SetBinding(TextBlock.TextProperty, new LocExtension("UiaInspector." + key).CreateBinding());
+
+    private static Visibility ToVisibility(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private static string ActionStatusKey(string? error) => error switch
+    {
+        null => "ActionApplied",
+        "TARGET_CHANGED" => "ActionTargetChanged",
+        "ELEMENT_NOT_ENABLED" or "UNSUPPORTED" => "ActionUnavailable",
+        "STALE_HANDLE" or "RESOURCE_LIMIT" or "ACCESS_DENIED" or "PERMISSION_DENIED" or UiaDesktopProtocol.Timeout => ReadErrorKey(error),
+        _ => "ActionFailed",
+    };
 
     private static string ReadErrorKey(string? error) => error switch
     {

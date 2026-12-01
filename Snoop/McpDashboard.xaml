@@ -18,6 +18,17 @@
                     <TextBlock Margin="0,8,0,2" Text="{local:Loc Mcp.Endpoint}" />
                     <TextBlock x:Name="McpHostEndpoint" FontFamily="Consolas" TextWrapping="Wrap"
                                Foreground="{DynamicResource SnoopNext.Brush.TextSecondary}" />
+                    <StackPanel x:Name="McpUiaScope" Margin="0,10,0,0" Visibility="Collapsed">
+                        <TextBlock Text="{local:Loc Mcp.Uia.Scope}" FontWeight="SemiBold" />
+                        <TextBlock x:Name="McpUiaBoundTarget" Margin="0,2,0,0" TextWrapping="Wrap"
+                                   AutomationProperties.AutomationId="McpUiaBoundTarget" />
+                        <TextBlock x:Name="McpUiaTargetUnavailable" Margin="0,2,0,0" TextWrapping="Wrap"
+                                   AutomationProperties.AutomationId="McpUiaTargetUnavailable"
+                                   Text="{local:Loc Mcp.Uia.SelectWindow}" />
+                        <TextBlock x:Name="McpUiaScopeHint" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource SnoopNext.Brush.TextSecondary}"
+                                   Text="{local:Loc Mcp.Uia.ChangeWindow}" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
             <StackPanel Orientation="Horizontal">
@@ -41,7 +52,7 @@
             <CheckBox x:Name="McpAllowWriteRequests" Margin="0,6,0,2" MinHeight="32" VerticalContentAlignment="Center"
                       AutomationProperties.AutomationId="McpAllowWriteRequests"
                       AutomationProperties.Name="{local:Loc Mcp.Write.AllowRequests}"
-                      ToolTip="{local:Loc Mcp.Write.ModeTooltip}" Click="HandleWriteRequestModeChanged">
+                      Click="HandleWriteRequestModeChanged">
                 <TextBlock Text="{local:Loc Mcp.Write.AllowRequests}" TextWrapping="Wrap" />
             </CheckBox>
             <TextBlock x:Name="McpWriteGrantStatus" Margin="0,4,0,6" TextWrapping="Wrap" Visibility="Collapsed"

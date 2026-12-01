@@ -212,11 +212,16 @@ internal partial class McpDashboard
                 McpAuditAction.GetProperties => "Mcp.Audit.GetProperties",
                 McpAuditAction.SetProperty => "Mcp.Audit.SetProperty",
                 McpAuditAction.InvokeElement => "Mcp.Audit.InvokeElement",
+                McpAuditAction.ListUiaWindows => "Mcp.Uia.AuditList",
+                McpAuditAction.RequestUiaAttach => "Mcp.Uia.AuditAttach",
+                McpAuditAction.GetAutomationTree => "Mcp.Uia.AuditTree",
+                McpAuditAction.InspectUiaElement => "Mcp.Uia.AuditInspect",
+                McpAuditAction.InvokeUiaElement => "Mcp.Uia.AuditAction",
                 _ => "Mcp.Audit.Request",
             }];
             var outcome = text[entry.Outcome switch
             {
-                McpAuditOutcome.Succeeded => entry.Action == McpAuditAction.RequestAttach
+                McpAuditOutcome.Succeeded => entry.Action is McpAuditAction.RequestAttach or McpAuditAction.RequestUiaAttach
                     ? "Mcp.Audit.Attached"
                     : "Mcp.Audit.Succeeded",
                 McpAuditOutcome.Denied => "Mcp.Audit.Denied",
@@ -266,11 +271,13 @@ internal partial class McpDashboard
         this.McpHostPort.IsEnabled = canEdit;
         this.McpHostPortError.Visibility = canEdit && !validPort ? Visibility.Visible : Visibility.Collapsed;
         this.McpHostEndpoint.Text = canEdit && validPort ? McpHostController.GetEndpoint(port) : this.controller.Endpoint;
-        this.McpHostStartButton.IsEnabled = canEdit && validPort;
+        this.McpHostStartButton.IsEnabled = canEdit && validPort && (!this.controller.IsUiaScope || this.controller.UiaWindow is not null);
         this.McpHostStartButton.Content = text[state == McpHostState.Failed ? "Mcp.Retry" : "Mcp.Start"];
         this.McpHostStopButton.IsEnabled = running;
         this.McpAllowWriteRequests.IsEnabled = this.controller.CanChangeWriteRequestMode;
         this.McpAllowWriteRequests.IsChecked = this.controller.WriteRequestsAllowed;
+        this.McpAllowWriteRequests.ToolTip = text[this.controller.IsUiaScope ? "Mcp.Uia.WriteModeHint" : "Mcp.Write.ModeTooltip"];
+        this.RefreshUiaTarget(text);
         var grant = this.controller.ActiveWriteGrant;
         this.McpWriteGrantStatus.Text = grant is null
             ? string.Empty
@@ -278,6 +285,7 @@ internal partial class McpDashboard
                 grant.ElementHandle, grant.ExpiresUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture));
         this.McpWriteGrantStatus.Visibility = grant is null ? Visibility.Collapsed : Visibility.Visible;
         this.McpRevokeWriteGrantButton.Tag = grant?.GrantId;
+        this.McpRevokeWriteGrantButton.Visibility = this.controller.IsUiaScope ? Visibility.Collapsed : Visibility.Visible;
         this.McpRevokeWriteGrantButton.IsEnabled = this.controller.CanRevokeWriteGrant;
         this.McpHostCopyButton.IsEnabled = this.controller.CanPairClient;
         this.RefreshRevokeButton();
@@ -300,6 +308,8 @@ internal partial class McpDashboard
             McpHostError.UnexpectedExit => "Mcp.ErrorUnexpectedExit",
             McpHostError.UnsupportedArchitecture => "Mcp.ErrorUnsupportedArchitecture",
             McpHostError.ClientControlFailed => "Mcp.ErrorClientControlFailed",
+            McpHostError.UiaTargetUnavailable => "Mcp.Uia.ErrorTargetUnavailable",
+            McpHostError.UiaWorkerMissing => "Mcp.Uia.ErrorWorkerMissing",
             _ => null,
         };
         this.McpHostErrorMessage.Text = errorKey is null ? string.Empty : text[errorKey];
@@ -309,6 +319,18 @@ internal partial class McpDashboard
             : this.clientMessageKey;
         this.McpHostCopyMessage.Text = clientStatus is null ? string.Empty : text[clientStatus];
         this.McpHostCopyMessage.Visibility = clientStatus is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void RefreshUiaTarget(LocalizationManager text)
+    {
+        var target = this.controller.UiaWindow;
+        this.McpUiaScope.Visibility = this.controller.IsUiaScope ? Visibility.Visible : Visibility.Collapsed;
+        this.McpUiaBoundTarget.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
+        this.McpUiaTargetUnavailable.Visibility = target is null ? Visibility.Visible : Visibility.Collapsed;
+        this.McpUiaScopeHint.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
+        this.McpUiaBoundTarget.Text = target is null ? string.Empty
+            : string.Format(CultureInfo.InvariantCulture, text["Mcp.Uia.TargetIdentity"], McpUiaPrompts.EscapeLabel(target.WindowTitle),
+                target.OwningProcessId, target.HWnd.ToInt64(), DateTime.FromFileTimeUtc(target.ProcessCreationTime));
     }
 
     private sealed class AuditRow

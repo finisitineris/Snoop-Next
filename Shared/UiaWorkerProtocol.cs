@@ -19,7 +19,8 @@ internal sealed record UiaWorkerRequest(
     string? Value = null,
     string? Action = null,
     string? PreparationToken = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludeSupportedPatterns = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludeSupportedPatterns = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ExpectedActionState = null);
 
 [SuppressMessage("Performance", "CA1812:Avoid uninstantiated internal classes", Justification = "Constructed by the UIA worker and deserialized in the host.")]
 internal sealed record UiaWorkerReply(
@@ -51,4 +52,8 @@ internal sealed record UiaWorkerElement(
     string[] Patterns,
     string? Value = null,
     bool? IsReadOnly = null,
-    string? ToggleState = null);
+    string? ToggleState = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ValueTruncated = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InvokeActionState = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SetValueActionState = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ToggleActionState = null);

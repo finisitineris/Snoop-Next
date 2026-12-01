@@ -96,6 +96,11 @@ internal sealed partial class McpHostController
     public WindowInfo? FindWriteTarget(McpWritePromptRequest request)
     {
         this.dispatcher.VerifyAccess();
+        if (request.WindowHandle is { } windowHandle)
+        {
+            return this.FindUiaTarget(request.ProcessId, request.ProcessCreationTime, windowHandle);
+        }
+
         return this.activeAttach is { } active && active.AttachmentId == request.AttachmentId
                && active.Request.ClientId == request.ClientId && active.Request.ProcessId == request.ProcessId
                && active.Request.ProcessCreationTime == request.ProcessCreationTime
@@ -112,6 +117,23 @@ internal sealed partial class McpHostController
             || (decision == McpWriteDecision.ApprovedSession && !request.CanApproveSession))
         {
             return Task.FromResult(false);
+        }
+
+        if (request.WindowHandle is not null && decision == McpWriteDecision.ApprovedOnce)
+        {
+            if (!this.WriteRequestsAllowed && !ReferenceEquals(this.enablingWriteMode, current))
+            {
+                decision = McpWriteDecision.Cancelled;
+            }
+            else
+            {
+                var target = this.FindWriteTarget(request);
+                using var process = target is null ? null : OpenUiaTarget(target);
+                if (process is null)
+                {
+                    decision = McpWriteDecision.TargetExited;
+                }
+            }
         }
 
         this.SetPendingWrite(null);
@@ -174,7 +196,8 @@ internal sealed partial class McpHostController
         {
             await this.TryWriteControlAsync(current, McpWriteControl.FormatDecision(request.RequestId, McpWriteDecision.Busy));
         }
-        else if (this.FindWriteTarget(request) is null)
+        else if (!this.IsValidRequestScope(request.ProcessId, request.ProcessCreationTime, request.WindowHandle)
+                 || this.FindWriteTarget(request) is null)
         {
             await this.TryWriteControlAsync(current, McpWriteControl.FormatDecision(request.RequestId, McpWriteDecision.Unavailable));
         }

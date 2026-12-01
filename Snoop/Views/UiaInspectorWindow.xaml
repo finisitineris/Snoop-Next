@@ -105,6 +105,9 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
                                     <TextBlock Style="{StaticResource InspectorDetailLabel}" Text="{local:Loc UiaInspector.Name}" />
                                     <TextBlock x:Name="ElementNameValue" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
@@ -130,11 +133,48 @@
                                     <TextBlock Grid.Row="7" Style="{StaticResource InspectorDetailLabel}" Text="{local:Loc UiaInspector.IsPassword}" />
                                     <TextBlock x:Name="ElementIsPasswordValue" Grid.Row="7" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
                                                AutomationProperties.AutomationId="UiaElementIsPassword" />
+                                    <TextBlock x:Name="CurrentValueLabel" Grid.Row="8" Style="{StaticResource InspectorDetailLabel}"
+                                               Visibility="Collapsed" />
+                                    <TextBlock x:Name="CurrentValueText" Grid.Row="8" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
+                                               AutomationProperties.AutomationId="UiaDesktopCurrentValue" Visibility="Collapsed" />
+                                    <TextBlock x:Name="ReadOnlyLabel" Grid.Row="9" Style="{StaticResource InspectorDetailLabel}"
+                                               Text="{local:Loc UiaInspector.ReadOnlyValue}" Visibility="Collapsed" />
+                                    <TextBlock x:Name="ReadOnlyText" Grid.Row="9" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
+                                               AutomationProperties.AutomationId="UiaDesktopIsReadOnly" Visibility="Collapsed" />
+                                    <TextBlock x:Name="ToggleStateLabel" Grid.Row="10" Style="{StaticResource InspectorDetailLabel}"
+                                               Text="{local:Loc UiaInspector.ToggleState}" Visibility="Collapsed" />
+                                    <TextBlock x:Name="ToggleStateText" Grid.Row="10" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
+                                               AutomationProperties.AutomationId="UiaDesktopToggleState" Visibility="Collapsed" />
                                 </Grid>
                                 <Separator Margin="0,4,0,12" />
                                 <TextBlock Style="{StaticResource InspectorHeading}" Text="{local:Loc UiaInspector.Patterns}" />
                                 <TextBlock x:Name="SupportedPatternsValue" TextWrapping="Wrap"
                                            AutomationProperties.AutomationId="UiaSupportedPatterns" />
+                                <StackPanel x:Name="ActionPanel" Visibility="Collapsed">
+                                    <Separator Margin="0,12,0,12" />
+                                    <TextBlock Style="{StaticResource InspectorHeading}" Text="{local:Loc UiaInspector.Actions}" />
+                                    <WrapPanel>
+                                        <Button x:Name="InvokeButton" Visibility="Collapsed" AutomationProperties.AutomationId="UiaDesktopInvokeButton"
+                                                Content="{local:Loc UiaInspector.Invoke}" Click="HandleInvoke" MinHeight="32" Padding="12,4" Margin="0,0,8,0" />
+                                        <Button x:Name="ToggleButton" Visibility="Collapsed" AutomationProperties.AutomationId="UiaDesktopToggleButton"
+                                                Content="{local:Loc UiaInspector.Toggle}" Click="HandleToggle" MinHeight="32" Padding="12,4" />
+                                    </WrapPanel>
+                                    <StackPanel x:Name="ValueEditor" Visibility="Collapsed">
+                                        <TextBlock x:Name="ValueEditorLabel" Margin="0,0,0,4" Text="{local:Loc UiaInspector.NewValue}" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="ValueTextBox" MinHeight="32" VerticalContentAlignment="Center"
+                                                     AutomationProperties.AutomationId="UiaDesktopValueTextBox"
+                                                     AutomationProperties.LabeledBy="{Binding ElementName=ValueEditorLabel}" />
+                                            <Button x:Name="ApplyValueButton" Grid.Column="1" Margin="8,0,0,0" MinHeight="32" Padding="12,4"
+                                                    AutomationProperties.AutomationId="UiaDesktopApplyValueButton"
+                                                    Content="{local:Loc UiaInspector.ApplyValue}" Click="HandleApplyValue" />
+                                        </Grid>
+                                    </StackPanel>
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
@@ -144,6 +184,7 @@
 
         <StackPanel Grid.Row="2" Margin="0,10,0,0">
             <TextBlock x:Name="InspectorStatus" AutomationProperties.AutomationId="UiaInspectorStatus" TextWrapping="Wrap" />
+            <TextBlock x:Name="ActionStatus" AutomationProperties.AutomationId="UiaDesktopActionStatus" TextWrapping="Wrap" Visibility="Collapsed" />
             <TextBlock x:Name="ForeignSubtreeWarning" AutomationProperties.AutomationId="UiaForeignSubtreeWarning"
                        Foreground="{DynamicResource SnoopNext.Brush.TextSecondary}" Visibility="Collapsed"
                        Text="{local:Loc UiaInspector.ForeignSubtree}" TextWrapping="Wrap" />

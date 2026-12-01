@@ -4,6 +4,7 @@ using System;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
+using Snoop.Infrastructure;
 using Snoop.Views;
 
 public partial class AppChooser
@@ -38,7 +39,7 @@ public partial class AppChooser
         }
 
         var target = controller.FindWriteTarget(request);
-        using var process = target is null ? null : OpenMcpAttachTarget(target, request.ProcessId, request.ProcessCreationTime);
+        using var process = OpenMcpWriteTarget(request, target);
         if (process is null)
         {
             await controller.CompleteWriteConsentAsync(request, McpWriteDecision.TargetExited);
@@ -53,7 +54,7 @@ public partial class AppChooser
             return;
         }
 
-        var dialog = new McpWriteConsentDialog(request, name) { Owner = this };
+        var dialog = new McpWriteConsentDialog(request, name, target) { Owner = this };
         this.mcpWriteDialog = dialog;
         dialog.Closed += this.HandleMcpWriteDialogClosed;
         dialog.Show();
@@ -85,9 +86,7 @@ public partial class AppChooser
             if (decision is McpWriteDecision.ApprovedOnce or McpWriteDecision.ApprovedSession)
             {
                 var target = controller.FindWriteTarget(request);
-                using var process = this.CanShowMcpWriteDialog && target is not null
-                    ? OpenMcpAttachTarget(target, request.ProcessId, request.ProcessCreationTime)
-                    : null;
+                using var process = this.CanShowMcpWriteDialog ? OpenMcpWriteTarget(request, target) : null;
                 if (process is null)
                 {
                     decision = McpWriteDecision.TargetExited;
@@ -98,6 +97,11 @@ public partial class AppChooser
         }
     }
 
+    private static NativeMethods.ProcessHandle? OpenMcpWriteTarget(McpWritePromptRequest request, WindowInfo? target)
+        => target is null ? null
+            : request.WindowHandle is null ? OpenMcpAttachTarget(target, request.ProcessId, request.ProcessCreationTime)
+            : McpHostController.OpenUiaTarget(target);
+
     private async void HandleMcpWriteOwnerStateChanged(object? sender, EventArgs e)
         => await this.CancelMcpWriteWhenOwnerUnavailableAsync();
 
@@ -106,9 +110,19 @@ public partial class AppChooser
 
     private async Task CancelMcpWriteWhenOwnerUnavailableAsync()
     {
-        if (!this.CanShowMcpWriteDialog && this.mcpHostController is { PendingWrite: { } request } controller)
+        if (this.CanShowMcpWriteDialog || this.mcpHostController is not { } controller)
         {
-            await controller.CompleteWriteConsentAsync(request, McpWriteDecision.Unavailable);
+            return;
+        }
+
+        if (controller.PendingWrite is { } write)
+        {
+            await controller.CompleteWriteConsentAsync(write, McpWriteDecision.Unavailable);
+        }
+
+        if (controller.PendingAttach is { WindowHandle: not null } attach)
+        {
+            await controller.CompleteAttachConsentAsync(attach, McpAttachOutcome.Unavailable);
         }
     }
 }

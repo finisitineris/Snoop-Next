@@ -12,7 +12,7 @@
                          PreviewKeyDown="HandlePreviewKeyDown">
     <Border Padding="20" Background="{DynamicResource SnoopNext.Brush.Background}">
         <StackPanel KeyboardNavigation.TabNavigation="Cycle">
-            <TextBlock FontWeight="SemiBold" TextWrapping="Wrap" Text="{local:Loc Mcp.Attach.Prompt}" />
+            <TextBlock x:Name="McpAttachPrompt" FontWeight="SemiBold" TextWrapping="Wrap" Text="{local:Loc Mcp.Attach.Prompt}" />
             <Border Margin="0,12" Padding="12" CornerRadius="4"
                     Background="{DynamicResource SnoopNext.Brush.Panel}"
                     BorderBrush="{DynamicResource SnoopNext.Brush.Border}" BorderThickness="1">
@@ -23,6 +23,8 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -48,10 +50,19 @@
                         <TextBlock x:Name="McpAttachRequestIdLabel" Grid.Row="5" Margin="0,0,12,0" Text="{local:Loc Mcp.Audit.RequestId}" />
                         <TextBlock x:Name="McpAttachRequestId" Grid.Row="5" Grid.Column="1" TextWrapping="Wrap" FontFamily="Consolas"
                                    AutomationProperties.LabeledBy="{Binding ElementName=McpAttachRequestIdLabel}" />
+                        <TextBlock x:Name="McpAttachWindowTitleLabel" Grid.Row="6" Margin="0,5,12,0" Visibility="Collapsed"
+                                   Text="{local:Loc Mcp.Uia.WindowTitle}" />
+                        <TextBlock x:Name="McpAttachWindowTitle" Grid.Row="6" Grid.Column="1" Margin="0,5,0,0" TextWrapping="Wrap"
+                                   Visibility="Collapsed" AutomationProperties.LabeledBy="{Binding ElementName=McpAttachWindowTitleLabel}" />
+                        <TextBlock x:Name="McpAttachWindowHandleLabel" Grid.Row="7" Margin="0,5,12,0" Visibility="Collapsed"
+                                   Text="{local:Loc Mcp.Uia.WindowHandle}" />
+                        <TextBlock x:Name="McpAttachWindowHandle" Grid.Row="7" Grid.Column="1" Margin="0,5,0,0" FontFamily="Consolas"
+                                   Visibility="Collapsed" AutomationProperties.AutomationId="McpAttachWindowHandle"
+                                   AutomationProperties.LabeledBy="{Binding ElementName=McpAttachWindowHandleLabel}" />
                     </Grid>
                 </ScrollViewer>
             </Border>
-            <TextBlock TextWrapping="Wrap" Text="{local:Loc Mcp.Attach.DecisionHint}" />
+            <TextBlock x:Name="McpAttachDecisionHint" TextWrapping="Wrap" Text="{local:Loc Mcp.Attach.DecisionHint}" />
             <WrapPanel Margin="0,16,0,0" HorizontalAlignment="Right">
                 <Button x:Name="McpAttachDenyButton" MinWidth="88" MinHeight="34" Margin="0,0,8,0"
                         IsDefault="True" Content="{local:Loc Mcp.Attach.Deny}" Click="HandleDeny" />

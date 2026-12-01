@@ -3,7 +3,9 @@ namespace Snoop.Views;
 using System;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using Snoop.Next.Localization;
 
 internal partial class McpAttachConsentDialog
 {
@@ -18,6 +20,17 @@ internal partial class McpAttachConsentDialog
             .ToString("yyyy-MM-dd HH:mm:ss.fffffff 'UTC'", CultureInfo.InvariantCulture);
         this.McpAttachClientId.Text = request.ClientId.ToString("D");
         this.McpAttachRequestId.Text = request.RequestId.ToString("D");
+
+        if (request.WindowHandle is { } hwnd)
+        {
+            this.SetBinding(TitleProperty, new LocExtension("Mcp.Uia.AttachTitle").CreateBinding());
+            this.McpAttachPrompt.SetBinding(TextBlock.TextProperty, new LocExtension("Mcp.Uia.AttachPrompt").CreateBinding());
+            this.McpAttachDecisionHint.SetBinding(TextBlock.TextProperty, new LocExtension("Mcp.Uia.AttachHint").CreateBinding());
+            this.McpAttachWindowTitle.Text = McpUiaPrompts.EscapeLabel(target.WindowTitle);
+            this.McpAttachWindowHandle.Text = hwnd.ToString(CultureInfo.InvariantCulture);
+            this.McpAttachWindowTitle.Visibility = this.McpAttachWindowTitleLabel.Visibility = Visibility.Visible;
+            this.McpAttachWindowHandle.Visibility = this.McpAttachWindowHandleLabel.Visibility = Visibility.Visible;
+        }
 
         if (executablePath is null)
         {

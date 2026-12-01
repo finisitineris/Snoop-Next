@@ -241,7 +241,7 @@
   <data name="UiaInspector.ReadingChildren" xml:space="preserve"><value>正在读取子元素…</value></data>
   <data name="UiaInspector.ReadingElement" xml:space="preserve"><value>正在读取元素详情…</value></data>
   <data name="UiaInspector.Refreshing" xml:space="preserve"><value>正在刷新控件视图…</value></data>
-  <data name="UiaInspector.Ready" xml:space="preserve"><value>已连接 · 只读</value></data>
+  <data name="UiaInspector.Ready" xml:space="preserve"><value>已连接</value></data>
   <data name="UiaInspector.Partial" xml:space="preserve"><value>此分支还有更多子元素可供加载。</value></data>
   <data name="UiaInspector.ForeignSubtree" xml:space="preserve"><value>已跳过由其他进程拥有的控件。</value></data>
   <data name="UiaInspector.Timeout" xml:space="preserve"><value>UI 自动化提供程序响应超时。请刷新后重试。</value></data>
@@ -252,4 +252,47 @@
   <data name="UiaInspector.TargetUnavailable" xml:space="preserve"><value>目标窗口已不可用。</value></data>
   <data name="UiaInspector.Disconnected" xml:space="preserve"><value>UI 自动化会话已结束。</value></data>
   <data name="UiaInspector.DisconnectedTimeout" xml:space="preserve"><value>UI 自动化提供程序响应超时，会话已结束。</value></data>
+  <data name="UiaInspector.CurrentValue" xml:space="preserve"><value>当前值</value></data>
+  <data name="UiaInspector.CurrentValuePreview" xml:space="preserve"><value>当前值预览</value></data>
+  <data name="UiaInspector.ReadOnlyValue" xml:space="preserve"><value>只读值</value></data>
+  <data name="UiaInspector.ToggleState" xml:space="preserve"><value>切换状态</value></data>
+  <data name="UiaInspector.ToggleOn" xml:space="preserve"><value>开启</value></data>
+  <data name="UiaInspector.ToggleOff" xml:space="preserve"><value>关闭</value></data>
+  <data name="UiaInspector.ToggleIndeterminate" xml:space="preserve"><value>不确定</value></data>
+  <data name="UiaInspector.Actions" xml:space="preserve"><value>操作</value></data>
+  <data name="UiaInspector.Invoke" xml:space="preserve"><value>调用</value></data>
+  <data name="UiaInspector.Toggle" xml:space="preserve"><value>切换</value></data>
+  <data name="UiaInspector.NewValue" xml:space="preserve"><value>新值</value></data>
+  <data name="UiaInspector.ApplyValue" xml:space="preserve"><value>应用值</value></data>
+  <data name="UiaInspector.ApplyingAction" xml:space="preserve"><value>正在执行操作…</value></data>
+  <data name="UiaInspector.ActionApplied" xml:space="preserve"><value>操作已执行。</value></data>
+  <data name="UiaInspector.ActionTargetChanged" xml:space="preserve"><value>执行操作前，所选元素已发生变化。请查看当前详情。</value></data>
+  <data name="UiaInspector.ActionUnavailable" xml:space="preserve"><value>所选元素已不支持此操作。</value></data>
+  <data name="UiaInspector.ActionFailed" xml:space="preserve"><value>无法执行操作。</value></data>
+  <data name="UiaInspector.ActionOutcomeUnknown" xml:space="preserve"><value>操作可能已执行。请先检查目标窗口，再决定是否重试。</value></data>
+  <data name="Mcp.Uia.Scope" xml:space="preserve"><value>UI 自动化窗口</value></data>
+  <data name="Mcp.Uia.SelectWindow" xml:space="preserve"><value>请在启动器中选择一个可见的 UI 自动化窗口，然后重新打开此面板。</value></data>
+  <data name="Mcp.Uia.ChangeWindow" xml:space="preserve"><value>如需更改范围，请停止主机，在启动器中选择窗口，然后重新打开此面板。</value></data>
+  <data name="Mcp.Uia.TargetIdentity" xml:space="preserve"><value>{0} · PID {1} · HWND {2} · 启动于 {3:yyyy-MM-dd HH:mm:ss.fffffff} UTC</value></data>
+  <data name="Mcp.Uia.ErrorTargetUnavailable" xml:space="preserve"><value>所选窗口已不可用。</value></data>
+  <data name="Mcp.Uia.ErrorWorkerMissing" xml:space="preserve"><value>缺少 UI 自动化工作程序。请重新安装 Snoop Next 或解压完整的便携包。</value></data>
+  <data name="Mcp.Uia.WriteModeHint" xml:space="preserve"><value>已配对的客户端可以请求对此窗口执行 UI 自动化操作。每次操作都需要本地批准。</value></data>
+  <data name="Mcp.Uia.WindowTitle" xml:space="preserve"><value>窗口标题</value></data>
+  <data name="Mcp.Uia.WindowHandle" xml:space="preserve"><value>窗口句柄</value></data>
+  <data name="Mcp.Uia.AutomationId" xml:space="preserve"><value>自动化 ID</value></data>
+  <data name="Mcp.Uia.AttachTitle" xml:space="preserve"><value>MCP UI 自动化附加</value></data>
+  <data name="Mcp.Uia.AttachPrompt" xml:space="preserve"><value>一个已配对的 MCP 客户端请求附加到此 UI 自动化窗口。</value></data>
+  <data name="Mcp.Uia.AttachHint" xml:space="preserve"><value>批准后，此客户端可以通过 UI 自动化检查此窗口。</value></data>
+  <data name="Mcp.Uia.ActionTitle" xml:space="preserve"><value>MCP UI 自动化操作请求</value></data>
+  <data name="Mcp.Uia.ActionPrompt" xml:space="preserve"><value>一个已配对的 MCP 客户端请求对此 UI 自动化元素执行操作。</value></data>
+  <data name="Mcp.Uia.ActionHint" xml:space="preserve"><value>允许一次仅授权对该元素执行显示的操作。</value></data>
+  <data name="Mcp.Uia.Invoke" xml:space="preserve"><value>调用</value></data>
+  <data name="Mcp.Uia.SetValue" xml:space="preserve"><value>设置值</value></data>
+  <data name="Mcp.Uia.BeforeTruncated" xml:space="preserve"><value>当前值（已截断）</value></data>
+  <data name="Mcp.Uia.Toggle" xml:space="preserve"><value>切换</value></data>
+  <data name="Mcp.Uia.AuditList" xml:space="preserve"><value>列出 UI 自动化窗口</value></data>
+  <data name="Mcp.Uia.AuditAttach" xml:space="preserve"><value>请求 UI 自动化附加</value></data>
+  <data name="Mcp.Uia.AuditTree" xml:space="preserve"><value>读取 UI 自动化树</value></data>
+  <data name="Mcp.Uia.AuditInspect" xml:space="preserve"><value>检查 UI 自动化元素</value></data>
+  <data name="Mcp.Uia.AuditAction" xml:space="preserve"><value>请求 UI 自动化操作</value></data>
 </root>

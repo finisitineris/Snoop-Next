@@ -57,24 +57,46 @@ internal sealed class McpWritePromptRequest
 
     public bool IsScrollIntoView { get; }
 
-    public bool CanApproveOnce => this.IsScrollIntoView || this.CanApproveSession;
+    public bool CanApproveOnce => this.UiaAction is not null || this.IsScrollIntoView || this.CanApproveSession;
 
-    public bool CanApproveSession => !this.IsScrollIntoView && this.BeforePreview is not null;
+    public bool CanApproveSession => this.UiaAction is null && !this.IsScrollIntoView && this.BeforePreview is not null;
+
+    public long? WindowHandle { get; private set; }
+
+    public string? UiaAction { get; private set; }
+
+    public string? AutomationId { get; private set; }
 
     public string Property { get; } = string.Empty;
 
     public string ValueType { get; } = string.Empty;
 
-    public string ValuePreview { get; } = string.Empty;
+    public string ValuePreview { get; private set; } = string.Empty;
 
     public string Mode { get; } = string.Empty;
 
-    public string? BeforePreview { get; }
+    public string? BeforePreview { get; private set; }
+
+    public bool BeforePreviewTruncated { get; private set; }
 
     public static McpWritePromptRequest CreateScrollIntoView(Guid requestId, Guid clientId, Guid attachmentId, int processId,
         long processCreationTime, string elementHandle, string elementType, string? elementName)
         => new(requestId, clientId, attachmentId, processId, processCreationTime, elementHandle, elementType, elementName,
             isScrollIntoView: true);
+
+    public static McpWritePromptRequest CreateUiaAction(Guid requestId, Guid clientId, Guid attachmentId, int processId,
+        long processCreationTime, long windowHandle, string elementHandle, string action, string? elementName,
+        string automationId, string controlType, string? before, bool beforeTruncated, string? proposed)
+        => new(requestId, clientId, attachmentId, processId, processCreationTime, elementHandle, controlType, elementName,
+            isScrollIntoView: false)
+        {
+            WindowHandle = windowHandle,
+            UiaAction = action,
+            AutomationId = automationId,
+            BeforePreview = before,
+            BeforePreviewTruncated = beforeTruncated,
+            ValuePreview = proposed ?? string.Empty,
+        };
 
     public string ToWireLine()
     {

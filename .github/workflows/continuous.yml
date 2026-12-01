@@ -124,7 +124,7 @@ jobs:
             }
           }
           "portable-zip-path=$($portable[0].FullName)" >> $env:GITHUB_OUTPUT
-      - name: Verify packaged UIA attachment to a native Win32 window
+      - name: Verify packaged UIA actions from the launcher and MCP
         id: verify-uia
         timeout-minutes: 6
         shell: pwsh
@@ -136,6 +136,10 @@ jobs:
           ./scripts/Test-UiaDesktopSession.ps1 -HostPath (Join-Path $portableSmoke 'McpHost/x64/Snoop.McpHost.exe') `
             -WorkerPath (Join-Path $portableSmoke 'UiaWorker/x64/Snoop.Uia.Worker.exe') `
             -FixturePath (Join-Path $brokerFixture 'Snoop.Uia.Fixture.exe')
+          ./scripts/Test-UiaPrototype.ps1 -TestWritableWindow `
+            -HostPath (Join-Path $portableSmoke 'McpHost/x64/Snoop.McpHost.exe') `
+            -WorkerPath (Join-Path $portableSmoke 'UiaWorker/x64/Snoop.Uia.Worker.exe') `
+            -FixturePath (Join-Path $brokerFixture 'Snoop.Uia.Fixture.exe')
           $nativeBuild = Join-Path $env:RUNNER_TEMP 'snoop-uia-native-build'
           cmake -S Snoop.Host.SettingsSmoke.NativeFixture -B $nativeBuild -A x64
           if ($LASTEXITCODE -ne 0) { throw 'Native UIA fixture configuration failed.' }
@@ -143,22 +147,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native UIA fixture compilation failed.' }
           $fixture = Join-Path $nativeBuild 'Release/SnoopNativeFixture.exe'
           $smoke = Join-Path $portableSmoke 'Snoop.Host.SettingsSmoke.exe'
-          $stdout = Join-Path $env:RUNNER_TEMP 'snoop-uia-desktop.stdout.log'
-          $stderr = Join-Path $env:RUNNER_TEMP 'snoop-uia-desktop.stderr.log'
-          $process = Start-Process -FilePath $smoke -ArgumentList '--launcher-uia-packaged-smoke', ('"{0}"' -f $fixture) `
-            -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          try {
-            $finished = $process.WaitForExit(150000)
-            if (!$finished -and !$process.HasExited) {
-              $process.Kill($true)
-              [void]$process.WaitForExit(5000)
+          foreach ($scenario in @('--launcher-uia-packaged-smoke', '--mcp-uia-dashboard-smoke')) {
+            $logName = $scenario.TrimStart('-')
+            $stdout = Join-Path $env:RUNNER_TEMP "$logName.stdout.log"
+            $stderr = Join-Path $env:RUNNER_TEMP "$logName.stderr.log"
+            $process = Start-Process -FilePath $smoke -ArgumentList $scenario, ('"{0}"' -f $fixture) `
+              -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            try {
+              $finished = $process.WaitForExit(150000)
+              if (!$finished -and !$process.HasExited) {
+                $process.Kill($true)
+                [void]$process.WaitForExit(5000)
+              }
+              Get-Content -LiteralPath $stdout
+              Get-Content -LiteralPath $stderr | ForEach-Object { [Console]::Error.WriteLine($_) }
+              if (!$finished) { throw "Packaged UIA smoke $scenario timed out." }
+              if ($process.ExitCode -ne 0) { throw "Packaged UIA smoke $scenario failed with exit code $($process.ExitCode)." }
+            } finally {
+              $process.Dispose()
             }
-            Get-Content -LiteralPath $stdout
-            Get-Content -LiteralPath $stderr | ForEach-Object { [Console]::Error.WriteLine($_) }
-            if (!$finished) { throw 'Packaged native UIA attachment smoke timed out.' }
-            if ($process.ExitCode -ne 0) { throw "Packaged native UIA attachment smoke failed with exit code $($process.ExitCode)." }
-          } finally {
-            $process.Dispose()
           }
       - name: Stage verified portable preview assets
         shell: pwsh

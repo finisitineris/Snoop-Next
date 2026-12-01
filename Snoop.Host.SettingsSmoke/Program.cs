@@ -76,6 +76,11 @@ internal static class Program
                 return McpDashboardSmoke.Run();
             }
 
+            if (args.Length == 2 && args[0] == McpDashboardSmoke.UiaDashboardArgument)
+            {
+                return McpDashboardSmoke.RunUiaDashboard(args[1]);
+            }
+
             if (args.Length is 1 or 2
                 && args[0] is McpDashboardSmoke.ProbeAttachArgument or McpDashboardSmoke.InspectionProbeAttachArgument
                     or McpDashboardSmoke.LegacyProbeAttachArgument or McpDashboardSmoke.ScrollActionArgument)

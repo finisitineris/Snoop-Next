@@ -139,7 +139,7 @@ public partial class AppChooser
     private static bool IsUiaWindowAvailable(WindowInfo window)
         => NativeMethods.IsWindowOwnedByProcess(window.HWnd, window.OwningProcessId) && IsVisibleDesktopWindow(window.HWnd);
 
-    private static bool IsVisibleDesktopWindow(IntPtr hwnd)
+    internal static bool IsVisibleDesktopWindow(IntPtr hwnd)
         => NativeMethods.IsWindowVisible(hwnd)
            && GetAncestor(hwnd, GetAncestorRoot) == hwnd
            && DwmGetWindowAttribute(hwnd, DwmWindowAttributeCloaked, out var cloaked, sizeof(int)) >= 0
