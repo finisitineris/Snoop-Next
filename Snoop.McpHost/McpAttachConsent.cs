@@ -152,6 +152,7 @@ internal sealed partial class McpAttachConsent
     public void Revoke(ClaimsPrincipal principal)
     {
         McpProbeSession? retired = null;
+        UiaSession? retiredUia = null;
         lock (this.gate)
         {
             if (this.pending is { } current && ReferenceEquals(current.Principal, principal))
@@ -164,6 +165,17 @@ internal sealed partial class McpAttachConsent
                 write.Lifetime.Cancel();
             }
 
+            if (this.pendingUiaWrite is { } uiaWrite && ReferenceEquals(uiaWrite.Session.Principal, principal))
+            {
+                uiaWrite.Lifetime.Cancel();
+            }
+
+            if (this.activeUiaSession is { } uia && ReferenceEquals(uia.Principal, principal))
+            {
+                retiredUia = uia;
+                this.activeUiaSession = null;
+            }
+
             if (this.activeSession is { } session && ReferenceEquals(session.Principal, principal))
             {
                 retired = session;
@@ -173,22 +185,28 @@ internal sealed partial class McpAttachConsent
         }
 
         retired?.Dispose();
+        retiredUia?.Dispose();
     }
 
     public void Stop()
     {
         McpProbeSession? retired;
+        UiaSession? retiredUia;
         lock (this.gate)
         {
             this.stopped = true;
             this.pending?.Lifetime.Cancel();
             this.pendingWrite?.Lifetime.Cancel();
+            this.pendingUiaWrite?.Lifetime.Cancel();
+            retiredUia = this.activeUiaSession;
+            this.activeUiaSession = null;
             retired = this.activeSession;
             this.activeSession = null;
             this.TryClearWriteGrant();
         }
 
         retired?.Dispose();
+        retiredUia?.Dispose();
     }
 
     private async Task<McpAttachmentResult> LaunchAsync(Pending current, DiscoveryCandidate target, CancellationToken cancellationToken)
@@ -237,6 +255,7 @@ internal sealed partial class McpAttachConsent
             }
 
             McpProbeSession? retired;
+            UiaSession? retiredUia;
             lock (this.gate)
             {
                 var availability = this.CheckAvailability(current.Principal, cancellationToken);
@@ -257,12 +276,15 @@ internal sealed partial class McpAttachConsent
                 }
 
                 retired = this.activeSession;
+                retiredUia = this.activeUiaSession;
+                this.activeUiaSession = null;
                 this.activeSession = session;
                 this.TryClearWriteGrant();
                 current.Committed = true;
             }
 
             retired?.Dispose();
+            retiredUia?.Dispose();
             _ = this.ObserveSessionAsync(session);
             return new(McpAttachOutcome.Attached, attachmentId, target, session.SupportsElementInspection, session.SupportsPropertyReads);
         }

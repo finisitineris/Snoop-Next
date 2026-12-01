@@ -26,7 +26,7 @@ internal sealed partial class McpAttachConsent
         }
     }
 
-    private bool HasPendingConsent => this.pending is not null || this.pendingWrite is not null;
+    private bool HasPendingConsent => this.pending is not null || this.pendingWrite is not null || this.pendingUiaWrite is not null;
 
     public bool TrySetWriteRequestsMode(Guid commandId, bool enabled)
     {
@@ -47,6 +47,7 @@ internal sealed partial class McpAttachConsent
                 {
                     this.TryClearWriteGrant();
                     this.pendingWrite?.Lifetime.Cancel();
+                    this.pendingUiaWrite?.Lifetime.Cancel();
                 }
             }
 
@@ -291,6 +292,12 @@ internal sealed partial class McpAttachConsent
     {
         lock (this.gate)
         {
+            if (this.pendingUiaWrite is { PromptStartedAt: { } uiaStartedAt } uia && uia.RequestId == requestId
+                && Stopwatch.GetElapsedTime(uiaStartedAt) < ConsentTimeout && this.GetPendingUiaWriteError(uia) is null)
+            {
+                uia.Decision.TrySetResult(decision == McpWriteDecision.ApprovedSession ? McpWriteDecision.Denied : decision);
+            }
+
             if (this.pendingWrite is { PromptStartedAt: { } startedAt } current && current.RequestId == requestId
                 && Stopwatch.GetElapsedTime(startedAt) < ConsentTimeout
                 && this.GetPendingWriteError(current, CancellationToken.None) is null)

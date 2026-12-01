@@ -14,6 +14,8 @@ on:
       - 'Snoop.Host.SettingsSmoke/**'
       - 'Snoop.Host.SettingsSmoke.Fixture/**'
       - 'Snoop.McpHost/**'
+      - 'Snoop.Uia.Fixture/**'
+      - 'Snoop.Uia.Worker/**'
       - 'Snoop.Bridge.Contracts/**'
       - 'Snoop.Bridge.Contracts.Tests/**'
       - 'Snoop.Bridge.Probe/**'
@@ -29,8 +31,10 @@ on:
       - 'Shared/McpHostControl.cs'
       - 'Shared/McpAttachRequest.cs'
       - 'Shared/McpAuditEntry.cs'
+      - 'Shared/UiaWorkerProtocol.cs'
       - 'Shared/WpfWindowClass.cs'
       - 'scripts/Test-McpHost.ps1'
+      - 'scripts/Test-UiaPrototype.ps1'
       - 'Directory.build.props'
       - 'Directory.build.targets'
       - 'Directory.packages.props'
@@ -240,6 +244,22 @@ jobs:
           $fixture = 'bin/Release/net462/fixtures/net10.0-windows/Snoop.Host.SettingsSmoke.Fixture.exe'
           ./scripts/Test-McpHost.ps1 -HostPath (Join-Path $output 'Snoop.McpHost.exe') -WpfFixturePath $fixture
           Write-Host 'MCP Host contract checks and cleanup completed.'
+      - name: Verify the standalone UI Automation prototype
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'snoop-uia-prototype'
+          dotnet publish Snoop.Uia.Worker/Snoop.Uia.Worker.csproj -c Release --nologo -r win-x64 --self-contained false -o (Join-Path $output 'worker')
+          if ($LASTEXITCODE -ne 0) { throw 'UIA Worker publish failed' }
+          dotnet publish Snoop.Uia.Fixture/Snoop.Uia.Fixture.csproj -c Release --nologo -r win-x64 --self-contained false -o (Join-Path $output 'fixture')
+          if ($LASTEXITCODE -ne 0) { throw 'UIA fixture publish failed' }
+          $prototype = @{
+            HostPath = Join-Path $PWD.Path 'bin/Release/net462/McpHost/x64/Snoop.McpHost.exe'
+            WorkerPath = Join-Path $output 'worker/Snoop.Uia.Worker.exe'
+            FixturePath = Join-Path $output 'fixture/Snoop.Uia.Fixture.exe'
+          }
+          ./scripts/Test-UiaPrototype.ps1 @prototype
+          ./scripts/Test-UiaPrototype.ps1 @prototype -TestHostCrashCleanup
       - name: Verify MCP Dashboard lifecycle
         timeout-minutes: 3
         shell: pwsh
