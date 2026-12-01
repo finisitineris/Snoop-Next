@@ -36,6 +36,7 @@ on:
       - 'scripts/Test-McpHost.ps1'
       - 'scripts/Test-UiaPrototype.ps1'
       - 'scripts/Test-UiaBrowserSnapshot.ps1'
+      - 'scripts/Test-UiaExplorerSnapshot.ps1'
       - 'Directory.build.props'
       - 'Directory.build.targets'
       - 'Directory.packages.props'
@@ -276,6 +277,13 @@ jobs:
             if (!$browser) { throw "Browser is missing from the runner: $relativePath" }
             ./scripts/Test-UiaBrowserSnapshot.ps1 -HostPath $hostExecutable -WorkerPath $worker -BrowserPath $browser
           }
+      - name: Verify the selected File Explorer window snapshot
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $hostExecutable = Join-Path $PWD.Path 'bin/Release/net462/McpHost/x64/Snoop.McpHost.exe'
+          $worker = Join-Path $env:RUNNER_TEMP 'snoop-uia-prototype/worker/Snoop.Uia.Worker.exe'
+          ./scripts/Test-UiaExplorerSnapshot.ps1 -HostPath $hostExecutable -WorkerPath $worker
       - name: Check host-side DLL and explicit install manifests
         shell: pwsh
         run: |

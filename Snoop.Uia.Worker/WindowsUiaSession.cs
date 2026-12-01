@@ -477,8 +477,9 @@ internal sealed class WindowsUiaSession : IDisposable
             throw new UiaFailure("ACCESS_DENIED");
         }
 
+        var controlType = current.ControlType?.ProgrammaticName ?? throw new UiaFailure("UNSUPPORTED");
         var fingerprint = new ActionFingerprint(current.Name, current.AutomationId, current.ClassName,
-            current.ControlType.ProgrammaticName, current.NativeWindowHandle, null, null);
+            controlType, current.NativeWindowHandle, null, null);
         var preview = Describe(target, includeValues: false) with
         {
             Name = Clip(fingerprint.Name),
@@ -545,7 +546,7 @@ internal sealed class WindowsUiaSession : IDisposable
         var password = current.IsPassword;
         var readValue = includeValues && !password && value is not null;
         return new UiaWorkerElement(entry.Id, entry.ParentId, entry.Depth, Clip(current.Name), Clip(current.AutomationId),
-            Clip(current.ClassName), Clip(current.ControlType.ProgrammaticName), Clip(current.FrameworkId), current.IsEnabled,
+            Clip(current.ClassName), Clip(current.ControlType?.ProgrammaticName), Clip(current.FrameworkId), current.IsEnabled,
             current.IsOffscreen, password, patterns.ToArray(), readValue ? Clip(value!.Current.Value) : null,
             readValue ? value!.Current.IsReadOnly : null, includeValues ? toggle?.Current.ToggleState.ToString() : null);
     }
