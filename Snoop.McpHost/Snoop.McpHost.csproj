@@ -15,5 +15,6 @@
     <Compile Include="../Shared/McpAuditEntry.cs" Link="McpAuditEntry.cs" />
     <Compile Include="../Shared/WpfWindowClass.cs" Link="WpfWindowClass.cs" />
     <Compile Include="../Shared/UiaWorkerProtocol.cs" Link="UiaWorkerProtocol.cs" />
+    <Compile Include="../Shared/UiaDesktopProtocol.cs" Link="UiaDesktopProtocol.cs" />
   </ItemGroup>
 </Project>

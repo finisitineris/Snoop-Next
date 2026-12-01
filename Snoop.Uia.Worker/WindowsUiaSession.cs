@@ -68,7 +68,7 @@ internal sealed class WindowsUiaSession : IDisposable
                 "discover" => this.Discover(),
                 "open" => this.Open(request.WindowHandle),
                 "tree" => this.ReadTree(request),
-                "inspect" => this.Inspect(request.ElementId),
+                "inspect" => this.Inspect(request.ElementId, request.IncludeSupportedPatterns),
                 "prepare" => this.Prepare(request),
                 "invoke" or "set_value" or "toggle" => this.Apply(request),
                 _ => new UiaWorkerReply(Error: "INVALID_ARGUMENT"),
@@ -219,10 +219,10 @@ internal sealed class WindowsUiaSession : IDisposable
         return false;
     }
 
-    private UiaWorkerReply Inspect(string? elementId)
+    private UiaWorkerReply Inspect(string? elementId, bool includeSupportedPatterns)
     {
         var entry = this.Resolve(elementId);
-        var snapshot = Describe(entry, includeValues: !this.IsReadOnly);
+        var snapshot = Describe(entry, includeValues: !this.IsReadOnly, includeSupportedPatterns: this.IsReadOnly && includeSupportedPatterns);
         if (this.IsReadOnly)
         {
             this.Resolve(entry.Id);
@@ -530,26 +530,36 @@ internal sealed class WindowsUiaSession : IDisposable
         }
     }
 
-    private static UiaWorkerElement Describe(ElementEntry entry, bool includeValues)
+    private static UiaWorkerElement Describe(ElementEntry entry, bool includeValues, bool includeSupportedPatterns = false)
     {
         var element = entry.Element;
         var current = element.Current;
         var patterns = new List<string>(3);
-        if (TryPattern<InvokePattern>(element, InvokePattern.Pattern) is not null)
+        ValuePattern? value = null;
+        TogglePattern? toggle = null;
+        if (includeSupportedPatterns)
         {
-            patterns.Add("Invoke");
+            // Full pattern discovery queries the provider for each recognized pattern.
+            patterns.AddRange(element.GetSupportedPatterns().Select(pattern => Automation.PatternName(pattern) ?? pattern.ProgrammaticName));
         }
-
-        var value = TryPattern<ValuePattern>(element, ValuePattern.Pattern);
-        if (value is not null)
+        else
         {
-            patterns.Add("Value");
-        }
+            if (TryPattern<InvokePattern>(element, InvokePattern.Pattern) is not null)
+            {
+                patterns.Add("Invoke");
+            }
 
-        var toggle = TryPattern<TogglePattern>(element, TogglePattern.Pattern);
-        if (toggle is not null)
-        {
-            patterns.Add("Toggle");
+            value = TryPattern<ValuePattern>(element, ValuePattern.Pattern);
+            if (value is not null)
+            {
+                patterns.Add("Value");
+            }
+
+            toggle = TryPattern<TogglePattern>(element, TogglePattern.Pattern);
+            if (toggle is not null)
+            {
+                patterns.Add("Toggle");
+            }
         }
 
         var password = current.IsPassword;

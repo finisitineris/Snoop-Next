@@ -88,6 +88,11 @@ internal static class Program
                 return PackagedLauncherSmoke.Run(args.Length == 2 ? args[1] : "net10.0-windows");
             }
 
+            if (args.Length == 2 && args[0] == PackagedUiaLauncherSmoke.Argument)
+            {
+                return PackagedUiaLauncherSmoke.Run(args[1]);
+            }
+
             if (args.Length == 1 && args[0] == WorkbenchInitialSelectionSmoke.Argument)
             {
                 return WorkbenchInitialSelectionSmoke.Run();

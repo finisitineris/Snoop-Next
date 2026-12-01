@@ -27,6 +27,11 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == UiaDesktopProtocol.Option)
+        {
+            return await UiaDesktopCommand.RunAsync(args);
+        }
+
         if (args.Length > 0 && args[0] == UiaWindowSnapshotCommand.Option)
         {
             return await UiaWindowSnapshotCommand.RunAsync(args);

@@ -272,14 +272,39 @@ class Build : NukeBuild
             }
         });
 
+    Target PublishUiaWorker => _ => _
+        .DependsOn(Compile)
+        .Executes(() =>
+        {
+            var projectFile = RootDirectory / "Snoop.Uia.Worker" / "Snoop.Uia.Worker.csproj";
+            foreach (var architecture in new[] { "x86", "x64", "arm64" })
+            {
+                var publishDirectory = CurrentBuildOutputDirectory / "UiaWorker" / architecture;
+                publishDirectory.CreateOrCleanDirectory();
+
+                DotNetPublish(s => s
+                    .SetProject(projectFile)
+                    .SetConfiguration(Configuration)
+                    .SetRuntime($"win-{architecture}")
+                    .SetSelfContained(false)
+                    .SetOutput(publishDirectory)
+                    .AddProperty("PublishSingleFile", "true")
+                    .AddProperty("DebugType", "embedded")
+                    .AddProperty("AssemblyVersion", AssemblySemVer)
+                    .AddProperty("FileVersion", AssemblySemFileVer)
+                    .AddProperty("InformationalVersion", InformationalVersion));
+            }
+        });
+
     Target Pack => _ => _
         .DependsOn(CleanOutput)
-        .DependsOn(PublishMcpHost)
+        .DependsOn(PublishMcpHost, PublishUiaWorker)
         .Produces(ArtifactsDirectory / "*.nupkg", ArtifactsDirectory / "*.zip")
         .Executes(() =>
         {
             // Generate ignore files to prevent chocolatey from generating shims for them
-            foreach (var executable in CurrentBuildOutputDirectory.GlobFiles($"{ProjectName}.InjectorLauncher.*.exe", "McpHost/*/Snoop.McpHost.exe"))
+            foreach (var executable in CurrentBuildOutputDirectory.GlobFiles(
+                         $"{ProjectName}.InjectorLauncher.*.exe", "McpHost/*/Snoop.McpHost.exe", "UiaWorker/*/Snoop.Uia.Worker.exe"))
             {
                 using var _ = File.Create(executable + ".ignore");
             }
@@ -308,7 +333,7 @@ class Build : NukeBuild
 
     Target Setup => _ => _
         .DependsOn(CleanOutput)
-        .DependsOn(PublishMcpHost)
+        .DependsOn(PublishMcpHost, PublishUiaWorker)
         .After(Pack)
         .Produces(ArtifactsDirectory / "*.msi")
         .Executes(() =>

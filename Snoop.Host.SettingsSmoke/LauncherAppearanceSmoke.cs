@@ -61,7 +61,7 @@ internal static class LauncherAppearanceSmoke
                     WorkbenchLayoutSmoke.Arrange(content, bounds);
                     foreach (var name in new[]
                     {
-                        "windowsComboBox", "InspectTargetButton", "MagnifyTargetButton",
+                        "windowsComboBox", "LauncherTargetKind", "InspectTargetButton", "MagnifyTargetButton",
                         "InspectWindowFinder", "MagnifyWindowFinder", "McpDashboardButton", "CloseButton"
                     })
                     {
@@ -176,7 +176,7 @@ internal static class LauncherAppearanceSmoke
 
         var names = new[]
         {
-            "windowsComboBox", "RefreshTargetsButton", "InspectTargetButton", "InspectWindowFinder", "MagnifyTargetButton",
+            "windowsComboBox", "LauncherTargetKind", "RefreshTargetsButton", "InspectTargetButton", "InspectWindowFinder", "MagnifyTargetButton",
             "MagnifyWindowFinder", "McpDashboardButton", "SettingsButton", "MinimizeButton", "CloseButton"
         };
         var boxes = names.Select(name =>
@@ -204,7 +204,7 @@ internal static class LauncherAppearanceSmoke
         applyWorkArea.Invoke(chooser, new object[] { new Rect(0, 0, 1280, 720), new Point(20, 20) });
         WorkbenchLayoutSmoke.Arrange(content, new Rect(0, 0, chooser.Width, chooser.Height));
         var onePixel = 1 / VisualTreeHelper.GetDpi(content).DpiScaleY;
-        if (chooser.Width != 740 || chooser.MinWidth != 560 || Math.Abs(chooser.Height - 48) > onePixel + overlapTolerance || Grid.GetRow(actions) != 0
+        if (chooser.Width != 740 || chooser.MinWidth != 680 || Math.Abs(chooser.Height - 48) > onePixel + overlapTolerance || Grid.GetRow(actions) != 0
             || ((TextBlock)chooser.FindName("BrandLabel")).Visibility != Visibility.Visible)
         {
             throw new InvalidOperationException($"A wider work area must restore the launcher's single-row geometry. Got {chooser.Width} × {chooser.Height} DIP.");

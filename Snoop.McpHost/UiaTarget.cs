@@ -70,6 +70,8 @@ internal sealed class UiaTarget : IDisposable
 
     public CancellationToken Lifetime { get; }
 
+    internal bool HasExited => this.Lifetime.IsCancellationRequested || this.selectedProcess?.WaitOne(0) == true;
+
     public static UiaTarget StartFixture(string fixturePath, string workerPath, string runDirectory)
     {
         if (!Path.IsPathFullyQualified(fixturePath) || !IsWorkerPath(workerPath)
@@ -170,6 +172,7 @@ internal sealed class UiaTarget : IDisposable
             StandardInputEncoding = new UTF8Encoding(false),
             StandardOutputEncoding = Encoding.UTF8,
         };
+        info.Environment["DOTNET_DISABLE_GUI_ERRORS"] = "1";
         info.ArgumentList.Add(this.ProcessId.ToString(CultureInfo.InvariantCulture));
         info.ArgumentList.Add(this.CreationTime.ToString(CultureInfo.InvariantCulture));
         if (this.SelectedWindow is { } selectedWindow)
@@ -318,6 +321,8 @@ internal sealed class UiaWorkerProcess : IDisposable
 
     private bool IsClosed => Volatile.Read(ref this.disposed) != 0;
 
+    internal bool RuntimeUnavailable { get; private set; }
+
     public async Task<UiaWorkerReply> ExchangeAsync(UiaWorkerRequest request, CancellationToken cancellationToken, bool mutation = false)
     {
         if (Interlocked.Exchange(ref this.busy, 1) != 0)
@@ -341,6 +346,11 @@ internal sealed class UiaWorkerProcess : IDisposable
             await this.input.WriteLineAsync(line.AsMemory(), timeout.Token).WaitAsync(timeout.Token);
             await this.input.FlushAsync(timeout.Token).WaitAsync(timeout.Token);
             var reply = await this.output.ReadLineAsync(timeout.Token).AsTask().WaitAsync(timeout.Token);
+            if (reply is null && this.process.WaitForExit(200))
+            {
+                this.RuntimeUnavailable = UiaDesktopProtocol.IsRuntimeUnavailableExitCode(this.process.ExitCode);
+            }
+
             if (reply is not { Length: > 0 and <= 1024 * 1024 }
                 || JsonSerializer.Deserialize<UiaWorkerReply>(reply) is not { } result)
             {

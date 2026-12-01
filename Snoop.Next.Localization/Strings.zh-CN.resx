@@ -70,6 +70,17 @@
   <data name="Chooser.AttachLabel" xml:space="preserve"><value>挂载</value></data>
   <data name="Chooser.MagnifyLabel" xml:space="preserve"><value>放大</value></data>
   <data name="Chooser.SelectTarget" xml:space="preserve"><value>选择要挂载的窗口</value></data>
+  <data name="Chooser.TargetKind" xml:space="preserve"><value>检查模式</value></data>
+  <data name="Chooser.TargetKindWpf" xml:space="preserve"><value>WPF</value></data>
+  <data name="Chooser.TargetKindUia" xml:space="preserve"><value>UIA</value></data>
+  <data name="Chooser.TargetKindTip" xml:space="preserve"><value>选择 WPF 或只读 UI 自动化检查</value></data>
+  <data name="Chooser.UiaEmpty" xml:space="preserve"><value>未找到桌面窗口</value></data>
+  <data name="Chooser.UiaNoMatches" xml:space="preserve"><value>未找到匹配的桌面窗口</value></data>
+  <data name="Chooser.UiaInspect" xml:space="preserve"><value>使用 UI 自动化检查所选窗口（只读）</value></data>
+  <data name="Chooser.UiaInspectFailed" xml:space="preserve"><value>无法使用 UI 自动化检查窗口</value></data>
+  <data name="Chooser.UiaInstallRuntime" xml:space="preserve"><value>请安装与此设备的 Windows 架构匹配的 .NET Desktop Runtime 10 和 ASP.NET Core Runtime 10，然后重试。</value></data>
+  <data name="Chooser.UiaReinstallPackage" xml:space="preserve"><value>请重新安装 Snoop 或完整解压便携包，以恢复 UI 自动化组件，然后重试。</value></data>
+  <data name="Chooser.UiaWindowUnavailable" xml:space="preserve"><value>所选窗口已不可用。</value></data>
   <data name="Chooser.Empty" xml:space="preserve"><value>未找到 WPF 窗口</value></data>
   <data name="Chooser.SearchTip" xml:space="preserve"><value>选择目标窗口，或按 Ctrl+F 搜索</value></data>
   <data name="Chooser.SearchTargets" xml:space="preserve"><value>搜索 PID、进程名或窗口标题</value></data>
@@ -205,4 +216,40 @@
   <data name="Mcp.Audit.UnverifiedClient" xml:space="preserve"><value>未验证</value></data>
   <data name="Mcp.Audit.RequestId" xml:space="preserve"><value>请求 ID</value></data>
   <data name="Mcp.Audit.RowName" xml:space="preserve"><value>{0}，{1}，{2}。客户端 {4}。请求 ID {3}。</value></data>
+  <data name="UiaInspector.WindowTitle" xml:space="preserve"><value>UI 自动化检查器 — {0}</value></data>
+  <data name="UiaInspector.ControlView" xml:space="preserve"><value>控件视图</value></data>
+  <data name="UiaInspector.SelectedElement" xml:space="preserve"><value>所选元素</value></data>
+  <data name="UiaInspector.Patterns" xml:space="preserve"><value>支持的控件模式</value></data>
+  <data name="UiaInspector.NoPatterns" xml:space="preserve"><value>未报告控件模式</value></data>
+  <data name="UiaInspector.Refresh" xml:space="preserve"><value>刷新</value></data>
+  <data name="UiaInspector.RefreshTip" xml:space="preserve"><value>刷新控件视图 (F5)</value></data>
+  <data name="UiaInspector.Disconnect" xml:space="preserve"><value>断开连接</value></data>
+  <data name="UiaInspector.ResizePanes" xml:space="preserve"><value>调整检查器窗格大小</value></data>
+  <data name="UiaInspector.Name" xml:space="preserve"><value>名称</value></data>
+  <data name="UiaInspector.AutomationId" xml:space="preserve"><value>自动化 ID</value></data>
+  <data name="UiaInspector.ClassName" xml:space="preserve"><value>类名</value></data>
+  <data name="UiaInspector.ControlType" xml:space="preserve"><value>控件类型</value></data>
+  <data name="UiaInspector.FrameworkId" xml:space="preserve"><value>框架 ID</value></data>
+  <data name="UiaInspector.IsEnabled" xml:space="preserve"><value>已启用</value></data>
+  <data name="UiaInspector.IsOffscreen" xml:space="preserve"><value>位于屏幕外</value></data>
+  <data name="UiaInspector.IsPassword" xml:space="preserve"><value>密码字段</value></data>
+  <data name="UiaInspector.EmptyValue" xml:space="preserve"><value>—</value></data>
+  <data name="UiaInspector.Yes" xml:space="preserve"><value>是</value></data>
+  <data name="UiaInspector.No" xml:space="preserve"><value>否</value></data>
+  <data name="UiaInspector.LoadMore" xml:space="preserve"><value>加载更多子元素</value></data>
+  <data name="UiaInspector.RetryChildren" xml:space="preserve"><value>重新加载子元素</value></data>
+  <data name="UiaInspector.ReadingChildren" xml:space="preserve"><value>正在读取子元素…</value></data>
+  <data name="UiaInspector.ReadingElement" xml:space="preserve"><value>正在读取元素详情…</value></data>
+  <data name="UiaInspector.Refreshing" xml:space="preserve"><value>正在刷新控件视图…</value></data>
+  <data name="UiaInspector.Ready" xml:space="preserve"><value>已连接 · 只读</value></data>
+  <data name="UiaInspector.Partial" xml:space="preserve"><value>此分支还有更多子元素可供加载。</value></data>
+  <data name="UiaInspector.ForeignSubtree" xml:space="preserve"><value>已跳过由其他进程拥有的控件。</value></data>
+  <data name="UiaInspector.Timeout" xml:space="preserve"><value>UI 自动化提供程序响应超时。请刷新后重试。</value></data>
+  <data name="UiaInspector.StaleElement" xml:space="preserve"><value>该元素已不可用。请刷新控件视图。</value></data>
+  <data name="UiaInspector.ResourceLimit" xml:space="preserve"><value>此会话已达到元素数量上限。请刷新以重新加载树。</value></data>
+  <data name="UiaInspector.AccessDenied" xml:space="preserve"><value>Windows 拒绝访问该元素。</value></data>
+  <data name="UiaInspector.ReadFailed" xml:space="preserve"><value>无法读取 UI 自动化数据。请刷新后重试。</value></data>
+  <data name="UiaInspector.TargetUnavailable" xml:space="preserve"><value>目标窗口已不可用。</value></data>
+  <data name="UiaInspector.Disconnected" xml:space="preserve"><value>UI 自动化会话已结束。</value></data>
+  <data name="UiaInspector.DisconnectedTimeout" xml:space="preserve"><value>UI 自动化提供程序响应超时，会话已结束。</value></data>
 </root>

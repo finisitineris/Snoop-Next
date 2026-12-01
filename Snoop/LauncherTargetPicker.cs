@@ -61,8 +61,12 @@ public sealed class LauncherTargetPicker : ComboBox
             var children = new List<AutomationPeer>();
             AddTemplateControl("TargetSearchBox");
             AddTemplateControl("ClearTargetSearchButton");
-            AddTemplateControl("TargetRuntimeFilter");
-            AddTemplateControl("TargetArchitectureFilter");
+            if (picker.DataContext is not AppChooser { IsUiaTargetMode: true })
+            {
+                AddTemplateControl("TargetRuntimeFilter");
+                AddTemplateControl("TargetArchitectureFilter");
+            }
+
             if (items is not null)
             {
                 children.AddRange(items);

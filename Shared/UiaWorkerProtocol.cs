@@ -1,6 +1,7 @@
 namespace Snoop;
 
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json.Serialization;
 
 internal static class UiaWorkerLimits
 {
@@ -17,7 +18,8 @@ internal sealed record UiaWorkerRequest(
     string? Cursor = null,
     string? Value = null,
     string? Action = null,
-    string? PreparationToken = null);
+    string? PreparationToken = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludeSupportedPatterns = false);
 
 [SuppressMessage("Performance", "CA1812:Avoid uninstantiated internal classes", Justification = "Constructed by the UIA worker and deserialized in the host.")]
 internal sealed record UiaWorkerReply(

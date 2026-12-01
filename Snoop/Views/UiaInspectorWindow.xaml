@@ -1,0 +1,152 @@
+<Window x:Class="Snoop.UiaInspectorWindow"
+        x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Snoop.Next.Localization;assembly=Snoop.Next.Localization"
+        AutomationProperties.AutomationId="UiaInspectorWindow"
+        Background="{DynamicResource SnoopNext.Brush.Background}" Foreground="{DynamicResource SnoopNext.Brush.Text}"
+        FontFamily="{DynamicResource SnoopNext.FontFamily.UI}" FontSize="{DynamicResource SnoopNext.FontSize.UI}"
+        Width="860" Height="600" MinWidth="580" MinHeight="360"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" UseLayoutRounding="True"
+        Loaded="HandleLoaded" PreviewKeyDown="HandlePreviewKeyDown">
+    <Window.Resources>
+        <Style x:Key="InspectorHeading" TargetType="{x:Type TextBlock}">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+        </Style>
+        <Style x:Key="InspectorDetailLabel" TargetType="{x:Type TextBlock}">
+            <Setter Property="Foreground" Value="{DynamicResource SnoopNext.Brush.TextSecondary}" />
+            <Setter Property="Margin" Value="0,0,12,8" />
+        </Style>
+        <Style x:Key="InspectorDetailValue" TargetType="{x:Type TextBlock}">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+        </Style>
+    </Window.Resources>
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <DockPanel Margin="0,0,0,14" LastChildFill="True">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+                <Button x:Name="RefreshButton" AutomationProperties.AutomationId="UiaRefresh"
+                        AutomationProperties.AcceleratorKey="F5" ToolTip="{local:Loc UiaInspector.RefreshTip}"
+                        Padding="12,4" MinHeight="32" Margin="0,0,8,0"
+                        Content="{local:Loc UiaInspector.Refresh}" Click="HandleRefresh" />
+                <Button x:Name="DisconnectButton" AutomationProperties.AutomationId="UiaDisconnect"
+                        Padding="12,4" MinHeight="32"
+                        Content="{local:Loc UiaInspector.Disconnect}" Click="HandleDisconnect" />
+            </StackPanel>
+            <TextBlock x:Name="TargetHeading" FontWeight="SemiBold" FontSize="18" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+        </DockPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*" MinWidth="190" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="4*" MinWidth="260" />
+            </Grid.ColumnDefinitions>
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Style="{StaticResource InspectorHeading}"
+                           Text="{local:Loc UiaInspector.ControlView}" />
+                <TreeView x:Name="ControlViewTree" Grid.Row="1" AutomationProperties.AutomationId="UiaControlViewTree"
+                          AutomationProperties.Name="{local:Loc UiaInspector.ControlView}"
+                          KeyboardNavigation.TabNavigation="Once" Style="{StaticResource Snoop.Styles.TreeView}"
+                          Background="{DynamicResource SnoopNext.Brush.Panel}" Foreground="{DynamicResource SnoopNext.Brush.Text}"
+                          BorderBrush="{DynamicResource SnoopNext.Brush.Border}" Padding="4"
+                          SelectedItemChanged="HandleSelectionChanged" TreeViewItem.Expanded="HandleExpanded"
+                          TreeViewItem.Collapsed="HandleCollapsed" />
+                <Button x:Name="LoadMoreButton" Grid.Row="2" Margin="0,8,0,0"
+                        AutomationProperties.AutomationId="UiaLoadMoreChildren"
+                        Visibility="Collapsed" HorizontalAlignment="Left" MinHeight="30" Padding="12,4"
+                        Click="HandleLoadMore" />
+            </Grid>
+            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                          AutomationProperties.Name="{local:Loc UiaInspector.ResizePanes}"
+                          Background="{DynamicResource SnoopNext.Brush.Background}"
+                          BorderBrush="{DynamicResource SnoopNext.Brush.Border}" BorderThickness="1,0,0,0"
+                          FocusVisualStyle="{StaticResource SnoopNext.FocusVisual}" />
+            <DockPanel Grid.Column="2" LastChildFill="True">
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource InspectorHeading}"
+                           Text="{local:Loc UiaInspector.SelectedElement}" />
+                <Border Background="{DynamicResource SnoopNext.Brush.Panel}"
+                        BorderBrush="{DynamicResource SnoopNext.Brush.Border}" BorderThickness="1">
+                    <ScrollViewer x:Name="ElementDetails" AutomationProperties.AutomationId="UiaElementDetails"
+                                  AutomationProperties.Name="{local:Loc UiaInspector.SelectedElement}"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  Focusable="True" IsTabStop="True" Padding="12"
+                                  FocusVisualStyle="{StaticResource SnoopNext.FocusVisual}">
+                        <StackPanel>
+                            <TextBlock x:Name="DetailsStatus" AutomationProperties.AutomationId="UiaElementDetailsStatus"
+                                       TextWrapping="Wrap" Visibility="Collapsed" />
+                            <StackPanel x:Name="MetadataPanel" Visibility="Collapsed">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Style="{StaticResource InspectorDetailLabel}" Text="{local:Loc UiaInspector.Name}" />
+                                    <TextBlock x:Name="ElementNameValue" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
+                                               AutomationProperties.AutomationId="UiaElementName" />
+                                    <TextBlock Grid.Row="1" Style="{StaticResource InspectorDetailLabel}" Text="{local:Loc UiaInspector.AutomationId}" />
+                                    <TextBlock x:Name="ElementAutomationIdValue" Grid.Row="1" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
+                                               AutomationProperties.AutomationId="UiaElementAutomationId" />
+                                    <TextBlock Grid.Row="2" Style="{StaticResource InspectorDetailLabel}" Text="{local:Loc UiaInspector.ClassName}" />
+                                    <TextBlock x:Name="ElementClassNameValue" Grid.Row="2" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
+                                               AutomationProperties.AutomationId="UiaElementClassName" />
+                                    <TextBlock Grid.Row="3" Style="{StaticResource InspectorDetailLabel}" Text="{local:Loc UiaInspector.ControlType}" />
+                                    <TextBlock x:Name="ElementControlTypeValue" Grid.Row="3" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
+                                               AutomationProperties.AutomationId="UiaElementControlType" />
+                                    <TextBlock Grid.Row="4" Style="{StaticResource InspectorDetailLabel}" Text="{local:Loc UiaInspector.FrameworkId}" />
+                                    <TextBlock x:Name="ElementFrameworkIdValue" Grid.Row="4" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
+                                               AutomationProperties.AutomationId="UiaElementFrameworkId" />
+                                    <TextBlock Grid.Row="5" Style="{StaticResource InspectorDetailLabel}" Text="{local:Loc UiaInspector.IsEnabled}" />
+                                    <TextBlock x:Name="ElementIsEnabledValue" Grid.Row="5" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
+                                               AutomationProperties.AutomationId="UiaElementIsEnabled" />
+                                    <TextBlock Grid.Row="6" Style="{StaticResource InspectorDetailLabel}" Text="{local:Loc UiaInspector.IsOffscreen}" />
+                                    <TextBlock x:Name="ElementIsOffscreenValue" Grid.Row="6" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
+                                               AutomationProperties.AutomationId="UiaElementIsOffscreen" />
+                                    <TextBlock Grid.Row="7" Style="{StaticResource InspectorDetailLabel}" Text="{local:Loc UiaInspector.IsPassword}" />
+                                    <TextBlock x:Name="ElementIsPasswordValue" Grid.Row="7" Grid.Column="1" Style="{StaticResource InspectorDetailValue}"
+                                               AutomationProperties.AutomationId="UiaElementIsPassword" />
+                                </Grid>
+                                <Separator Margin="0,4,0,12" />
+                                <TextBlock Style="{StaticResource InspectorHeading}" Text="{local:Loc UiaInspector.Patterns}" />
+                                <TextBlock x:Name="SupportedPatternsValue" TextWrapping="Wrap"
+                                           AutomationProperties.AutomationId="UiaSupportedPatterns" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </DockPanel>
+        </Grid>
+
+        <StackPanel Grid.Row="2" Margin="0,10,0,0">
+            <TextBlock x:Name="InspectorStatus" AutomationProperties.AutomationId="UiaInspectorStatus" TextWrapping="Wrap" />
+            <TextBlock x:Name="ForeignSubtreeWarning" AutomationProperties.AutomationId="UiaForeignSubtreeWarning"
+                       Foreground="{DynamicResource SnoopNext.Brush.TextSecondary}" Visibility="Collapsed"
+                       Text="{local:Loc UiaInspector.ForeignSubtree}" TextWrapping="Wrap" />
+        </StackPanel>
+    </Grid>
+</Window>

@@ -57,6 +57,7 @@ public partial class AppChooser
         }
 
         this.SetValue(HasTargetExitNoticePropertyKey, false);
+        this.SetValue(HasUiaWindowUnavailableNoticePropertyKey, false);
         var processId = window.OwningProcessId;
         if (processId <= 0)
         {
@@ -64,7 +65,7 @@ public partial class AppChooser
             return;
         }
 
-        if (!NativeMethods.IsWindowOwnedByProcess(window.HWnd, processId))
+        if (!IsSelectedWindowAvailable(window))
         {
             this.CheckUnavailableTarget(window, processId, windowUnavailable: true);
             return;
@@ -77,7 +78,7 @@ public partial class AppChooser
 
         var process = NativeMethods.OpenProcess(
             NativeMethods.ProcessAccessFlags.QueryLimitedInformation | NativeMethods.ProcessAccessFlags.Synchronize, false, processId);
-        var windowUnavailable = !NativeMethods.IsWindowOwnedByProcess(window.HWnd, processId);
+        var windowUnavailable = !IsSelectedWindowAvailable(window);
         if (process.IsInvalid || windowUnavailable)
         {
             var processExited = !process.IsInvalid
@@ -152,6 +153,12 @@ public partial class AppChooser
         var wait = NativeMethods.WaitForSingleObject(target.Process, 0);
         if (wait == NativeMethods.WaitResult.WAIT_TIMEOUT)
         {
+            if (target.Window.IsUiaTarget && !IsUiaWindowAvailable(target.Window))
+            {
+                this.StopObservingTarget();
+                return this.InvalidateSelectedTarget(target.Window, processExited: false);
+            }
+
             return null;
         }
 
@@ -178,11 +185,17 @@ public partial class AppChooser
 
         this.WindowInfos.MoveCurrentToPosition(-1);
         this.SetValue(HasTargetExitNoticePropertyKey, processExited);
+        this.SetValue(HasUiaWindowUnavailableNoticePropertyKey, target.IsUiaTarget && !processExited);
         WindowInfo.ClearCachedWindowHandleInfo();
         this.Refresh(selectSingleTarget: false);
         CommandManager.InvalidateRequerySuggested();
-        return processExited ? target : null;
+        return processExited || target.IsUiaTarget ? target : null;
     }
+
+    private static bool IsSelectedWindowAvailable(WindowInfo window)
+        => window.IsUiaTarget
+            ? IsUiaWindowAvailable(window)
+            : NativeMethods.IsWindowOwnedByProcess(window.HWnd, window.OwningProcessId);
 
     private void StopObservingTarget()
     {

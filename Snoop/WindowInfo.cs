@@ -2,10 +2,9 @@ namespace Snoop;
 
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Linq;
+using System.Globalization;
 using System.Threading.Tasks;
 using Snoop.Data;
 using Snoop.Infrastructure;
@@ -16,14 +15,16 @@ public class WindowInfo
 
     private ProcessInfo? owningProcessInfo;
     private readonly long processCreationTime;
+    private readonly string? uiaWindowTitle;
 
     private static readonly int snoopProcessId = Process.GetCurrentProcess().Id;
 
-    private WindowInfo(IntPtr hwnd, int processId, long processCreationTime, Process? owningProcess)
+    private WindowInfo(IntPtr hwnd, int processId, long processCreationTime, Process? owningProcess, string? uiaWindowTitle = null)
     {
         this.HWnd = hwnd;
         this.OwningProcessId = processId;
         this.processCreationTime = processCreationTime;
+        this.uiaWindowTitle = uiaWindowTitle;
         if (owningProcess is not null && owningProcess.Id == processId)
         {
             this.owningProcessInfo = new(owningProcess);
@@ -31,6 +32,15 @@ public class WindowInfo
     }
 
     public static WindowInfo GetWindowInfo(IntPtr hwnd, Process? owningProcess = null)
+        => GetWindowInfo(hwnd, owningProcess, isUiaTarget: false);
+
+    internal static WindowInfo? TryGetUiaWindowInfo(IntPtr hwnd)
+    {
+        var target = GetWindowInfo(hwnd, owningProcess: null, isUiaTarget: true);
+        return target.OwningProcessId != snoopProcessId && target.processCreationTime != 0 ? target : null;
+    }
+
+    private static WindowInfo GetWindowInfo(IntPtr hwnd, Process? owningProcess, bool isUiaTarget)
     {
         if (NativeMethods.GetWindowThreadProcessId(hwnd, out var processId) == 0 || processId <= 0)
         {
@@ -47,6 +57,17 @@ public class WindowInfo
         if (creationTime == 0)
         {
             return new WindowInfo(hwnd, processId, 0, owningProcess);
+        }
+
+        if (isUiaTarget)
+        {
+            var title = NativeMethods.GetText(hwnd);
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                title = NativeMethods.GetClassName(hwnd);
+            }
+
+            return new WindowInfo(hwnd, processId, creationTime, owningProcess, title);
         }
 
         return windowInfoCache.AddOrUpdate(
@@ -68,6 +89,11 @@ public class WindowInfo
     {
         get
         {
+            if (this.IsUiaTarget)
+            {
+                return false;
+            }
+
             if (this.isValidProcess is not null)
             {
                 return this.isValidProcess.Value;
@@ -141,6 +167,13 @@ public class WindowInfo
 
     internal long ProcessCreationTime => this.processCreationTime;
 
+    internal bool IsUiaTarget => this.uiaWindowTitle is not null;
+
+    internal bool MatchesWindowInstance(WindowInfo other)
+        => this.HWnd == other.HWnd
+           && this.OwningProcessId == other.OwningProcessId
+           && this.processCreationTime == other.processCreationTime;
+
     public ProcessInfo? OwningProcessInfo
     {
         get
@@ -171,18 +204,29 @@ public class WindowInfo
         {
             try
             {
-                return $"{this.WindowTitle} - {this.ProcessName ?? string.Empty} [{this.OwningProcessId}]";
+                return $"{this.WindowLabel} - {this.ProcessName ?? string.Empty} [{this.OwningProcessId}]";
             }
             catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
             {
                 // The PID remains useful if the process exits before the failure message is shown.
-                return $"PID {this.OwningProcessId}";
+                return this.IsUiaTarget ? $"{this.WindowLabel} - PID {this.OwningProcessId}" : $"PID {this.OwningProcessId}";
             }
         }
     }
 
+    public string TargetAutomationId => this.IsUiaTarget
+        ? "TargetWindow." + this.HWnd.ToInt64().ToString(CultureInfo.InvariantCulture)
+        : "TargetProcess." + this.OwningProcessId.ToString(CultureInfo.InvariantCulture);
+
+    public string WindowLabel => this.IsUiaTarget ? $"{this.uiaWindowTitle} [0x{this.HWnd.ToInt64():X}]" : this.WindowTitle;
+
     internal AttachResult Attach(Func<ProcessInfo, IntPtr, AttachResult> action)
     {
+        if (this.IsUiaTarget)
+        {
+            return ProcessInfo.TargetUnavailable();
+        }
+
         using var verifiedProcess = NativeMethods.OpenVerifiedWindowProcess(this.HWnd, this.OwningProcessId, this.processCreationTime);
         if (verifiedProcess is null)
         {
@@ -201,7 +245,9 @@ public class WindowInfo
     }
 
     internal Task<AttachResult> AttachAsync(SnoopStartTarget startTarget, Guid launcherReturnToken)
-        => ProcessInfo.AttachAsync(this.OwningProcessId, this.HWnd, this.processCreationTime, startTarget, launcherReturnToken);
+        => this.IsUiaTarget
+            ? Task.FromResult(ProcessInfo.TargetUnavailable())
+            : ProcessInfo.AttachAsync(this.OwningProcessId, this.HWnd, this.processCreationTime, startTarget, launcherReturnToken);
 
     #region UI Binding sources
 
@@ -209,6 +255,11 @@ public class WindowInfo
     {
         get
         {
+            if (this.uiaWindowTitle is not null)
+            {
+                return this.uiaWindowTitle;
+            }
+
             var windowTitle = NativeMethods.GetText(this.HWnd);
 
             if (string.IsNullOrEmpty(windowTitle) || windowTitle == "CiceroUIWndFrame")
