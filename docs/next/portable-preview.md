@@ -22,7 +22,7 @@ Launcher 的构建目标为 .NET Framework 4.6.2，已有 CLR4 桌面验收使�
 
 1. 选择 `develop` 上成功完成 Windows 构建、包内容检查、WPF 附加、UIA 操作和 MCP 验收的运行。若 `develop` 的最新提交缺少 push 运行，可在 GitHub Actions 的 `continuous` 工作流中选中 `develop` 并手动运行同一套检查。核对并记录该运行的提交和链接。
 2. 下载该运行的 `portable-preview` 工件。工作流使用实际通过验收的 ZIP，并核对构建及候选包的 SHA-256。工件包含 `SnoopNext-<版本>-portable.zip` 和同名 `.sha256`。
-3. 使用独立 Windows 用户或干净 VM 复验候选 ZIP。在同一测试用户下启动 Snoop Next 和 WPF 目标，记录启动、CLR4 x86 与 .NET 10 x64 WPF 附加、MCP 启动与批准后的 Probe 结果。
+3. 使用独立 Windows 用户或干净 VM 复验候选 ZIP。在 GitHub Actions 的 `portable-preview-acceptance` 工作流中选中 `develop`，填入 `portable-preview` 工件 ID 和候选 ZIP 的 SHA-256。该运行在新的 Windows VM 上解压原候选 ZIP，并验证 CLR4 x86 与 .NET 10 x64 的 WPF 附加和认证 Probe，以及实际启动器的 UIA 检查和 MCP 审批。记录该运行的链接和结果。
 4. 以 ZIP 中的构建版本为发布版本，在 GitHub 创建指向候选提交的预发布草稿。上传 ZIP 与 SHA-256，填写签名状态、运行时、支持范围、使用步骤和验收记录。发布前再次核对标签、提交、版本及资产摘要。
 
 预览版分发使用便携 ZIP。MSI 的安装身份、升级、卸载与签名验收属于安装版的发布准备。

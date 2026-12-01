@@ -1,0 +1,186 @@
+name: portable-preview-acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_id:
+        description: ID of the portable-preview artifact from continuous
+        required: true
+        type: string
+      zip_sha256:
+        description: SHA-256 of the candidate ZIP
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify-candidate:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Identify the candidate and fixture source
+        id: source
+        shell: pwsh
+        env:
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+          ZIP_SHA256: ${{ inputs.zip_sha256 }}
+          WORKFLOW_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ($env:GITHUB_REF -cne 'refs/heads/develop') {
+            throw 'Select develop when running portable preview acceptance.'
+          }
+          if ($env:ARTIFACT_ID -cnotmatch '\A[1-9][0-9]{0,18}\z' -or
+              $env:ZIP_SHA256 -notmatch '\A[0-9a-f]{64}\z') {
+            throw 'Enter a portable-preview artifact ID and a 64-digit ZIP SHA-256.'
+          }
+
+          $headers = @{ Authorization = "Bearer $env:WORKFLOW_TOKEN"; Accept = 'application/vnd.github+json' }
+          $actionsApi = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions"
+          $artifact = Invoke-RestMethod -Uri "$actionsApi/artifacts/$env:ARTIFACT_ID" -Headers $headers
+          $source = $artifact.workflow_run
+          if ($artifact.id -ne $env:ARTIFACT_ID -or $artifact.name -cne 'portable-preview' -or $artifact.expired -or
+              $source.repository_id -ne $env:GITHUB_REPOSITORY_ID -or
+              $source.head_repository_id -ne $env:GITHUB_REPOSITORY_ID -or
+              $source.head_branch -cne 'develop' -or $source.head_sha -cnotmatch '\A[0-9a-f]{40}\z' -or
+              [string]$source.id -cnotmatch '\A[1-9][0-9]{0,18}\z') {
+            throw 'The artifact must be an unexpired portable preview from this repository on develop.'
+          }
+
+          $run = Invoke-RestMethod -Uri "$actionsApi/runs/$($source.id)" -Headers $headers
+          if ($run.path -cne '.github/workflows/continuous.yml' -or $run.event -notin @('push', 'workflow_dispatch') -or
+              $run.head_branch -cne 'develop' -or $run.head_sha -cne $source.head_sha -or
+              $run.status -cne 'completed' -or $run.conclusion -cne 'success') {
+            throw 'The portable preview source run must have passed continuous on develop.'
+          }
+
+          "artifact-id=$($artifact.id)" >> $env:GITHUB_OUTPUT
+          "run-id=$($source.id)" >> $env:GITHUB_OUTPUT
+          "sha=$($source.head_sha)" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ steps.source.outputs.run-id }}
+          artifact-ids: ${{ steps.source.outputs.artifact-id }}
+          path: ${{ runner.temp }}/snoop-preview-assets
+
+      - name: Verify and extract the original ZIP
+        shell: pwsh
+        env:
+          ZIP_SHA256: ${{ inputs.zip_sha256 }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          SOURCE_RUN: ${{ steps.source.outputs.run-id }}
+          ARTIFACT_ID: ${{ steps.source.outputs.artifact-id }}
+        run: |
+          $assetDirectory = Join-Path $env:RUNNER_TEMP 'snoop-preview-assets'
+          $files = @(Get-ChildItem -LiteralPath $assetDirectory -Force)
+          $zips = @($files | Where-Object { !$_.PSIsContainer -and $_.Name -cmatch '^SnoopNext-[0-9][a-zA-Z0-9.-]*-portable\.zip$' })
+          if ($files.Count -ne 2 -or $zips.Count -ne 1) {
+            throw 'Expected one portable ZIP and its SHA-256 file.'
+          }
+
+          $zip = $zips[0]
+          $sidecar = Get-Item -LiteralPath "$($zip.FullName).sha256"
+          if ($sidecar.PSIsContainer -or $sidecar.Length -ne 64 -or
+              (Get-Content -LiteralPath $sidecar.FullName -Raw) -ine $env:ZIP_SHA256 -or
+              (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash -ine $env:ZIP_SHA256) {
+            throw 'The ZIP and SHA-256 file must both match the specified SHA-256.'
+          }
+
+          $portable = Join-Path $env:RUNNER_TEMP 'snoop-preview'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $portable
+          $launcher = Get-Item -LiteralPath (Join-Path $portable 'Snoop.exe')
+          $version = $zip.Name -creplace '^SnoopNext-|-portable\.zip$', ''
+          $productVersion = [string]$launcher.VersionInfo.ProductVersion
+          $expectedVersion = "$version+Branch.develop.Sha.$env:SOURCE_SHA"
+          if ($productVersion -cne $expectedVersion -and !$productVersion.StartsWith("$expectedVersion.", [StringComparison]::Ordinal)) {
+            throw 'The launcher build version and source commit must match the candidate metadata.'
+          }
+          $signature = (Get-AuthenticodeSignature -LiteralPath $launcher.FullName).Status
+          @(
+            '## Verified candidate',
+            '',
+            "- ZIP: $($zip.Name)",
+            "- SHA-256: $env:ZIP_SHA256",
+            "- Source commit: $env:SOURCE_SHA",
+            "- Build run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:SOURCE_RUN",
+            "- Artifact ID: $env:ARTIFACT_ID",
+            "- Launcher Authenticode: $signature"
+          ) >> $env:GITHUB_STEP_SUMMARY
+          Write-Host "Verified $($zip.Name) and extracted launcher $productVersion ($signature)."
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.source.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up .NET SDKs
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '6.0.400'
+          global-json-file: global.json
+
+      - name: Build test fixtures and harness
+        shell: pwsh
+        run: |
+          dotnet build Snoop.Host.SettingsSmoke/Snoop.Host.SettingsSmoke.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged smoke compilation failed.' }
+
+          $nativeBuild = Join-Path $env:RUNNER_TEMP 'snoop-preview-native-fixture'
+          cmake -S Snoop.Host.SettingsSmoke.NativeFixture -B $nativeBuild -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'Native UIA fixture configuration failed.' }
+          cmake --build $nativeBuild --config Release
+          if ($LASTEXITCODE -ne 0) { throw 'Native UIA fixture compilation failed.' }
+
+          $portable = Join-Path $env:RUNNER_TEMP 'snoop-preview'
+          $smokeSource = Join-Path $PWD.Path 'bin/Release/net462'
+          $smoke = 'Snoop.Host.SettingsSmoke.exe'
+          Copy-Item -LiteralPath @((Join-Path $smokeSource $smoke), (Join-Path $smokeSource "$smoke.config")) -Destination $portable
+          Copy-Item -LiteralPath (Join-Path $smokeSource 'fixtures') -Destination $portable -Recurse
+
+      - name: Run packaged launcher and MCP acceptance on the separate VM
+        shell: pwsh
+        run: |
+          $portable = Join-Path $env:RUNNER_TEMP 'snoop-preview'
+          $nativeFixture = Join-Path $env:RUNNER_TEMP 'snoop-preview-native-fixture/Release/SnoopNativeFixture.exe'
+          $scenarios = @(
+            foreach ($framework in @('net462', 'net10.0-windows')) {
+              @{ Name = "launcher-$framework"; Arguments = @('--launcher-packaged-smoke', $framework); Seconds = 90; Window = @{ NoNewWindow = $true } }
+              @{ Name = "probe-$framework"; Arguments = @('--mcp-probe-attach-smoke', $framework); Seconds = 90; Window = @{ NoNewWindow = $true } }
+            }
+            @{ Name = 'launcher-uia'; Arguments = @('--launcher-uia-packaged-smoke', ('"{0}"' -f $nativeFixture)); Seconds = 150; Window = @{ WindowStyle = 'Hidden' } }
+            @{ Name = 'mcp-uia'; Arguments = @('--mcp-uia-dashboard-smoke', ('"{0}"' -f $nativeFixture)); Seconds = 150; Window = @{ WindowStyle = 'Hidden' } }
+          )
+
+          @('', '## Packaged desktop checks') >> $env:GITHUB_STEP_SUMMARY
+          foreach ($scenario in $scenarios) {
+            $stdout = Join-Path $env:RUNNER_TEMP "$($scenario.Name).stdout.log"
+            $stderr = Join-Path $env:RUNNER_TEMP "$($scenario.Name).stderr.log"
+            $window = $scenario.Window
+            $processOptions = @{
+              FilePath = Join-Path $portable 'Snoop.Host.SettingsSmoke.exe'
+              WorkingDirectory = $PWD.Path
+              ArgumentList = $scenario.Arguments
+              PassThru = $true
+              RedirectStandardOutput = $stdout
+              RedirectStandardError = $stderr
+            }
+            Write-Host "Running $($scenario.Name)."
+            $process = Start-Process @processOptions @window
+            try {
+              $finished = $process.WaitForExit($scenario.Seconds * 1000)
+              if (!$finished -and !$process.HasExited) {
+                $process.Kill($true)
+                [void]$process.WaitForExit(5000)
+              }
+              Get-Content -LiteralPath $stdout
+              Get-Content -LiteralPath $stderr | ForEach-Object { [Console]::Error.WriteLine($_) }
+              if (!$finished) { throw "Packaged smoke $($scenario.Name) timed out." }
+              if ($process.ExitCode -ne 0) { throw "Packaged smoke $($scenario.Name) exited with code $($process.ExitCode)." }
+              "- $($scenario.Name) passed" >> $env:GITHUB_STEP_SUMMARY
+            } finally { $process.Dispose() }
+          }
