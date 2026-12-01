@@ -1,0 +1,374 @@
+#Requires -Version 7.2
+
+[CmdletBinding(DefaultParameterSetName = 'Default')]
+param(
+    [Parameter(Mandatory)][string]$HostPath,
+    [Parameter(Mandatory)][string]$FixturePath,
+    [Parameter(Mandatory)][string]$WorkerPath,
+    [Parameter(ParameterSetName = 'InvalidReceipt')][switch]$ExpectInvalidActionReceipt,
+    [Parameter(ParameterSetName = 'CrashCleanup')][switch]$TestHostCrashCleanup
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if (-not $IsWindows -or -not [Environment]::UserInteractive) {
+    throw 'Run this smoke test in an interactive Windows desktop session.'
+}
+
+function Assert-Condition([bool]$Condition, [string]$Message) {
+    if (-not $Condition) { throw $Message }
+}
+
+function Read-ControlLine {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.ElapsedMilliseconds -lt 10000) {
+        $pending = $hostProcess.StandardOutput.ReadLineAsync()
+        if (-not $pending.Wait([Math]::Max(1, 10000 - [int]$timer.ElapsedMilliseconds))) { break }
+        if ($null -eq $pending.Result) { break }
+        if (-not $pending.Result.StartsWith("AUDIT2`t", [StringComparison]::Ordinal)) { return $pending.Result }
+    }
+    throw 'MCP Host did not send the expected control frame.'
+}
+
+function Send-ControlLine([string]$Line) {
+    $hostProcess.StandardInput.WriteLine($Line)
+    $hostProcess.StandardInput.Flush()
+}
+
+function Assert-ControlReply([string]$Command, [string]$Expected) {
+    Send-ControlLine $Command
+    Assert-Condition ((Read-ControlLine) -ceq $Expected) "Expected MCP control response '$Expected'."
+}
+
+function New-PairedClient {
+    $id = [Guid]::NewGuid().ToString('N')
+    $token = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+    Assert-ControlReply "ADD1`t$id`t$token" "CLIENT1`t$id`tAdded"
+    return @{ id = $id; token = $token }
+}
+
+function Invoke-UiTool {
+    param(
+        [string]$Name,
+        [hashtable]$Arguments = @{},
+        $Client = $primary,
+        [string]$ExpectedError,
+        [scriptblock]$OnPrompt
+    )
+
+    # Keep one request in flight and stay below the Host's loopback rate limit.
+    Start-Sleep -Milliseconds 80
+    $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post, "http://127.0.0.1:$port/mcp")
+    try {
+        $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Client.token)
+        $request.Headers.Accept.ParseAdd('application/json, text/event-stream')
+        $request.Headers.Add('MCP-Protocol-Version', '2026-07-28')
+        $request.Headers.Add('Mcp-Method', 'tools/call')
+        $request.Headers.Add('Mcp-Name', $Name)
+        $payload = @{
+            jsonrpc = '2.0'
+            id = 1
+            method = 'tools/call'
+            params = @{
+                name = $Name
+                arguments = $Arguments
+                _meta = @{
+                    'io.modelcontextprotocol/protocolVersion' = '2026-07-28'
+                    'io.modelcontextprotocol/clientInfo' = @{ name = 'Snoop.Uia.Smoke'; version = '1.0' }
+                    'io.modelcontextprotocol/clientCapabilities' = @{}
+                }
+            }
+        } | ConvertTo-Json -Compress -Depth 8
+        $request.Content = [Net.Http.StringContent]::new($payload, [Text.Encoding]::UTF8, 'application/json')
+        $pending = $http.SendAsync($request)
+        if ($OnPrompt) { & $OnPrompt }
+        $response = $pending.GetAwaiter().GetResult()
+        try {
+            Assert-Condition ([int]$response.StatusCode -eq 200) "$Name returned HTTP $([int]$response.StatusCode)."
+            $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            if ($response.Content.Headers.ContentType.MediaType -eq 'text/event-stream') {
+                $body = ($body -split '\r?\n' | Where-Object { $_.StartsWith('data:') } |
+                    ForEach-Object { $_.Substring(5).TrimStart() } |
+                    Where-Object { ($_ | ConvertFrom-Json -AsHashtable)['id'] -eq 1 } | Select-Object -First 1)
+            }
+            $reply = ConvertFrom-Json -AsHashtable $body
+            Assert-Condition ($reply['jsonrpc'] -ceq '2.0' -and $reply['id'] -eq 1 -and !$reply['error']) "$Name failed at JSON-RPC level."
+            $result = $reply['result']['structuredContent']
+            Assert-Condition ($null -ne $result -and $result['schemaVersion'] -ceq '1.0') "$Name omitted the MCP envelope."
+            if ($ExpectedError) {
+                $actual = if ($result['ok']) { 'success' } else { $result['error']['code'] }
+                Assert-Condition (!$result['ok'] -and $actual -ceq $ExpectedError) "$Name returned $actual. Expected $ExpectedError."
+                return
+            }
+            if (!$result['ok']) { throw "$Name returned $($result['error']['code']): $($result['error']['message'])" }
+            return $result['data']
+        } finally {
+            $response.Dispose()
+        }
+    } finally {
+        $request.Dispose()
+    }
+}
+
+function Wait-FixtureFile([string]$Name, [scriptblock]$Accept) {
+    $path = Join-Path $stateDirectory $Name
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+            $file = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+            try {
+                $reader = [IO.StreamReader]::new($file)
+                try { $state = ConvertFrom-Json -AsHashtable $reader.ReadToEnd() } finally { $reader.Dispose() }
+            } finally { $file.Dispose() }
+            if (& $Accept $state) { return $state }
+        }
+        Start-Sleep -Milliseconds 50
+    } while ($timer.Elapsed.TotalSeconds -lt 10)
+    throw "The fixture did not publish the expected $Name state."
+}
+
+function Request-UiAttach([string]$Decision, [string]$ExpectedError) {
+    Invoke-UiTool request_uia_attach $target -ExpectedError $ExpectedError -OnPrompt {
+        $fields = (Read-ControlLine) -csplit '\t'
+        Assert-Condition ($fields.Count -eq 6 -and $fields[0] -ceq 'UIA_ATTACH_PROMPT1' -and $fields[1] -cmatch '^[0-9a-f]{32}$' -and
+            $fields[2] -ceq $primary.id -and $fields[3] -ceq [string]$target.processId -and
+            $fields[4] -ceq $target.processCreationTime -and $fields[5] -ceq $target.windowHandle) `
+            'Attach approval was not scoped to the exact client and fixture window.'
+        Send-ControlLine "ATTACH_RESULT1`t$($fields[1])`t$Decision"
+    }
+}
+
+function New-ActionArguments($Node, [string]$Action, [string]$Value) {
+    $arguments = @{
+        attachmentId = $attachmentId
+        elementHandle = $Node.elementHandle
+        action = $Action
+        requestId = [Guid]::NewGuid().ToString('N')
+    }
+    if ($Action -ceq 'set_value') { $arguments.value = $Value }
+    return $arguments
+}
+
+function Send-UiAction([hashtable]$Arguments, [string]$Decision, [string]$ExpectedError, [scriptblock]$BeforeDecision) {
+    Invoke-UiTool invoke_uia_element $Arguments -ExpectedError $ExpectedError -OnPrompt {
+        $fields = (Read-ControlLine) -csplit '\t'
+        Assert-Condition ($fields.Count -eq 10 -and $fields[0] -ceq 'UIA_ACTION_PROMPT1' -and $fields[1] -cmatch '^[0-9a-f]{32}$' -and
+            $fields[2] -ceq $primary.id -and $fields[3] -ceq ([Guid]$attachmentId).ToString('N') -and
+            $fields[4] -ceq [string]$target.processId -and $fields[5] -ceq $target.processCreationTime -and
+            $fields[6] -ceq $target.windowHandle -and $fields[7] -ceq $Arguments.elementHandle -and
+            $fields[8] -ceq $Arguments.action) 'Write approval omitted the exact action, client, target window, or element.'
+        $preview = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($fields[9])) | ConvertFrom-Json -AsHashtable
+        if ($Arguments.action -ceq 'set_value') {
+            Assert-Condition ($preview['proposedValue'] -ceq $Arguments.value) 'Value approval did not preview the exact requested text.'
+        }
+        if ($BeforeDecision) { & $BeforeDecision }
+        Send-ControlLine "WRITE_RESULT1`t$($fields[1])`t$Decision"
+    }
+}
+
+function Assert-PrototypeShutdown {
+    $hostProcess.StandardInput.Close()
+    $output = $hostProcess.StandardOutput.ReadToEndAsync()
+    Assert-Condition ($hostProcess.WaitForExit(10000) -and $hostProcess.ExitCode -eq 0 -and $output.Wait(2000)) 'MCP Host did not exit cleanly.'
+    Assert-Condition ($fixtureProcess.WaitForExit(5000)) 'The owned fixture survived MCP Host shutdown.'
+    Write-Host 'PASS prototype Host and fixture shutdown'
+}
+
+function Test-OwnedChild([Diagnostics.Process]$Process, [string]$Executable) {
+    try {
+        [void]$Process.SafeHandle
+        if ($Process.HasExited -or $Process.Path -ne $Executable) { return $false }
+        $parent = $Process.Parent
+        try {
+            return $null -ne $parent -and $parent.Id -eq $hostProcess.Id
+        } finally {
+            if ($null -ne $parent) { $parent.Dispose() }
+        }
+    } catch [InvalidOperationException], [ComponentModel.Win32Exception] {
+        return $false
+    }
+}
+
+function Get-SessionWorker {
+    $workerName = [IO.Path]::GetFileNameWithoutExtension($workerExecutable)
+    $workers = @(foreach ($candidate in Get-Process -Name $workerName -ErrorAction SilentlyContinue) {
+        if (Test-OwnedChild $candidate $workerExecutable) { $candidate } else { $candidate.Dispose() }
+    })
+    if ($workers.Count -ne 1) {
+        foreach ($candidate in $workers) { $candidate.Dispose() }
+        throw 'Expected exactly one UIA Worker from the attached Host.'
+    }
+    return $workers[0]
+}
+
+$stateDirectory = Join-Path ([IO.Path]::GetTempPath()) ('snoop-uia-' + [Guid]::NewGuid().ToString('N'))
+$fixtureExecutable = (Resolve-Path -LiteralPath $FixturePath).ProviderPath
+$workerExecutable = (Resolve-Path -LiteralPath $WorkerPath).ProviderPath
+$hostProcess = [Diagnostics.Process]::new()
+$fixtureProcess = $null
+$workerProcess = $null
+$hostStarted = $false
+$http = [Net.Http.HttpClient]::new()
+$http.Timeout = [TimeSpan]::FromSeconds(18)
+try {
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    try {
+        $listener.Start()
+        $port = $listener.LocalEndpoint.Port
+    } finally { $listener.Stop() }
+
+    [void][IO.Directory]::CreateDirectory($stateDirectory)
+    $hostProcess.StartInfo.FileName = (Resolve-Path -LiteralPath $HostPath).ProviderPath
+    foreach ($argument in @([string]$port, '--uia-fixture', $fixtureExecutable, $workerExecutable, $stateDirectory)) {
+        $hostProcess.StartInfo.ArgumentList.Add($argument)
+    }
+    $hostProcess.StartInfo.UseShellExecute = $false
+    $hostProcess.StartInfo.CreateNoWindow = $true
+    $hostProcess.StartInfo.RedirectStandardInput = $true
+    $hostProcess.StartInfo.RedirectStandardOutput = $true
+    $hostStarted = $hostProcess.Start()
+    Assert-Condition $hostStarted 'MCP Host could not be started.'
+    Send-ControlLine 'CONTROL1'
+    Assert-Condition ((Read-ControlLine) -ceq 'READY') 'MCP Host did not start with the UIA fixture enabled.'
+    $primary = New-PairedClient
+    $secondary = New-PairedClient
+
+    $ready = Wait-FixtureFile 'ready.json' { param($state) $state.processId -gt 0 -and $state.windowHandle -gt 0 }
+    $fixtureCandidate = [Diagnostics.Process]::GetProcessById($ready.processId)
+    if (!(Test-OwnedChild $fixtureCandidate $fixtureExecutable)) {
+        $fixtureCandidate.Dispose()
+        throw 'Fixture startup did not identify a live child of the Host.'
+    }
+    $fixtureProcess = $fixtureCandidate
+    $windows = Invoke-UiTool list_uia_windows
+    Assert-Condition ($windows.backend -ceq 'uia' -and @($windows.windows).Count -eq 1) 'Discovery must list exactly one fixture window.'
+    $window = $windows.windows[0]
+    Assert-Condition ($window.processId -eq $ready.processId -and $window.windowHandle -ceq [string]$ready.windowHandle -and
+        $window.title -ceq $ready.title -and $window.className -clike 'WindowsForms10.*') 'Discovery did not return the owned WinForms window.'
+    $target = @{ processId = $window.processId; processCreationTime = $window.processCreationTime; windowHandle = $window.windowHandle }
+    $forged = $target.Clone()
+    $forged.windowHandle = '1'
+    Invoke-UiTool request_uia_attach $forged -ExpectedError 'WINDOW_NOT_FOUND'
+    Request-UiAttach 'Denied' 'PERMISSION_DENIED'
+    $session = Request-UiAttach 'Approved'
+    $attachmentId = $session.attachmentId
+    Assert-Condition ($session.backend -ceq 'uia' -and $session.root -and $attachmentId) 'Approved attach did not return a live UIA root.'
+
+    if ($TestHostCrashCleanup) {
+        $workerProcess = Get-SessionWorker
+        Assert-Condition (!$fixtureProcess.HasExited) 'The fixture exited before the Host crash test.'
+
+        # Terminate only the Host so that the test observes system cleanup of both live children.
+        $hostProcess.Kill()
+        Assert-Condition ($hostProcess.WaitForExit(5000)) 'The Host did not exit after being terminated.'
+        $cleanup = [Diagnostics.Stopwatch]::StartNew()
+        $workerExited = $workerProcess.WaitForExit(5000)
+        $fixtureExited = $fixtureProcess.WaitForExit([Math]::Max(0, 5000 - [int]$cleanup.ElapsedMilliseconds))
+        Assert-Condition ($workerExited -and $fixtureExited) "Host crash cleanup did not finish. Worker exited: $workerExited. Fixture exited: $fixtureExited."
+        Write-Host 'PASS Host crash exited the owned WinForms fixture and attached UIA Worker'
+        return
+    }
+
+    $tree = @{ attachmentId = $attachmentId; depth = 2; pageSize = 4 }
+    Invoke-UiTool get_automation_tree $tree -Client $secondary -ExpectedError 'TARGET_NOT_ATTACHED'
+    Invoke-UiTool get_visual_tree $tree -ExpectedError 'TARGET_NOT_ATTACHED'
+    $names = @{}
+    $handles = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $pages = 0
+    do {
+        $page = Invoke-UiTool get_automation_tree $tree
+        $pages++
+        Assert-Condition ($pages -le 20 -and @($page.nodes).Count -le $tree.pageSize) 'Tree pagination exceeded its bounds.'
+        foreach ($node in $page.nodes) {
+            Assert-Condition ($handles.Add($node.elementHandle)) 'The tree returned a duplicate element handle.'
+            if ($node.name) { $names[$node.name] = $node }
+        }
+        $tree.cursor = $page.nextCursor
+    } while ($tree.cursor)
+    Assert-Condition ($pages -gt 1 -and @($names.Keys -like 'Page item *').Count -eq 12 -and $handles.Contains($session.root)) `
+        'Paginated traversal did not return the fixture root and all of its page items.'
+    $invoke = $names['Snoop UIA Invoke']
+    $value = $names['Snoop UIA Value']
+    $toggle = $names['Snoop UIA Toggle']
+    $remove = $names['Snoop UIA Remove']
+    $stale = $names['Snoop UIA Stale']
+    Assert-Condition ($null -ne $invoke -and $null -ne $value -and $null -ne $toggle -and $null -ne $remove -and $null -ne $stale) `
+        'The automation tree omitted one or more fixture controls.'
+    Assert-Condition ($invoke.patterns -ccontains 'Invoke' -and $value.patterns -ccontains 'Value' -and
+        $toggle.patterns -ccontains 'Toggle') 'UIA did not report Invoke, Value and Toggle on their respective fixture controls.'
+    $valueIdentity = @{ attachmentId = $attachmentId; elementHandle = $value.elementHandle }
+    $valueInfo = Invoke-UiTool inspect_uia_element $valueIdentity
+    Assert-Condition ($valueInfo.name -ceq $value.name -and $valueInfo.isEnabled -and $valueInfo.value -ceq 'initial' -and
+        $valueInfo.isReadOnly -eq $false) 'Element inspection failed to return the editable fixture value and properties.'
+    Write-Host 'PASS owned WinForms discovery, consent, scoped attachment, tree pagination, properties and patterns'
+
+    $invokeArguments = New-ActionArguments $invoke 'invoke'
+    Invoke-UiTool invoke_uia_element $invokeArguments -ExpectedError 'PERMISSION_DENIED'
+    $mode = [Guid]::NewGuid().ToString('N')
+    Assert-ControlReply "WRITE_MODE1`t$mode`t1" "CLIENT1`t$mode`tWriteRequestsAllowed"
+    Invoke-UiTool invoke_uia_element $invokeArguments -Client $secondary -ExpectedError 'TARGET_NOT_ATTACHED'
+    Send-UiAction (New-ActionArguments $invoke 'invoke') 'Denied' 'PERMISSION_DENIED'
+    Send-UiAction (New-ActionArguments $invoke 'invoke') 'ApprovedSession' 'PERMISSION_DENIED'
+    $approvedInvoke = New-ActionArguments $invoke 'invoke'
+    $expectedInvokeError = if ($ExpectInvalidActionReceipt) { 'ACTION_OUTCOME_UNKNOWN' }
+    $action = Send-UiAction $approvedInvoke 'ApprovedOnce' -ExpectedError $expectedInvokeError -BeforeDecision {
+        [void](Wait-FixtureFile 'state.json' { param($state) $state.invokeCount -eq 0 })
+    }
+    [void](Wait-FixtureFile 'state.json' { param($state) $state.invokeCount -eq 1 })
+    $conflict = $approvedInvoke.Clone()
+    $conflict.elementHandle = $remove.elementHandle
+    if ($ExpectInvalidActionReceipt) {
+        Invoke-UiTool invoke_uia_element $approvedInvoke -ExpectedError 'ACTION_OUTCOME_UNKNOWN'
+        Invoke-UiTool invoke_uia_element $conflict -ExpectedError 'INVALID_VALUE'
+        Invoke-UiTool inspect_uia_element $valueIdentity -ExpectedError 'TARGET_NOT_ATTACHED'
+        $state = Wait-FixtureFile 'state.json' { param($current) $current.invokeCount -eq 1 -and !$current.staleRemoved }
+        Assert-Condition ($state.value -ceq 'initial') 'The unknown-outcome replay changed fixture state.'
+        Write-Host 'PASS invalid Worker receipt preserves unknown outcome, retires the Worker and prevents duplicate dispatch'
+        Assert-PrototypeShutdown
+        return
+    }
+
+    Assert-Condition ($action.dispatched -and $action.action -ceq 'invoke') 'Approved Invoke was not dispatched.'
+    $replay = Invoke-UiTool invoke_uia_element $approvedInvoke
+    Assert-Condition ($replay.dispatched -and $replay.action -ceq 'invoke') 'Exact replay did not return the original action result.'
+    Invoke-UiTool invoke_uia_element $conflict -ExpectedError 'INVALID_VALUE'
+
+    $valueArguments = New-ActionArguments $value 'set_value' 'snoop-uia-updated'
+    [void](Send-UiAction $valueArguments 'ApprovedOnce')
+    [void](Wait-FixtureFile 'state.json' { param($state) $state.value -ceq $valueArguments.value })
+    $valueInfo = Invoke-UiTool inspect_uia_element $valueIdentity
+    Assert-Condition ($valueInfo.value -ceq $valueArguments.value) 'UIA did not read back the approved value.'
+
+    [void](Send-UiAction (New-ActionArguments $toggle 'toggle') 'ApprovedOnce')
+    [void](Wait-FixtureFile 'state.json' { param($state) $state.toggleState -eq $true })
+    $toggleInfo = Invoke-UiTool inspect_uia_element @{ attachmentId = $attachmentId; elementHandle = $toggle.elementHandle }
+    Assert-Condition ($toggleInfo.toggleState -ceq 'On') 'UIA did not read back the approved toggle state.'
+    Invoke-UiTool invoke_uia_element (New-ActionArguments $invoke 'toggle') -ExpectedError 'NOT_SUPPORTED'
+    [void](Send-UiAction (New-ActionArguments $remove 'invoke') 'ApprovedOnce')
+    $finalState = Wait-FixtureFile 'state.json' { param($state) $state.staleRemoved -eq $true }
+    Assert-Condition ($finalState.invokeCount -eq 1) 'An Invoke replay dispatched the action again.'
+    Invoke-UiTool inspect_uia_element @{ attachmentId = $attachmentId; elementHandle = $stale.elementHandle } -ExpectedError 'STALE_HANDLE'
+    Write-Host 'PASS explicit single-action approval, Invoke, SetValue, Toggle, exact replay, unsupported patterns and stale elements'
+
+    Assert-PrototypeShutdown
+} finally {
+    $http.Dispose()
+    if ($hostStarted -and !$hostProcess.HasExited) {
+        $hostProcess.Kill($true)
+        [void]$hostProcess.WaitForExit(5000)
+    }
+    $hostProcess.Dispose()
+    foreach ($ownedProcess in @($workerProcess, $fixtureProcess)) {
+        if ($null -ne $ownedProcess) {
+            if (!$ownedProcess.HasExited) {
+                $ownedProcess.Kill()
+                [void]$ownedProcess.WaitForExit(5000)
+            }
+            $ownedProcess.Dispose()
+        }
+    }
+    if (Test-Path -LiteralPath $stateDirectory -PathType Container) {
+        Remove-Item -LiteralPath $stateDirectory -Recurse -Force
+    }
+}

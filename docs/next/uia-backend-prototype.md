@@ -1,0 +1,68 @@
+# 独立 UI Automation 后端原型
+
+原型通过 MCP Host 访问仓库自带的 WinForms 测试程序。Host 启动测试程序和独立 UIA Worker，将发现范围绑定到该测试进程的 PID 和创建时间。Worker 在当前交互桌面枚举可见窗口，在无窗口的 COM MTA 线程调用 Windows UI Automation。测试程序保留自己的 WinForms 消息循环。
+
+默认启动方式保留原有 MCP 工具。验证脚本通过启动参数 `--uia-fixture` 显式启用原型。回环认证和本地控制通道沿用 Host 的机制，附加审批包含精确的 HWND、PID 和进程创建时间。本轮验收范围为仓库自带的测试程序。
+
+## Windows 实机验证
+
+在已登录的 Windows 桌面打开 PowerShell 7.2 或更新版本。使用仓库 `global.json` 指定的 .NET 10 SDK，安装对应架构的 .NET Desktop Runtime 和 ASP.NET Core Runtime。以下命令在仓库根目录执行。
+
+```powershell
+$out = Join-Path $PWD 'output/uia-prototype'
+dotnet publish Snoop.McpHost/Snoop.McpHost.csproj -c Release -o "$out/host"
+if ($LASTEXITCODE) { throw 'MCP Host publish failed.' }
+dotnet publish Snoop.Uia.Worker/Snoop.Uia.Worker.csproj -c Release -o "$out/worker"
+if ($LASTEXITCODE) { throw 'UIA Worker publish failed.' }
+dotnet publish Snoop.Uia.Fixture/Snoop.Uia.Fixture.csproj -c Release -o "$out/fixture"
+if ($LASTEXITCODE) { throw 'UIA fixture publish failed.' }
+
+./scripts/Test-UiaPrototype.ps1 `
+  -HostPath "$out/host/Snoop.McpHost.exe" `
+  -WorkerPath "$out/worker/Snoop.Uia.Worker.exe" `
+  -FixturePath "$out/fixture/Snoop.Uia.Fixture.exe"
+
+dotnet publish Snoop.Host.SettingsSmoke.Fixture/Snoop.Host.SettingsSmoke.Fixture.csproj `
+  -c Release -f net10.0-windows -o "$out/wpf-fixture"
+if ($LASTEXITCODE) { throw 'WPF fixture publish failed.' }
+./scripts/Test-McpHost.ps1 `
+  -HostPath "$out/host/Snoop.McpHost.exe" `
+  -WpfFixturePath "$out/wpf-fixture/Snoop.Host.SettingsSmoke.Fixture.exe"
+```
+
+原型脚本充当本地审批控制器，以自动化断言验证准入、拒绝和本次允许。写入是否发生由 WinForms 测试程序记录的独立状态验证。验证项包括进程范围、伪造窗口、跨客户端隔离、树分页、控件属性和 Pattern、只读模式、审批前状态、Invoke、Value、Toggle、动作回放、元素失效和关闭服务。原有 Host 脚本使用默认启动方式验证 MCP 回归。
+
+将 `-WorkerPath` 指向执行操作后返回空成功回包的旧版 Worker，或同时返回错误和回执的测试 Worker，并加上 `-ExpectInvalidActionReceipt`。脚本确认测试程序只执行一次 Invoke、Worker 已关闭，且相同请求 ID 的回放仍返回 `ACTION_OUTCOME_UNKNOWN`。
+
+在 UIA 验收命令中加入 `-TestHostCrashCleanup`，脚本会在批准附加后只强制结束 Host，并检查测试程序和会话 Worker 是否在 5 秒内退出。将 `-WorkerPath` 指向发出附加成功回包后停止读取管道的测试构建，可覆盖 Worker 无法处理管道关闭的情形。
+
+## MCP 调用
+
+| 工具 | 请求 | 结果 |
+| --- | --- | --- |
+| `list_uia_windows` | 无参数 | 原型允许访问的测试窗口及其进程实例 |
+| `request_uia_attach` | `processId`、`processCreationTime`、`windowHandle` | 本地批准后生成会话 ID、根句柄和能力列表 |
+| `get_automation_tree` | `attachmentId`、`depth`、`pageSize`，可选 `root`、`cursor` | Control View 子树分页，深度 0–6，每页 1–50 项 |
+| `inspect_uia_element` | `attachmentId`、`elementHandle` | 控件标识、名称、类型、框架、当前状态和支持的 Pattern |
+| `invoke_uia_element` | `attachmentId`、`elementHandle`、`action`、`requestId`，`set_value` 须提供 `value` | 审批后派发 `invoke`、`set_value` 或 `toggle` |
+
+`processCreationTime` 和 `windowHandle` 使用发现响应中的十进制字符串。续页沿用初始查询的根、深度和页大小，成功后消耗游标。会话归已配对的客户端所有。附加被替换、客户端被撤销或目标退出后，原会话句柄失效。
+
+## 本地审批控制通道
+
+原型使用本地控制进程和 Host 的重定向标准输入、标准输出交换审批，不在启动器面板展示原型审批。控制进程先通过标准输入发送 `CONTROL1`。Host 在标准输出发出提示，控制进程核对完整请求后从同一标准输入返回决定。字段以 Tab 分隔，每帧占一行，`request`、`client`、`attachment` 使用 `N` 格式 GUID。
+
+| 场景 | Host → 本地控制进程 | 本地控制进程 → Host |
+| --- | --- | --- |
+| 附加 | `UIA_ATTACH_PROMPT1`, `request`, `client`, `pid`, `creation`, `hwnd` | `ATTACH_RESULT1`, `request`, `Approved` 或 `Denied` |
+| 动作 | `UIA_ACTION_PROMPT1`, `request`, `client`, `attachment`, `pid`, `creation`, `hwnd`, `elementHandle`, `action`, `preview` | `WRITE_RESULT1`, `request`, `ApprovedOnce` 或 `Denied` |
+
+`preview` 是 Base64 编码的 UTF-8 JSON，包含元素名称、AutomationId、ControlType、当前状态和拟写入的值。回环 MCP 客户端只提交工具请求；它需要本地控制进程返回决策才能完成附加或动作。
+
+## 写入与故障边界
+
+- Host 默认只读。开启写请求后，新动作各需一次本地审批。会话授权仅适用于已有 WPF 功能。审批与回放绑定已配对客户端、附加会话、元素、动作和参数。相同请求 ID 携带不同参数会被拒绝。
+- Worker 在审批前检查 Pattern 和控件状态，并在执行前重新确认元素身份和状态。密码控件不提供 Value 或写入，Value 写入要求控件可编辑。
+- 每次 Worker 请求有 5 秒等待上限。发现请求持有临时 Worker。已附加会话单独持有一个 Worker，在目标退出或会话关闭时释放。Host 收到匹配本次准备令牌的动作回执后才报告已派发。通信开始后若超时，或回执缺失、不匹配、与错误状态矛盾，Host 终止对应 Worker，关联的元素句柄和游标随之失效。收到 `ACTION_OUTCOME_UNKNOWN` 时，先通过测试程序状态核对动作是否已生效。重复执行可能导致 Invoke 或 Toggle 再次产生副作用。
+- 原型 Host 持有一个私有的 Windows Job Object，包含它启动的测试程序和所有 UIA Worker。Host 确认测试程序已加入 Job 后才通知它创建窗口。Host 退出时 Windows 会终止 Job 中仍在运行的子进程，即使 Worker 无法处理管道关闭。
+- 审核通过代表允许调用目标控件的 Pattern。操作是否改变应用状态，由 Provider 行为和目标应用决定。

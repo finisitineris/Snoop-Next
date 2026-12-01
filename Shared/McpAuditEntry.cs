@@ -13,6 +13,11 @@ internal enum McpAuditAction
     GetProperties,
     SetProperty,
     InvokeElement,
+    ListUiaWindows,
+    RequestUiaAttach,
+    GetAutomationTree,
+    InspectUiaElement,
+    InvokeUiaElement,
 }
 
 internal enum McpAuditOutcome
