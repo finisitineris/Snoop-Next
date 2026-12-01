@@ -108,7 +108,7 @@ internal sealed partial class UiaInspectorWindow : SnoopBaseWindow
         {
             Core.Settings.Default.SaveWorkbenchAppearance(theme, density);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
         {
             LogHelper.WriteError(exception);
         }

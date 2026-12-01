@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading;
 using System.Xml;
 using System.Xml.Serialization;
 using JetBrains.Annotations;
@@ -14,6 +15,8 @@ using Snoop.Infrastructure;
 public abstract class SettingsBase<T> : INotifyPropertyChanged
     where T : SettingsBase<T>, new()
 {
+    private const int SharingViolation = unchecked((int)0x80070020);
+    private const int LockViolation = unchecked((int)0x80070021);
     private string settingsFile = null!;
 
     protected abstract XmlSerializer Serializer { get; }
@@ -85,7 +88,7 @@ public abstract class SettingsBase<T> : INotifyPropertyChanged
     protected void UpdateSettingsFile(Action<T> update)
     {
         this.PrepareSettingsFile();
-        using var stream = new FileStream(this.SettingsFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        using var stream = this.OpenSettingsForUpdate();
         var savedSettings = stream.Length == 0 ? new T() : (T?)this.Serializer.Deserialize(stream)
             ?? throw new InvalidDataException("Unable to read existing settings.");
         update(savedSettings);
@@ -96,6 +99,22 @@ public abstract class SettingsBase<T> : INotifyPropertyChanged
         updated.Position = 0;
         updated.CopyTo(stream);
         stream.SetLength(stream.Position);
+    }
+
+    private FileStream OpenSettingsForUpdate()
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(this.SettingsFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException exception) when (attempt < 3 && exception.HResult is SharingViolation or LockViolation)
+            {
+                // A different Snoop window may be finishing its settings write.
+                Thread.Sleep(25);
+            }
+        }
     }
 
     private void PrepareSettingsFile()

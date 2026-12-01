@@ -39,7 +39,8 @@ internal static class PackagedUiaLauncherSmoke
         var settingsRoot = Environment.GetEnvironmentVariable(SettingsHelper.SNOOP_SETTINGS_PATH_ENV_VAR);
         Require(Directory.Exists(settingsRoot), "The smoke must run with an isolated settings directory.");
         // The isolated launcher setting takes precedence over any profile on the test desktop.
-        var settingsFile = Path.Combine(settingsRoot!, "AppSettings", "Snoop.xml");
+        var applicationSettings = Directory.CreateDirectory(Path.Combine(settingsRoot!, "AppSettings"));
+        var settingsFile = Path.Combine(applicationSettings.FullName, "Snoop.xml");
         File.WriteAllText(settingsFile, "<Settings />");
 
         var suffix = Guid.NewGuid().ToString("N");
