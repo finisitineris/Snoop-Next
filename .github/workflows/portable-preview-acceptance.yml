@@ -66,6 +66,7 @@ jobs:
           run-id: ${{ steps.source.outputs.run-id }}
           artifact-ids: ${{ steps.source.outputs.artifact-id }}
           path: ${{ runner.temp }}/snoop-preview-assets
+          merge-multiple: true
 
       - name: Verify and extract the original ZIP
         shell: pwsh
@@ -84,8 +85,8 @@ jobs:
 
           $zip = $zips[0]
           $sidecar = Get-Item -LiteralPath "$($zip.FullName).sha256"
-          if ($sidecar.PSIsContainer -or $sidecar.Length -ne 64 -or
-              (Get-Content -LiteralPath $sidecar.FullName -Raw) -ine $env:ZIP_SHA256 -or
+          if ($sidecar.PSIsContainer -or
+              ([string](Get-Content -LiteralPath $sidecar.FullName -Raw)).Trim() -ine $env:ZIP_SHA256 -or
               (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash -ine $env:ZIP_SHA256) {
             throw 'The ZIP and SHA-256 file must both match the specified SHA-256.'
           }
