@@ -1109,8 +1109,8 @@
                                     <RowDefinition />
                                 </Grid.RowDefinitions>
 
-                                <Path Grid.Row="0"
-                                      Name="SortIndicator"
+                                <Path Name="SortIndicator"
+                                      Grid.Row="0"
                                       Margin="0 1 0 0"
                                       HorizontalAlignment="Center"
                                       VerticalAlignment="Top"

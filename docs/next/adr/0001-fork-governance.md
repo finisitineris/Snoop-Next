@@ -36,4 +36,13 @@ An active Ruleset now protects `develop` against force pushes/deletion and requi
 
 ## Upstream synchronization exercise (2026-12-01)
 
-The integration baseline is fork `develop` at `9d093f3` and upstream `develop` at `fb5cc9a`, with shared ancestor `2bf48f6`. The upstream range contains five commits. The integration PR records the merge conflicts, checks the package and WPF behavior, and preserves the upstream commits in the merge ancestry.
+The [integration PR #108](https://github.com/finisitineris/Snoop-Next/pull/108) started from fork `develop` at `9d093f3` and pinned [upstream `develop` at `fb5cc9a`](https://github.com/snoopwpf/snoopwpf/commit/fb5cc9a671993600fb143c5e46a154c13d507b3d). The shared ancestor is `2bf48f6`. The integration branch merges all five upstream commits.
+
+| Path | Resolution |
+|---|---|
+| `Directory.packages.props` | Take upstream JetBrains.Annotations 2026.2.0. Continue using the pinned SDK's bundled Source Link, as established by PR #7. |
+| `Snoop.Core/Controls/PropertyInspector.xaml` | Keep the fork's localized filter layout, property-origin filter and edited-only toggle. The upstream conflict came from formatting the legacy English filter tooltip. |
+| `Snoop.Core/BaseStyles.xaml` | Accept the upstream XAML attribute order. Normalize trailing whitespace on the comment lines. |
+| `Changelog.md` | Accept the upstream 6.2.0 changelog heading. |
+
+Ruleset [27705574](https://github.com/finisitineris/Snoop-Next/rules/27705574) is active for `develop`. It requires a pull request, resolved review discussions and the `windows-latest` check, and prevents deletion and force pushes.
