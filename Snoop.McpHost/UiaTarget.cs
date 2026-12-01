@@ -118,7 +118,20 @@ internal sealed class UiaTarget : IDisposable
         }
     }
 
-    public static UiaTarget SelectWindow(long windowHandle, string workerPath)
+    public static bool TryParseWindowHandle(string value, out long windowHandle)
+    {
+        windowHandle = 0;
+        if (!IntPtr.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var handle)
+            || handle == IntPtr.Zero || value != handle.ToInt64().ToString(CultureInfo.InvariantCulture))
+        {
+            return false;
+        }
+
+        windowHandle = handle.ToInt64();
+        return true;
+    }
+
+    public static UiaTarget? SelectWindow(long windowHandle, string workerPath)
     {
         if (windowHandle == 0 || (IntPtr.Size == 4 && windowHandle is < int.MinValue or > int.MaxValue)
             || !IsWorkerPath(workerPath))
@@ -126,8 +139,12 @@ internal sealed class UiaTarget : IDisposable
             throw new ArgumentException("Expected a window handle and an absolute path to the UIA Worker executable.");
         }
 
-        using var process = WindowsTargetDiscovery.OpenSelectedWindow(new IntPtr(windowHandle), out var processId, out var creationTime)
-                            ?? throw new ArgumentException("The selected window is unavailable on the current desktop.");
+        using var process = WindowsTargetDiscovery.OpenSelectedWindow(new IntPtr(windowHandle), out var processId, out var creationTime);
+        if (process is null)
+        {
+            return null;
+        }
+
         var job = UiaProcessJob.Create();
         try
         {
@@ -217,7 +234,7 @@ internal sealed class UiaTarget : IDisposable
         }
     }
 
-    private static bool IsWorkerPath(string path) => Path.IsPathFullyQualified(path)
+    public static bool IsWorkerPath(string path) => Path.IsPathFullyQualified(path)
         && string.Equals(Path.GetFileName(path), "Snoop.Uia.Worker.exe", StringComparison.OrdinalIgnoreCase)
         && File.Exists(path);
 

@@ -27,6 +27,11 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == UiaWindowSnapshotCommand.Option)
+        {
+            return await UiaWindowSnapshotCommand.RunAsync(args);
+        }
+
         var uiaFixture = args.Length == 5 && args[1] == "--uia-fixture";
         var uiaReadOnly = args.Length == 4 && args[1] == "--uia-readonly";
         if ((args.Length != 1 && !uiaFixture && !uiaReadOnly)
@@ -70,13 +75,16 @@ internal static class Program
                 }
                 else
                 {
-                    if (!long.TryParse(args[2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var window)
-                        || args[2] != window.ToString(CultureInfo.InvariantCulture))
+                    if (!UiaTarget.TryParseWindowHandle(args[2], out var window))
                     {
                         return ReportStartupFailure(McpHostControl.StartFailed);
                     }
 
                     uiaTarget = UiaTarget.SelectWindow(window, args[3]);
+                    if (uiaTarget is null)
+                    {
+                        return ReportStartupFailure(McpHostControl.StartFailed);
+                    }
                 }
             }
             catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException
