@@ -3,6 +3,7 @@ namespace Snoop;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -11,6 +12,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
 using Snoop.Core;
+using Snoop.Infrastructure;
 using Snoop.Next.Localization;
 using Snoop.Windows;
 
@@ -18,8 +20,6 @@ internal sealed partial class UiaInspectorWindow : SnoopBaseWindow
 {
     private readonly string targetTitle;
     private readonly UiaDesktopClient session;
-    private readonly Core.ThemeMode initialThemeMode;
-    private readonly string initialDensity;
     private readonly HashSet<CancellationTokenSource> treeReads = new();
     private CancellationTokenSource? selectionRead;
     private CancellationTokenSource? actionRequest;
@@ -33,9 +33,6 @@ internal sealed partial class UiaInspectorWindow : SnoopBaseWindow
     {
         this.targetTitle = targetTitle;
         this.session = session;
-        var settings = Core.Settings.Default;
-        this.initialThemeMode = settings.ThemeMode;
-        this.initialDensity = settings.WorkbenchDensity;
 
         this.InitializeComponent();
         this.ValueTextBox.MaxLength = UiaDesktopProtocol.MaximumActionValueLength;
@@ -53,12 +50,6 @@ internal sealed partial class UiaInspectorWindow : SnoopBaseWindow
         SystemEvents.UserPreferenceChanged -= this.HandleSystemPreferenceChanged;
         LocalizationManager.Default.PropertyChanged -= this.HandleLanguageChanged;
         base.OnClosed(e);
-
-        var settings = Core.Settings.Default;
-        if (settings.ThemeMode != this.initialThemeMode || settings.WorkbenchDensity != this.initialDensity)
-        {
-            settings.Save();
-        }
     }
 
     private void HandleLoaded(object sender, RoutedEventArgs e)
@@ -91,9 +82,35 @@ internal sealed partial class UiaInspectorWindow : SnoopBaseWindow
 
     private void HandleSetDensity(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuItem { Tag: string density })
+        var settings = Core.Settings.Default;
+        if (sender is MenuItem { Tag: string density } && settings.WorkbenchDensity != density)
         {
-            Core.Settings.Default.WorkbenchDensity = density;
+            settings.WorkbenchDensity = density;
+            SaveAppearance(theme: null, density);
+        }
+    }
+
+    private void HandleThemeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var settings = Core.Settings.Default;
+        if (this.IsLoaded
+            && sender is ComboBox { SelectedItem: ComboBoxItem { Tag: ThemeMode theme } }
+            && settings.ThemeMode != theme)
+        {
+            settings.ThemeMode = theme;
+            SaveAppearance(theme, density: null);
+        }
+    }
+
+    private static void SaveAppearance(ThemeMode? theme, string? density)
+    {
+        try
+        {
+            Core.Settings.Default.SaveWorkbenchAppearance(theme, density);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            LogHelper.WriteError(exception);
         }
     }
 

@@ -42,6 +42,10 @@
                 <ResourceDictionary Source="pack://application:,,,/Snoop.Core;component/Styles.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
+            <Style x:Key="SnoopNext.WorkbenchFocusVisual"
+                   TargetType="{x:Type Control}"
+                   BasedOn="{StaticResource SnoopNext.FocusVisual}" />
+
             <Style x:Key="SnoopNext.WorkbenchTab" TargetType="{x:Type TabItem}" BasedOn="{StaticResource {x:Type TabItem}}">
                 <Setter Property="MinHeight" Value="28" />
                 <Setter Property="Padding" Value="7 3" />

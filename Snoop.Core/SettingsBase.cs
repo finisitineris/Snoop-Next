@@ -77,6 +77,29 @@ public abstract class SettingsBase<T> : INotifyPropertyChanged
 
     public void Save()
     {
+        this.PrepareSettingsFile();
+        using var stream = new FileStream(this.SettingsFile, FileMode.Create, FileAccess.Write);
+        this.WriteSettings(stream, this);
+    }
+
+    protected void UpdateSettingsFile(Action<T> update)
+    {
+        this.PrepareSettingsFile();
+        using var stream = new FileStream(this.SettingsFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var savedSettings = stream.Length == 0 ? new T() : (T?)this.Serializer.Deserialize(stream)
+            ?? throw new InvalidDataException("Unable to read existing settings.");
+        update(savedSettings);
+
+        using var updated = new MemoryStream();
+        this.WriteSettings(updated, savedSettings);
+        stream.Position = 0;
+        updated.Position = 0;
+        updated.CopyTo(stream);
+        stream.SetLength(stream.Position);
+    }
+
+    private void PrepareSettingsFile()
+    {
         LogHelper.WriteLine($"Writing settings to \"{this.SettingsFile}\"");
 
         var directory = Path.GetDirectoryName(this.SettingsFile);
@@ -85,11 +108,13 @@ public abstract class SettingsBase<T> : INotifyPropertyChanged
         {
             Directory.CreateDirectory(directory);
         }
+    }
 
-        using var stream = new FileStream(this.SettingsFile, FileMode.Create, FileAccess.Write);
-        using var writer = new StreamWriter(stream, Encoding.UTF8);
+    private void WriteSettings(Stream stream, SettingsBase<T> settings)
+    {
+        using var writer = new StreamWriter(stream, Encoding.UTF8, bufferSize: 1024, leaveOpen: true);
         using var xmlWriter = XmlWriter.Create(writer, new XmlWriterSettings { Indent = true, Encoding = Encoding.UTF8 });
-        this.Serializer.Serialize(xmlWriter, this);
+        this.Serializer.Serialize(xmlWriter, settings);
     }
 
     [NotifyPropertyChangedInvocator]

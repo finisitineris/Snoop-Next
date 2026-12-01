@@ -9,6 +9,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Automation;
+using System.Xml.Linq;
+using Snoop.Core;
 using Snoop.Infrastructure;
 
 internal static class PackagedUiaLauncherSmoke
@@ -34,6 +36,12 @@ internal static class PackagedUiaLauncherSmoke
 
     private static void Verify(string fixturePath)
     {
+        var settingsRoot = Environment.GetEnvironmentVariable(SettingsHelper.SNOOP_SETTINGS_PATH_ENV_VAR);
+        Require(Directory.Exists(settingsRoot), "The smoke must run with an isolated settings directory.");
+        // The isolated launcher setting takes precedence over any profile on the test desktop.
+        var settingsFile = Path.Combine(settingsRoot!, "AppSettings", "Snoop.xml");
+        File.WriteAllText(settingsFile, "<Settings />");
+
         var suffix = Guid.NewGuid().ToString("N");
         var firstTitle = $"Snoop native UIA first {suffix}";
         var secondTitle = $"Snoop native UIA second {suffix}";
@@ -64,7 +72,10 @@ internal static class PackagedUiaLauncherSmoke
             Console.WriteLine("Inspecting the selected native UIA tree.");
             VerifySelectedTree(inspector);
             Console.WriteLine("Checking the UIA workbench controls.");
-            VerifyWorkbench(inspector);
+            // Model a separate process updating the settings file after this inspector loaded it.
+            File.WriteAllText(settingsFile,
+                "<Settings><MaximumTrackedEvents>42</MaximumTrackedEvents><WorkbenchDensity>Compact</WorkbenchDensity></Settings>");
+            VerifyWorkbench(inspector, settingsFile);
             foreach (var forbidden in new[] { "WorkbenchPreviewPickerButton", "ShowDiagnosticsPaneItem", "MagnifyTargetButton", "EditPropertyButton" })
             {
                 Require(FindById(inspector, forbidden) is null, $"The UIA inspector exposed {forbidden}.");
@@ -110,7 +121,7 @@ internal static class PackagedUiaLauncherSmoke
         }
     }
 
-    private static void VerifyWorkbench(AutomationElement inspector)
+    private static void VerifyWorkbench(AutomationElement inspector, string settingsFile)
     {
         Console.WriteLine("Finding the UIA workbench command bar.");
         var commands = GetControl(inspector, "UiaWorkbenchCommandBar");
@@ -138,24 +149,49 @@ internal static class PackagedUiaLauncherSmoke
                 && splitter.TryGetCurrentPattern(TransformPattern.Pattern, out var resize)
                 && ((TransformPattern)resize).Current.CanMove,
             "The UIA panes must expose a keyboard-focusable splitter supporting movement.");
-        WaitUntil(() => ShowsSelectedElement(), "the selected native element to appear in the workbench status bar");
+        WaitUntil(ShowsSelectedElement, "the selected native element to appear in the workbench status bar");
 
         Console.WriteLine("Switching between UIA workbench themes.");
-        foreach (var choice in new[] { "UiaThemeLight", "UiaThemeDark", "UiaThemeAuto" })
+        foreach (var themeMode in new[] { "Light", "Dark", "Auto" })
         {
+            var choice = "UiaTheme" + themeMode;
             SelectOption(theme, row => row.Current.AutomationId == choice, $"the theme {choice}");
             var selected = ((SelectionPattern)theme.GetCurrentPattern(SelectionPattern.Pattern)).Current.GetSelection().Single();
             Require(selected.Current.AutomationId == choice && !string.IsNullOrWhiteSpace(selected.Current.Name),
                 $"The UIA theme choice '{choice}' must be selectable and named.");
+            var saved = WaitFor(() => ReadSavedTheme(settingsFile, themeMode), $"the {themeMode} theme to be saved while the inspector remains open");
+            Require((string?)saved.Element("MaximumTrackedEvents") == "42" && (string?)saved.Element("WorkbenchDensity") == "Compact",
+                $"Saving the {themeMode} theme must preserve unrelated changes from the settings file.");
             WaitUntil(ShowsSelectedElement, "the current selection to remain visible after changing the theme");
         }
 
-        Invoke(treeNavigation);
+        var tree = GetControl(inspector, "UiaControlViewTree");
+        var details = GetControl(inspector, "UiaElementDetails");
         Invoke(propertiesNavigation);
+        WaitUntil(() => details.Current.HasKeyboardFocus, "Properties navigation to focus the details pane");
+        Invoke(treeNavigation);
+        WaitUntil(() => FindByName(tree, SecondButton) is { Current.HasKeyboardFocus: true },
+            "Tree navigation to focus the selected native button");
+        Invoke(propertiesNavigation);
+        WaitUntil(() => details.Current.HasKeyboardFocus, "Properties navigation to return keyboard focus to the details pane");
         WaitUntil(ShowsSelectedElement, "the current selection to remain visible after navigating the workbench panes");
 
         bool ShowsSelectedElement()
             => HasVisibleBounds(selection) && selection.Current.Name.IndexOf(SecondButton, StringComparison.Ordinal) >= 0;
+    }
+
+    private static XElement? ReadSavedTheme(string settingsFile, string themeMode)
+    {
+        try
+        {
+            var settings = XElement.Load(settingsFile);
+            return (string?)settings.Element("ThemeMode") == themeMode ? settings : null;
+        }
+        catch (IOException)
+        {
+            // A save may briefly hold the file exclusively.
+            return null;
+        }
     }
 
     private static bool HasVisibleBounds(AutomationElement element)
@@ -175,11 +211,16 @@ internal static class PackagedUiaLauncherSmoke
         var tree = GetControl(inspector, "UiaControlViewTree");
         SelectNode(WaitFor(() => FindByName(tree, "Edit"), "the native edit control"));
         Console.WriteLine("Checking the selected Win32 value editor.");
-        var editor = GetAction(inspector, "UiaDesktopValueTextBox");
-        var table = GetControl(inspector, "UiaPropertiesTable");
-        Require(HasVisibleBounds(editor) && HasVisibleBounds(table)
-                && editor.Current.BoundingRectangle.Bottom <= table.Current.BoundingRectangle.Top + 1,
-            "The native value editor must appear above the property metadata.");
+        var editor = WaitFor(() =>
+        {
+            var currentEditor = FindById(inspector, "UiaDesktopValueTextBox");
+            var table = FindById(inspector, "UiaPropertiesTable");
+            return currentEditor is { Current.IsEnabled: true } && table is not null
+                   && HasVisibleBounds(currentEditor) && HasVisibleBounds(table)
+                   && currentEditor.Current.BoundingRectangle.Bottom <= table.Current.BoundingRectangle.Top + 1
+                ? currentEditor
+                : null;
+        }, "the visible native value editor above the property metadata");
         Console.WriteLine("Submitting a value after changing the native target.");
         ((ValuePattern)editor.GetCurrentPattern(ValuePattern.Pattern)).SetValue("Snoop wrote this value");
         var changed = new string('x', 256) + " original suffix";

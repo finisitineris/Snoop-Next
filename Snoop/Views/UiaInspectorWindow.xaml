@@ -108,7 +108,8 @@
                         <ComboBox x:Name="ThemeSelector" AutomationProperties.AutomationId="UiaWorkbenchTheme"
                                   AutomationProperties.LabeledBy="{Binding ElementName=ThemeLabel}"
                                   MinHeight="28" MinWidth="96" Margin="0,2" Padding="8,2" SelectedValuePath="Tag"
-                                  SelectedValue="{Binding ThemeMode, Source={x:Static core:Settings.Default}, Mode=TwoWay}">
+                                  SelectedValue="{Binding ThemeMode, Source={x:Static core:Settings.Default}, Mode=OneWay}"
+                                  SelectionChanged="HandleThemeChanged">
                             <ComboBoxItem AutomationProperties.AutomationId="UiaThemeAuto" Tag="{x:Static core:ThemeMode.Auto}"
                                           Content="{local:Loc UiaInspector.ThemeSystem}" />
                             <ComboBoxItem AutomationProperties.AutomationId="UiaThemeLight" Tag="{x:Static core:ThemeMode.Light}"
