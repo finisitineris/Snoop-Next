@@ -66,3 +66,9 @@ if ($LASTEXITCODE) { throw 'WPF fixture publish failed.' }
 - 每次 Worker 请求有 5 秒等待上限。发现请求持有临时 Worker。已附加会话单独持有一个 Worker，在目标退出或会话关闭时释放。Host 收到匹配本次准备令牌的动作回执后才报告已派发。通信开始后若超时，或回执缺失、不匹配、与错误状态矛盾，Host 终止对应 Worker，关联的元素句柄和游标随之失效。收到 `ACTION_OUTCOME_UNKNOWN` 时，先通过测试程序状态核对动作是否已生效。重复执行可能导致 Invoke 或 Toggle 再次产生副作用。
 - 原型 Host 持有一个私有的 Windows Job Object，包含它启动的测试程序和所有 UIA Worker。Host 确认测试程序已加入 Job 后才通知它创建窗口。Host 退出时 Windows 会终止 Job 中仍在运行的子进程，即使 Worker 无法处理管道关闭。
 - 审核通过代表允许调用目标控件的 Pattern。操作是否改变应用状态，由 Provider 行为和目标应用决定。
+
+## 单窗口只读模式验收目标
+
+- 由本地操作者在启动时指定一个可见的顶层 HWND。Host 记录窗口所属的进程实例，配对客户端只能发现这个窗口，并需本地批准后才能附加。
+- 已附加的客户端可以分页读取 Control View，并查看结构化属性和可用 Pattern。只读模式隐藏控件的 Value 内容，禁用 UIA 动作，且在遍历时保持窗口子树和进程范围。
+- 用两个独立启动的 WinForms 测试窗口验证目标隔离，覆盖拒绝审批、错误进程实例、跨客户端读取和退出清理。Host 退出时清理 Worker，外部测试窗口继续运行。
