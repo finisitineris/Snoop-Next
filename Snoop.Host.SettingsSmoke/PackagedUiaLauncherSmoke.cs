@@ -127,6 +127,9 @@ internal static class PackagedUiaLauncherSmoke
         WaitUntil(() => FindById(inspector, "UiaElementName") is { } detail
                         && detail.Current.Name.IndexOf(SecondButton, StringComparison.Ordinal) >= 0,
             "metadata for the selected provider element");
+        Require(FindById(inspector, "UiaSupportedPatterns") is { } patterns
+                && patterns.Current.Name.IndexOf("Invoke", StringComparison.Ordinal) >= 0,
+            "The native button details must list its available Invoke pattern.");
     }
 
     private static void SelectOption(AutomationElement picker, Func<AutomationElement, bool> matches, string description)

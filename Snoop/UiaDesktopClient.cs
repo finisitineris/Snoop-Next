@@ -142,15 +142,15 @@ internal sealed class UiaDesktopClient : IDisposable
         }
     }
 
-    internal Task<UiaDesktopReply> ReadChildrenAsync(string elementId, string? cursor)
-        => this.ExchangeAsync(new UiaDesktopRequest { Operation = "tree", ElementId = elementId, Cursor = cursor });
+    internal Task<UiaDesktopReply> ReadChildrenAsync(string elementId, string? cursor, CancellationToken queueCancellationToken)
+        => this.ExchangeAsync(new UiaDesktopRequest { Operation = "tree", ElementId = elementId, Cursor = cursor }, queueCancellationToken);
 
-    internal Task<UiaDesktopReply> InspectAsync(string elementId)
-        => this.ExchangeAsync(new UiaDesktopRequest { Operation = "inspect", ElementId = elementId });
+    internal Task<UiaDesktopReply> InspectAsync(string elementId, CancellationToken queueCancellationToken)
+        => this.ExchangeAsync(new UiaDesktopRequest { Operation = "inspect", ElementId = elementId }, queueCancellationToken);
 
     internal async Task<UiaDesktopReply> RefreshAsync()
     {
-        var reply = await this.ExchangeAsync(new UiaDesktopRequest { Operation = "refresh" }).ConfigureAwait(false);
+        var reply = await this.ExchangeAsync(new UiaDesktopRequest { Operation = "refresh" }, CancellationToken.None).ConfigureAwait(false);
         if (reply.Element is { } root)
         {
             this.Root = root;
@@ -161,23 +161,16 @@ internal sealed class UiaDesktopClient : IDisposable
 
     public void Dispose() => this.Close(UiaDesktopProtocol.TargetNotAttached, notify: false);
 
-    private async Task<UiaDesktopReply> ExchangeAsync(UiaDesktopRequest request)
+    private async Task<UiaDesktopReply> ExchangeAsync(UiaDesktopRequest request, CancellationToken queueCancellationToken)
     {
-        using var timeout = new CancellationTokenSource(Deadline);
-        try
-        {
-            await this.operation.WaitAsync(timeout.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return Failure(this.DisconnectionError ?? UiaDesktopProtocol.Timeout);
-        }
+        await this.operation.WaitAsync(queueCancellationToken).ConfigureAwait(false);
 
         try
         {
             TaskCompletionSource<UiaDesktopReply> waiter;
             lock (this.sync)
             {
+                queueCancellationToken.ThrowIfCancellationRequested();
                 if (this.closedError is { } error)
                 {
                     return Failure(error, terminal: true);
@@ -186,6 +179,8 @@ internal sealed class UiaDesktopClient : IDisposable
                 waiter = this.pending = NewWaiter();
             }
 
+            // Once a request owns a pending reply, keep draining it even if the UI no longer needs it.
+            using var timeout = new CancellationTokenSource(Deadline);
             var response = this.SendAsync(request, waiter.Task, timeout.Token);
             var expired = Task.Delay(Timeout.Infinite, timeout.Token);
             if (await Task.WhenAny(response, expired).ConfigureAwait(false) != response)

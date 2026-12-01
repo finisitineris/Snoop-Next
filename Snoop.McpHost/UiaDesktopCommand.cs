@@ -184,7 +184,7 @@ internal static class UiaDesktopCommand
             var command = request.Operation switch
             {
                 "tree" => new UiaWorkerRequest("tree", ElementId: elementId, Depth: 1, PageSize: PageSize, Cursor: request.Cursor),
-                "inspect" when request.Cursor is null => new UiaWorkerRequest("inspect", ElementId: elementId),
+                "inspect" when request.Cursor is null => new UiaWorkerRequest("inspect", ElementId: elementId, IncludeSupportedPatterns: true),
                 _ => null,
             };
             if (command is null)

@@ -1,7 +1,9 @@
 namespace Snoop;
 
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -15,9 +17,10 @@ internal sealed partial class UiaInspectorWindow : Window
 {
     private readonly string targetTitle;
     private readonly UiaDesktopClient session;
+    private readonly HashSet<CancellationTokenSource> treeReads = new();
+    private CancellationTokenSource? selectionRead;
     private UiaDesktopElement? selectedElement;
     private long treeGeneration;
-    private long selectionGeneration;
     private bool connected = true;
     private bool refreshing;
     private bool closed;
@@ -77,6 +80,7 @@ internal sealed partial class UiaInspectorWindow : Window
         this.refreshing = true;
         var focusTree = this.ControlViewTree.IsKeyboardFocusWithin;
         var generation = ++this.treeGeneration;
+        this.CancelPendingReads();
         this.ClearTree();
         SetLocalizedText(this.InspectorStatus, "Refreshing");
 
@@ -164,7 +168,22 @@ internal sealed partial class UiaInspectorWindow : Window
         this.UpdateLoadMoreButton();
         SetLocalizedText(this.InspectorStatus, "ReadingChildren");
 
-        var reply = await this.session.ReadChildrenAsync(node.ElementId, node.Cursor);
+        using var cancellation = new CancellationTokenSource();
+        this.treeReads.Add(cancellation);
+        UiaDesktopReply reply;
+        try
+        {
+            reply = await this.session.ReadChildrenAsync(node.ElementId, node.Cursor, cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            return;
+        }
+        finally
+        {
+            this.treeReads.Remove(cancellation);
+        }
+
         if (!this.IsCurrent(generation))
         {
             return;
@@ -213,7 +232,7 @@ internal sealed partial class UiaInspectorWindow : Window
 
     private async void HandleSelectionChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        var selection = ++this.selectionGeneration;
+        this.CancelSelectionRead();
         this.UpdateLoadMoreButton();
         if (!this.connected || this.refreshing || e.NewValue is not TreeViewItem { Tag: TreeNode node })
         {
@@ -223,7 +242,25 @@ internal sealed partial class UiaInspectorWindow : Window
 
         this.ShowDetailsMessage("ReadingElement");
         var generation = this.treeGeneration;
-        var reply = await this.session.InspectAsync(node.ElementId);
+        using var cancellation = new CancellationTokenSource();
+        this.selectionRead = cancellation;
+        UiaDesktopReply reply;
+        try
+        {
+            reply = await this.session.InspectAsync(node.ElementId, cancellation.Token);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            return;
+        }
+        finally
+        {
+            if (ReferenceEquals(this.selectionRead, cancellation))
+            {
+                this.selectionRead = null;
+            }
+        }
+
         if (!this.IsCurrent(generation))
         {
             return;
@@ -234,7 +271,7 @@ internal sealed partial class UiaInspectorWindow : Window
             return;
         }
 
-        if (selection != this.selectionGeneration)
+        if (cancellation.IsCancellationRequested)
         {
             return;
         }
@@ -371,9 +408,27 @@ internal sealed partial class UiaInspectorWindow : Window
         if (this.connected)
         {
             this.connected = false;
+            this.CancelPendingReads();
             this.session.Disconnected -= this.HandleSessionDisconnected;
             this.session.Dispose();
         }
+    }
+
+    private void CancelPendingReads()
+    {
+        this.CancelSelectionRead();
+        // A canceled read can leave the collection as its await completes.
+        foreach (var cancellation in new List<CancellationTokenSource>(this.treeReads))
+        {
+            cancellation.Cancel();
+        }
+    }
+
+    private void CancelSelectionRead()
+    {
+        var cancellation = this.selectionRead;
+        this.selectionRead = null;
+        cancellation?.Cancel();
     }
 
     private void ClearTree()

@@ -128,8 +128,10 @@ try {
     } while ($cursor -and $nodes.Count -lt 250)
     Assert-Condition (!$cursor -and $nodes.Count -gt 50 -and !$nodes.Where({$_.Depth -ne 1 -or $_.ParentId -cne $open.Element.ElementId})) 'Tree did not page direct children.'
     $value = @($nodes | Where-Object Name -CEQ 'Snoop UIA Value')[0]
+    Assert-Condition ($value.Patterns -ccontains 'Value' -and $value.Patterns -cnotcontains 'Text') 'The tree did not use the lightweight pattern list.'
     $detail = Invoke-Broker $broker 'inspect' $value.ElementId
     Assert-Condition (!$detail.Error -and $detail.Element.Patterns -ccontains 'Value' -and !$detail.Element.Contains('Value')) 'Broker did not return read-only metadata.'
+    Assert-Condition ($detail.Element.Patterns -ccontains 'Text') 'Element details omitted the supported Text pattern.'
     Assert-Condition ((Invoke-Broker $broker 'invoke' $value.ElementId).Error -ceq 'INVALID_VALUE') 'Broker accepted a mutation.'
 
     $refreshed = Invoke-Broker $broker 'refresh'
