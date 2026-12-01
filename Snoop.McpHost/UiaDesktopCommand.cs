@@ -183,7 +183,7 @@ internal static class UiaDesktopCommand
                 || request.Cursor is { Length: 0 or > 64 }
                 || (isAction ? !UiaDesktopProtocol.IsValidActionState(expectedState) : expectedState is not null)
                 || (request.Operation == "set_value"
-                    ? request.Value is null or { Length: > UiaDesktopProtocol.MaximumActionValueLength } || request.Value.Contains('\0', StringComparison.Ordinal)
+                    ? request.Value is null or { Length: > UiaDesktopProtocol.MaximumActionValueLength } || request.Value.AsSpan().Contains('\0')
                     : request.Value is not null))
             {
                 return Failure(BridgeErrorCodes.InvalidValue, actionApplied: isAction ? false : null);

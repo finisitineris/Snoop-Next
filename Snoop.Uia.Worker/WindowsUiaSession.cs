@@ -675,7 +675,10 @@ internal sealed class WindowsUiaSession : IDisposable
         {
             Span<int> length = stackalloc int[] { value?.Length ?? -1 };
             hash.AppendData(MemoryMarshal.AsBytes(length));
-            hash.AppendData(MemoryMarshal.AsBytes(value.AsSpan()));
+            if (value is not null)
+            {
+                hash.AppendData(MemoryMarshal.AsBytes(value.AsSpan()));
+            }
         }
     }
 
