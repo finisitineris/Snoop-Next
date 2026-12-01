@@ -3,6 +3,7 @@ namespace Snoop;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -11,9 +12,11 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
 using Snoop.Core;
+using Snoop.Infrastructure;
 using Snoop.Next.Localization;
+using Snoop.Windows;
 
-internal sealed partial class UiaInspectorWindow : Window
+internal sealed partial class UiaInspectorWindow : SnoopBaseWindow
 {
     private readonly string targetTitle;
     private readonly UiaDesktopClient session;
@@ -34,7 +37,6 @@ internal sealed partial class UiaInspectorWindow : Window
         this.InitializeComponent();
         this.ValueTextBox.MaxLength = UiaDesktopProtocol.MaximumActionValueLength;
         this.UpdateLocalizedContent();
-        ThemeManager.Current.ApplyTheme(Core.ThemeMode.Auto, this);
 
         this.session.Disconnected += this.HandleSessionDisconnected;
         SystemEvents.UserPreferenceChanged += this.HandleSystemPreferenceChanged;
@@ -62,6 +64,55 @@ internal sealed partial class UiaInspectorWindow : Window
     private async void HandleRefresh(object sender, RoutedEventArgs e) => await this.RefreshAsync();
 
     private void HandleDisconnect(object sender, RoutedEventArgs e) => this.Close();
+
+    private void HandleNavigateTree(object sender, RoutedEventArgs e)
+    {
+        if (this.ControlViewTree.SelectedItem is TreeViewItem item)
+        {
+            item.BringIntoView();
+            item.Focus();
+        }
+        else
+        {
+            this.ControlViewTree.Focus();
+        }
+    }
+
+    private void HandleNavigateProperties(object sender, RoutedEventArgs e) => this.ElementDetails.Focus();
+
+    private void HandleSetDensity(object sender, RoutedEventArgs e)
+    {
+        var settings = Core.Settings.Default;
+        if (sender is MenuItem { Tag: string density } && settings.WorkbenchDensity != density)
+        {
+            settings.WorkbenchDensity = density;
+            SaveAppearance(theme: null, density);
+        }
+    }
+
+    private void HandleThemeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var settings = Core.Settings.Default;
+        if (this.IsLoaded
+            && sender is ComboBox { SelectedItem: ComboBoxItem { Tag: ThemeMode theme } }
+            && settings.ThemeMode != theme)
+        {
+            settings.ThemeMode = theme;
+            SaveAppearance(theme, density: null);
+        }
+    }
+
+    private static void SaveAppearance(ThemeMode? theme, string? density)
+    {
+        try
+        {
+            Core.Settings.Default.SaveWorkbenchAppearance(theme, density);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            LogHelper.WriteError(exception);
+        }
+    }
 
     private async void HandlePreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -326,6 +377,12 @@ internal sealed partial class UiaInspectorWindow : Window
         var generation = this.treeGeneration;
         using var cancellation = new CancellationTokenSource();
         this.actionRequest = cancellation;
+        if (this.ActionPanel.IsKeyboardFocusWithin)
+        {
+            // The details pane remains focusable while the action controls are disabled and refreshed.
+            this.ElementDetails.Focus();
+        }
+
         this.UpdateActionControls();
         this.ShowActionMessage("ApplyingAction");
         UiaDesktopReply reply;
@@ -432,6 +489,8 @@ internal sealed partial class UiaInspectorWindow : Window
         var localization = LocalizationManager.Default;
         this.Title = localization.Format("UiaInspector.WindowTitle", this.targetTitle);
         this.TargetHeading.Text = this.targetTitle;
+        this.SelectionHeading.Text = this.ControlViewTree.SelectedItem is TreeViewItem { Header: string heading }
+            ? heading : localization["UiaInspector.NoSelection"];
         var element = this.selectedElement;
         this.ElementNameValue.Text = FormatValue(element?.Name);
         this.ElementAutomationIdValue.Text = FormatValue(element?.AutomationId);
@@ -480,7 +539,7 @@ internal sealed partial class UiaInspectorWindow : Window
         {
             this.Dispatcher.InvokeAsync(() =>
             {
-                if (!this.closed)
+                if (!this.closed && Core.Settings.Default.ThemeMode == Core.ThemeMode.Auto)
                 {
                     ThemeManager.Current.ApplyTheme(Core.ThemeMode.Auto, this);
                 }

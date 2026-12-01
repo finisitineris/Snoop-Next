@@ -216,6 +216,22 @@
   <data name="Mcp.Audit.UnverifiedClient" xml:space="preserve"><value>Unverified</value></data>
   <data name="Mcp.Audit.RequestId" xml:space="preserve"><value>Request ID</value></data>
   <data name="Mcp.Audit.RowName" xml:space="preserve"><value>{0}, {1}, {2}. Client {4}. Request ID {3}.</value></data>
+  <data name="UiaInspector.WorkbenchCommands" xml:space="preserve"><value>Workbench commands</value></data>
+  <data name="UiaInspector.WorkbenchStatus" xml:space="preserve"><value>Workbench status</value></data>
+  <data name="UiaInspector.NoSelection" xml:space="preserve"><value>No selection</value></data>
+  <data name="UiaInspector.MenuFile" xml:space="preserve"><value>_File</value></data>
+  <data name="UiaInspector.MenuSettings" xml:space="preserve"><value>_Settings</value></data>
+  <data name="UiaInspector.Density" xml:space="preserve"><value>Density</value></data>
+  <data name="UiaInspector.DensityComfortable" xml:space="preserve"><value>Comfortable</value></data>
+  <data name="UiaInspector.DensityCompact" xml:space="preserve"><value>Compact</value></data>
+  <data name="UiaInspector.Theme" xml:space="preserve"><value>Theme:</value></data>
+  <data name="UiaInspector.ThemeSystem" xml:space="preserve"><value>System</value></data>
+  <data name="UiaInspector.ThemeLight" xml:space="preserve"><value>Light</value></data>
+  <data name="UiaInspector.ThemeDark" xml:space="preserve"><value>Dark</value></data>
+  <data name="UiaInspector.Properties" xml:space="preserve"><value>Properties</value></data>
+  <data name="UiaInspector.StatusTarget" xml:space="preserve"><value>Target:</value></data>
+  <data name="UiaInspector.StatusSelected" xml:space="preserve"><value>Selected:</value></data>
+  <data name="UiaInspector.ValueColumn" xml:space="preserve"><value>Value</value></data>
   <data name="UiaInspector.WindowTitle" xml:space="preserve"><value>UI Automation Inspector — {0}</value></data>
   <data name="UiaInspector.ControlView" xml:space="preserve"><value>Control View</value></data>
   <data name="UiaInspector.SelectedElement" xml:space="preserve"><value>Selected element</value></data>

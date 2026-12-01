@@ -18,6 +18,7 @@ public sealed class Settings : SettingsBase<Settings>
     public const string CompactDensity = "Compact";
 
     private static readonly XmlSerializer serializer = new(typeof(Settings));
+    private readonly bool appliesTheme;
 
     private bool clearAfterDelve = true;
     private bool useRegex = false;
@@ -29,11 +30,17 @@ public sealed class Settings : SettingsBase<Settings>
     private string workbenchDensity = ComfortableDensity;
 
     public Settings()
+        : this(appliesTheme: false)
     {
+    }
+
+    private Settings(bool appliesTheme)
+    {
+        this.appliesTheme = appliesTheme;
         this.SettingsFile = SettingsHelper.GetSettingsFileForCurrentApplication();
     }
 
-    public static Settings Default { get; } = new Settings().Load();
+    public static Settings Default { get; } = new Settings(appliesTheme: true).Load();
 
     protected override XmlSerializer Serializer => serializer;
 
@@ -161,9 +168,26 @@ public sealed class Settings : SettingsBase<Settings>
         {
             this.themeMode = value;
             this.OnPropertyChanged();
-            ThemeManager.Current.ApplyTheme(value);
+            if (this.appliesTheme)
+            {
+                ThemeManager.Current.ApplyTheme(value);
+            }
         }
     }
+
+    public void SaveWorkbenchAppearance(ThemeMode? themeMode, string? density)
+        => this.UpdateSettingsFile(settings =>
+        {
+            if (themeMode is { } theme)
+            {
+                settings.ThemeMode = theme;
+            }
+
+            if (density is not null)
+            {
+                settings.WorkbenchDensity = density;
+            }
+        });
 
     public string WorkbenchDensity
     {
