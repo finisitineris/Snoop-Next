@@ -13,6 +13,8 @@ using System.Threading.Tasks;
 internal sealed class UiaDesktopClient : IDisposable
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(8);
+    // An action can spend one Worker deadline each on preparation and application.
+    private static readonly TimeSpan ActionDeadline = TimeSpan.FromSeconds(13);
     private readonly Process host;
     private readonly Stream input;
     private readonly StreamReader output;
@@ -76,7 +78,7 @@ internal sealed class UiaDesktopClient : IDisposable
             ?? throw new InvalidOperationException(UiaDesktopProtocol.UnsupportedArchitecture);
         var baseDirectory = AppDomain.CurrentDomain.BaseDirectory;
         var executable = Path.Combine(baseDirectory, "McpHost", architecture, "Snoop.McpHost.exe");
-        var worker = Path.Combine(baseDirectory, "UiaWorker", architecture, "Snoop.Uia.Worker.exe");
+        var worker = GetPackagedWorkerPath(architecture);
         if (!File.Exists(executable))
         {
             throw new InvalidOperationException(UiaDesktopProtocol.HostMissing);
@@ -148,6 +150,16 @@ internal sealed class UiaDesktopClient : IDisposable
     internal Task<UiaDesktopReply> InspectAsync(string elementId, CancellationToken queueCancellationToken)
         => this.ExchangeAsync(new UiaDesktopRequest { Operation = "inspect", ElementId = elementId }, queueCancellationToken);
 
+    internal Task<UiaDesktopReply> ApplyActionAsync(string operation, string elementId, string expectedState, string? value,
+        CancellationToken queueCancellationToken)
+        => this.ExchangeAsync(new UiaDesktopRequest
+        {
+            Operation = operation,
+            ElementId = elementId,
+            ExpectedActionState = expectedState,
+            Value = value,
+        }, queueCancellationToken);
+
     internal async Task<UiaDesktopReply> RefreshAsync()
     {
         var reply = await this.ExchangeAsync(new UiaDesktopRequest { Operation = "refresh" }, CancellationToken.None).ConfigureAwait(false);
@@ -167,6 +179,7 @@ internal sealed class UiaDesktopClient : IDisposable
 
         try
         {
+            var isAction = UiaDesktopProtocol.IsAction(request.Operation);
             TaskCompletionSource<UiaDesktopReply> waiter;
             lock (this.sync)
             {
@@ -180,7 +193,7 @@ internal sealed class UiaDesktopClient : IDisposable
             }
 
             // Once a request owns a pending reply, keep draining it even if the UI no longer needs it.
-            using var timeout = new CancellationTokenSource(Deadline);
+            using var timeout = new CancellationTokenSource(isAction ? ActionDeadline : Deadline);
             var response = this.SendAsync(request, waiter.Task, timeout.Token);
             var expired = Task.Delay(Timeout.Infinite, timeout.Token);
             if (await Task.WhenAny(response, expired).ConfigureAwait(false) != response)
@@ -188,7 +201,21 @@ internal sealed class UiaDesktopClient : IDisposable
                 this.Close(UiaDesktopProtocol.Timeout, notify: true);
             }
 
-            return await (response.IsCompleted ? response : waiter.Task).ConfigureAwait(false);
+            var reply = await (response.IsCompleted ? response : waiter.Task).ConfigureAwait(false);
+            var expectedReceipt = reply.Error switch
+            {
+                null => true,
+                UiaDesktopProtocol.ActionOutcomeUnknown => (bool?)null,
+                _ => false,
+            };
+            if (isAction && reply.ActionApplied != expectedReceipt)
+            {
+                // A lost or malformed reply cannot establish whether the broker completed the action.
+                this.Close(UiaDesktopProtocol.ActionOutcomeUnknown, notify: true);
+                return Failure(UiaDesktopProtocol.ActionOutcomeUnknown, terminal: true);
+            }
+
+            return reply;
         }
         finally
         {
@@ -239,7 +266,7 @@ internal sealed class UiaDesktopClient : IDisposable
 
                 if (reply.Terminal)
                 {
-                    this.Close(reply.Error ?? UiaDesktopProtocol.HostUnavailable, notify: true);
+                    this.Close(reply.Error ?? UiaDesktopProtocol.HostUnavailable, notify: true, reply);
                     return;
                 }
 
@@ -272,7 +299,7 @@ internal sealed class UiaDesktopClient : IDisposable
         this.Close(UiaDesktopProtocol.HostUnavailable, notify: true);
     }
 
-    private void Close(string error, bool notify)
+    private void Close(string error, bool notify, UiaDesktopReply? terminalReply = null)
     {
         EventHandler? handlers;
         TaskCompletionSource<UiaDesktopReply>? waiter;
@@ -291,7 +318,7 @@ internal sealed class UiaDesktopClient : IDisposable
         }
 
         _ = Task.Run(this.StopHost);
-        waiter?.SetResult(Failure(error, terminal: true));
+        waiter?.SetResult(terminalReply ?? Failure(error, terminal: true));
         if (notify)
         {
             handlers?.Invoke(this, EventArgs.Empty);
@@ -318,6 +345,9 @@ internal sealed class UiaDesktopClient : IDisposable
             this.host.Dispose();
         }
     }
+
+    internal static string GetPackagedWorkerPath(string architecture)
+        => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "UiaWorker", architecture, "Snoop.Uia.Worker.exe");
 
     private static TaskCompletionSource<UiaDesktopReply> NewWaiter() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 

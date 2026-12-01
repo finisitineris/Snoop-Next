@@ -16,7 +16,8 @@ internal static class Program
     {
         if (!OperatingSystem.IsWindows() || !Environment.UserInteractive
             || !Console.IsInputRedirected || !Console.IsOutputRedirected
-            || args.Length is not (2 or 3)
+            || args.Length is not (2 or 3 or 4)
+            || (args.Length == 4 && args[3] != "--allow-actions")
             || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var processId)
             || processId <= 0
             || !long.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out var creationTime)
@@ -26,14 +27,14 @@ internal static class Program
         }
 
         var selectedWindow = IntPtr.Zero;
-        if (args.Length == 3
+        if (args.Length >= 3
             && (!IntPtr.TryParse(args[2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out selectedWindow)
                 || selectedWindow == IntPtr.Zero))
         {
             return 1;
         }
 
-        using var session = new WindowsUiaSession(processId, creationTime, selectedWindow);
+        using var session = new WindowsUiaSession(processId, creationTime, selectedWindow, allowActions: args.Length != 3);
         using var input = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         try

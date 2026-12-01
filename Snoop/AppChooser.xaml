@@ -180,7 +180,6 @@
                 <snoop:WindowFinder x:Name="MagnifyWindowFinder" WindowFinderType="Magnify" ToolTip="{local:Loc Chooser.PickMagnify}"
                                     Visibility="{Binding IsUiaTargetMode, Converter={x:Static snoopwpf:BoolToVisibilityConverter.DefaultInstance}, ConverterParameter=True}" />
                 <Button x:Name="McpDashboardButton" Style="{StaticResource LauncherButton}" Padding="2,0"
-                        Visibility="{Binding IsUiaTargetMode, Converter={x:Static snoopwpf:BoolToVisibilityConverter.DefaultInstance}, ConverterParameter=True}"
                         Click="HandleOpenMcpDashboard"
                         Content="{local:Loc Mcp.ToolbarLabel}" AutomationProperties.Name="{local:Loc Mcp.Title}"
                         ToolTip="{local:Loc Mcp.Title}" />

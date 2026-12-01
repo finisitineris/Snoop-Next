@@ -101,7 +101,7 @@ internal static class UiaDesktopCommand
                 }
 
                 var reply = await HandleAsync(request);
-                if (lifetime.IsCancellationRequested)
+                if (lifetime.IsCancellationRequested && (shutdown.IsCancellationRequested || !UiaDesktopProtocol.IsAction(request.Operation)))
                 {
                     break;
                 }
@@ -164,21 +164,36 @@ internal static class UiaDesktopCommand
 
         async Task<UiaDesktopReply> HandleAsync(UiaDesktopRequest request)
         {
+            var isAction = UiaDesktopProtocol.IsAction(request.Operation);
             var unavailable = CheckTarget(target);
             if (unavailable is not null)
             {
+                unavailable.ActionApplied = isAction ? false : null;
                 return unavailable;
             }
 
-            if (request.Operation == "refresh" && request.ElementId is null && request.Cursor is null)
+            if (request.Operation == "refresh" && request.ElementId is null && request.Cursor is null && request.Value is null
+                && request.ExpectedActionState is null)
             {
                 return await OpenAsync();
             }
 
+            var expectedState = request.ExpectedActionState;
             if (request.ElementId is not { Length: > 0 and <= 64 } elementId
-                || request.Cursor is { Length: 0 or > 64 })
+                || request.Cursor is { Length: 0 or > 64 }
+                || (isAction ? !UiaDesktopProtocol.IsValidActionState(expectedState) : expectedState is not null)
+                || (request.Operation == "set_value"
+                    ? request.Value is null or { Length: > UiaDesktopProtocol.MaximumActionValueLength } || request.Value.Contains('\0', StringComparison.Ordinal)
+                    : request.Value is not null))
             {
-                return Failure(BridgeErrorCodes.InvalidValue);
+                return Failure(BridgeErrorCodes.InvalidValue, actionApplied: isAction ? false : null);
+            }
+
+            if (isAction)
+            {
+                return request.Cursor is null
+                    ? await ApplyAsync(worker!, request.Operation!, elementId, request.Value, expectedState!)
+                    : Failure(BridgeErrorCodes.InvalidValue, actionApplied: false);
             }
 
             var command = request.Operation switch
@@ -194,6 +209,37 @@ internal static class UiaDesktopCommand
 
             var reply = await worker!.ExchangeAsync(command, lifetime.Token);
             return CheckTarget(target) ?? FromWorker(reply);
+        }
+
+        async Task<UiaDesktopReply> ApplyAsync(UiaWorkerProcess currentWorker, string operation, string elementId, string? value, string expectedState)
+        {
+            var prepared = await currentWorker.ExchangeAsync(
+                new UiaWorkerRequest("prepare", ElementId: elementId, Value: value, Action: operation, ExpectedActionState: expectedState), lifetime.Token);
+            if (CheckTarget(target) is { } unavailable)
+            {
+                unavailable.ActionApplied = false;
+                return unavailable;
+            }
+
+            if (prepared.Error is { } error)
+            {
+                return FromWorkerError(error, actionApplied: false);
+            }
+
+            if (prepared.PreparationToken is not { Length: > 0 } token)
+            {
+                return Failure(BridgeErrorCodes.InspectorError, terminal: true, actionApplied: false);
+            }
+
+            var applied = await currentWorker.ExchangeAsync(
+                new UiaWorkerRequest(operation, ElementId: elementId, Value: value, PreparationToken: token), lifetime.Token, mutation: true);
+            return applied.Error switch
+            {
+                null => new UiaDesktopReply { ActionApplied = true },
+                UiaDesktopProtocol.ActionOutcomeUnknown => Failure(UiaDesktopProtocol.ActionOutcomeUnknown, terminal: true),
+                "OUTCOME_UNKNOWN" => Failure(UiaDesktopProtocol.ActionOutcomeUnknown),
+                _ => FromWorkerError(applied.Error, actionApplied: false),
+            };
         }
 
         async Task<int> FinishAsync()
@@ -212,7 +258,7 @@ internal static class UiaDesktopCommand
     {
         try
         {
-            return UiaTarget.SelectWindow(window, workerPath);
+            return UiaTarget.SelectWindow(window, workerPath, allowActions: true);
         }
         catch (Exception exception) when (exception is ArgumentException or IOException or InvalidOperationException
                                           or SecurityException or UnauthorizedAccessException or Win32Exception)
@@ -303,8 +349,7 @@ internal static class UiaDesktopCommand
     {
         if (reply.Error is { } error)
         {
-            return Failure(error, terminal: error is BridgeErrorCodes.InspectorError or BridgeErrorCodes.TargetExited
-                or BridgeErrorCodes.Timeout or BridgeErrorCodes.TargetNotAttached or UiaDesktopProtocol.WindowNotFound);
+            return FromWorkerError(error);
         }
 
         return new UiaDesktopReply
@@ -315,6 +360,10 @@ internal static class UiaDesktopCommand
             ForeignProcessSubtreeSkipped = reply.ForeignProcessSubtreeSkipped,
         };
     }
+
+    private static UiaDesktopReply FromWorkerError(string error, bool? actionApplied = null)
+        => Failure(error, terminal: error is BridgeErrorCodes.InspectorError or BridgeErrorCodes.TargetExited
+            or BridgeErrorCodes.Timeout or BridgeErrorCodes.TargetNotAttached or UiaDesktopProtocol.WindowNotFound, actionApplied: actionApplied);
 
     private static UiaDesktopElement ToDesktopElement(UiaWorkerElement element) => new()
     {
@@ -330,9 +379,17 @@ internal static class UiaDesktopCommand
         IsOffscreen = element.IsOffscreen,
         IsPassword = element.IsPassword,
         Patterns = element.Patterns,
+        Value = element.IsPassword ? null : element.Value,
+        IsReadOnly = element.IsPassword ? null : element.IsReadOnly,
+        ToggleState = element.ToggleState,
+        ValueTruncated = !element.IsPassword && element.ValueTruncated,
+        InvokeActionState = element.InvokeActionState,
+        SetValueActionState = element.SetValueActionState,
+        ToggleActionState = element.ToggleActionState,
     };
 
-    private static UiaDesktopReply Failure(string code, bool terminal = false) => new() { Error = code, Terminal = terminal };
+    private static UiaDesktopReply Failure(string code, bool terminal = false, bool? actionApplied = null)
+        => new() { Error = code, Terminal = terminal, ActionApplied = actionApplied };
 
     private static async Task<int> FailAsync(Stream output, string code)
     {

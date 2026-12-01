@@ -9,7 +9,7 @@ using Snoop.Next.Localization;
 
 internal partial class McpWriteConsentDialog
 {
-    public McpWriteConsentDialog(McpWritePromptRequest request, string processName)
+    public McpWriteConsentDialog(McpWritePromptRequest request, string processName, WindowInfo? target)
     {
         this.Request = request;
         this.InitializeComponent();
@@ -29,7 +29,11 @@ internal partial class McpWriteConsentDialog
         this.McpWriteApproveSessionButton.IsEnabled = request.CanApproveSession;
         this.McpWriteSessionHint.Visibility = this.McpWriteApproveSessionButton.Visibility =
             request.CanApproveSession ? Visibility.Visible : Visibility.Collapsed;
-        if (request.IsScrollIntoView)
+        if (request.WindowHandle is { } hwnd && request.UiaAction is { } action && target is not null)
+        {
+            this.ShowUiaActionRequest(target, hwnd, action);
+        }
+        else if (request.IsScrollIntoView)
         {
             this.ShowScrollIntoViewRequest();
         }
@@ -79,6 +83,41 @@ internal partial class McpWriteConsentDialog
         this.McpWriteValueTypeLabel.Visibility = this.McpWriteValueType.Visibility = Visibility.Collapsed;
         this.McpWriteValueLabel.Visibility = this.McpWriteValue.Visibility = Visibility.Collapsed;
         this.McpWriteModeLabel.Visibility = this.McpWriteMode.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowUiaActionRequest(WindowInfo target, long hwnd, string action)
+    {
+        this.SetBinding(TitleProperty, new LocExtension("Mcp.Uia.ActionTitle").CreateBinding());
+        this.McpWritePrompt.SetBinding(TextBlock.TextProperty, new LocExtension("Mcp.Uia.ActionPrompt").CreateBinding());
+        this.McpWriteOnceHint.SetBinding(TextBlock.TextProperty, new LocExtension("Mcp.Uia.ActionHint").CreateBinding());
+        this.McpWriteActionLabel.Visibility = this.McpWriteAction.Visibility = Visibility.Visible;
+        this.McpWriteAction.SetBinding(TextBlock.TextProperty, new LocExtension(action switch
+        {
+            "set_value" => "Mcp.Uia.SetValue",
+            "toggle" => "Mcp.Uia.Toggle",
+            _ => "Mcp.Uia.Invoke",
+        }).CreateBinding());
+        this.McpWritePropertyLabel.Visibility = this.McpWriteProperty.Visibility = Visibility.Collapsed;
+        this.McpWriteValueTypeLabel.Visibility = this.McpWriteValueType.Visibility = Visibility.Collapsed;
+        this.McpWriteModeLabel.Visibility = this.McpWriteMode.Visibility = Visibility.Collapsed;
+        this.McpWriteValueLabel.Visibility = this.McpWriteValue.Visibility = action == "set_value" ? Visibility.Visible : Visibility.Collapsed;
+        this.McpWriteValue.Text = this.Request.ValuePreview;
+        if (this.Request.BeforePreview is { } before)
+        {
+            this.McpWriteBeforeValue.Text = before;
+            this.McpWriteBeforeValue.Visibility = this.McpWriteBeforeValueLabel.Visibility = Visibility.Visible;
+            if (this.Request.BeforePreviewTruncated)
+            {
+                this.McpWriteBeforeValueLabel.SetBinding(TextBlock.TextProperty, new LocExtension("Mcp.Uia.BeforeTruncated").CreateBinding());
+            }
+        }
+
+        this.McpWriteWindowTitle.Text = McpUiaPrompts.EscapeLabel(target.WindowTitle);
+        this.McpWriteWindowHandle.Text = hwnd.ToString(CultureInfo.InvariantCulture);
+        this.McpWriteAutomationId.Text = this.Request.AutomationId is { Length: > 0 } id ? id : "—";
+        this.McpWriteWindowTitle.Visibility = this.McpWriteWindowTitleLabel.Visibility = Visibility.Visible;
+        this.McpWriteWindowHandle.Visibility = this.McpWriteWindowHandleLabel.Visibility = Visibility.Visible;
+        this.McpWriteAutomationId.Visibility = this.McpWriteAutomationIdLabel.Visibility = Visibility.Visible;
     }
 
     private void HandleDeny(object sender, RoutedEventArgs e) => this.Close();

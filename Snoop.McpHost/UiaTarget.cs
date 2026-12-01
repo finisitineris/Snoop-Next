@@ -16,44 +16,59 @@ using Snoop.Bridge.Contracts;
 [SupportedOSPlatform("windows")]
 internal sealed class UiaTarget : IDisposable
 {
+    private static readonly TimeSpan WindowCheckInterval = TimeSpan.FromMilliseconds(250);
     private readonly Process? fixtureProcess;
     private readonly WaitHandle? selectedProcess;
     private readonly RegisteredWaitHandle? selectedProcessExit;
+    private readonly Timer? selectedWindowCheck;
     private readonly string workerPath;
     private readonly SafeWaitHandle job;
     private readonly CancellationTokenSource lifetime = new();
     private int discovering;
     private int disposed;
 
-    private UiaTarget(string workerPath, SafeWaitHandle job, int processId, long creationTime, long? selectedWindow)
+    private UiaTarget(string workerPath, SafeWaitHandle job, int processId, long creationTime, long? selectedWindow, bool allowActions)
     {
         this.workerPath = workerPath;
         this.job = job;
         this.ProcessId = processId;
         this.CreationTime = creationTime;
         this.SelectedWindow = selectedWindow;
+        this.AllowsActions = allowActions;
         this.Lifetime = this.lifetime.Token;
     }
 
     private UiaTarget(Process process, string workerPath, SafeWaitHandle job)
-        : this(workerPath, job, process.Id, process.StartTime.ToUniversalTime().ToFileTimeUtc(), selectedWindow: null)
+        : this(workerPath, job, process.Id, process.StartTime.ToUniversalTime().ToFileTimeUtc(), selectedWindow: null, allowActions: true)
     {
         this.fixtureProcess = process;
         process.Exited += this.OnExited;
         process.EnableRaisingEvents = true;
     }
 
-    private UiaTarget(SafeProcessHandle process, string workerPath, SafeWaitHandle job, int processId, long creationTime, long selectedWindow)
-        : this(workerPath, job, processId, creationTime, selectedWindow)
+    private UiaTarget(SafeProcessHandle process, string workerPath, SafeWaitHandle job, int processId, long creationTime,
+        long selectedWindow, bool allowActions)
+        : this(workerPath, job, processId, creationTime, selectedWindow, allowActions)
     {
         this.selectedProcess = new ProcessWaitHandle(process);
         try
         {
             this.selectedProcessExit = ThreadPool.RegisterWaitForSingleObject(this.selectedProcess,
                 (_, _) => this.CancelTargetLifetime(), null, Timeout.Infinite, executeOnlyOnce: true);
+            if (allowActions)
+            {
+                this.selectedWindowCheck = new Timer(_ =>
+                {
+                    if (!this.Lifetime.IsCancellationRequested && this.SelectedWindowIsGone)
+                    {
+                        this.CancelTargetLifetime();
+                    }
+                }, null, WindowCheckInterval, WindowCheckInterval);
+            }
         }
         catch
         {
+            this.selectedProcessExit?.Unregister(null);
             this.selectedProcess.Dispose();
             this.lifetime.Dispose();
             throw;
@@ -66,11 +81,15 @@ internal sealed class UiaTarget : IDisposable
 
     public long? SelectedWindow { get; }
 
-    public bool AllowsActions => this.SelectedWindow is null;
+    public bool AllowsActions { get; }
 
     public CancellationToken Lifetime { get; }
 
-    internal bool HasExited => this.Lifetime.IsCancellationRequested || this.selectedProcess?.WaitOne(0) == true;
+    internal bool HasExited => this.Lifetime.IsCancellationRequested || this.selectedProcess?.WaitOne(0) == true
+        || this.SelectedWindowIsGone;
+
+    private bool SelectedWindowIsGone => this.AllowsActions && this.SelectedWindow is { } window
+        && !WindowsTargetDiscovery.IsSelectedWindowCurrent(new IntPtr(window), this.ProcessId);
 
     public static UiaTarget StartFixture(string fixturePath, string workerPath, string runDirectory)
     {
@@ -133,7 +152,7 @@ internal sealed class UiaTarget : IDisposable
         return true;
     }
 
-    public static UiaTarget? SelectWindow(long windowHandle, string workerPath)
+    public static UiaTarget? SelectWindow(long windowHandle, string workerPath, bool allowActions = false)
     {
         if (windowHandle == 0 || (IntPtr.Size == 4 && windowHandle is < int.MinValue or > int.MaxValue)
             || !IsWorkerPath(workerPath))
@@ -151,7 +170,7 @@ internal sealed class UiaTarget : IDisposable
         try
         {
             // The selected process is observed through its pinned handle. Only our Workers join this job.
-            return new UiaTarget(process, workerPath, job, processId, creationTime, windowHandle);
+            return new UiaTarget(process, workerPath, job, processId, creationTime, windowHandle, allowActions);
         }
         catch
         {
@@ -178,6 +197,10 @@ internal sealed class UiaTarget : IDisposable
         if (this.SelectedWindow is { } selectedWindow)
         {
             info.ArgumentList.Add(selectedWindow.ToString(CultureInfo.InvariantCulture));
+            if (this.AllowsActions)
+            {
+                info.ArgumentList.Add("--allow-actions");
+            }
         }
 
         // The Worker waits for its first request, which is sent only after job assignment.
@@ -194,14 +217,19 @@ internal sealed class UiaTarget : IDisposable
         using var caller = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, this.Lifetime);
         try
         {
+            if (this.HasExited)
+            {
+                return new(Error: BridgeErrorCodes.TargetExited);
+            }
+
             if (caller.IsCancellationRequested)
             {
-                return new(Error: this.Lifetime.IsCancellationRequested ? BridgeErrorCodes.TargetExited : BridgeErrorCodes.Cancelled);
+                return new(Error: BridgeErrorCodes.Cancelled);
             }
 
             using var worker = this.StartWorker();
             var result = await worker.ExchangeAsync(new("discover"), caller.Token);
-            return this.Lifetime.IsCancellationRequested ? new(Error: BridgeErrorCodes.TargetExited) : result;
+            return this.HasExited ? new(Error: BridgeErrorCodes.TargetExited) : result;
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or Win32Exception)
         {
@@ -222,6 +250,7 @@ internal sealed class UiaTarget : IDisposable
                 this.fixtureProcess.Exited -= this.OnExited;
             }
 
+            this.selectedWindowCheck?.Dispose();
             this.selectedProcessExit?.Unregister(null);
             this.job.Dispose();
             try

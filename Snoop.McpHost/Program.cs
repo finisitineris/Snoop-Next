@@ -39,7 +39,8 @@ internal static class Program
 
         var uiaFixture = args.Length == 5 && args[1] == "--uia-fixture";
         var uiaReadOnly = args.Length == 4 && args[1] == "--uia-readonly";
-        if ((args.Length != 1 && !uiaFixture && !uiaReadOnly)
+        var uiaWindow = args.Length == 6 && args[1] == "--uia-window";
+        if ((args.Length != 1 && !uiaFixture && !uiaReadOnly && !uiaWindow)
             || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var port)
             || port is < 1 or > 65535
             || !Console.IsInputRedirected)
@@ -65,7 +66,7 @@ internal static class Program
         }
 
         UiaTarget? uiaTarget = null;
-        if (uiaFixture || uiaReadOnly)
+        if (uiaFixture || uiaReadOnly || uiaWindow)
         {
             if (!OperatingSystem.IsWindows())
             {
@@ -85,7 +86,26 @@ internal static class Program
                         return ReportStartupFailure(McpHostControl.StartFailed);
                     }
 
-                    uiaTarget = UiaTarget.SelectWindow(window, args[3]);
+                    if (uiaWindow)
+                    {
+                        if (!int.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out var processId) || processId <= 0
+                            || !long.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out var creationTime) || creationTime <= 0)
+                        {
+                            return ReportStartupFailure(McpHostControl.StartFailed);
+                        }
+
+                        uiaTarget = UiaTarget.SelectWindow(window, args[5], allowActions: true);
+                        if (uiaTarget is not null && (uiaTarget.ProcessId != processId || uiaTarget.CreationTime != creationTime || uiaTarget.HasExited))
+                        {
+                            uiaTarget.Dispose();
+                            return ReportStartupFailure(McpHostControl.StartFailed);
+                        }
+                    }
+                    else
+                    {
+                        uiaTarget = UiaTarget.SelectWindow(window, args[3]);
+                    }
+
                     if (uiaTarget is null)
                     {
                         return ReportStartupFailure(McpHostControl.StartFailed);
@@ -204,11 +224,12 @@ internal static class Program
     private static void RegisterWindowsTools(IMcpServerBuilder mcp, McpAttachConsent consent, McpClientRegistry clients,
         McpAuditWriter audit, UiaTarget? uiaTarget)
     {
-        if (uiaTarget is { AllowsActions: false })
+        if (uiaTarget is { SelectedWindow: not null })
         {
-            var readOnly = new McpUiaTools(consent, audit);
-            mcp.WithListToolsHandler((_, _) => ValueTask.FromResult(new ListToolsResult { Tools = McpUiaTools.ReadOnlyDefinitions }))
-                .WithCallToolHandler(readOnly.CallAsync);
+            var selected = new McpUiaTools(consent, audit);
+            var selectedDefinitions = uiaTarget.AllowsActions ? McpUiaTools.Definitions : McpUiaTools.ReadOnlyDefinitions;
+            mcp.WithListToolsHandler((_, _) => ValueTask.FromResult(new ListToolsResult { Tools = selectedDefinitions }))
+                .WithCallToolHandler(selected.CallAsync);
             return;
         }
 

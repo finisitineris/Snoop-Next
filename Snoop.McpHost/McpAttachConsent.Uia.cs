@@ -201,6 +201,11 @@ internal sealed partial class McpAttachConsent
             }
 
             session = current;
+            if (this.GetUiaAvailabilityError(principal, session.Target, lifetime.Token) is { } unavailable)
+            {
+                return WriteFailure(unavailable);
+            }
+
             if (this.pendingUiaWrite is not null)
             {
                 return WriteFailure(BridgeErrorCodes.RateLimited);
@@ -308,6 +313,7 @@ internal sealed partial class McpAttachConsent
                     element.AutomationId,
                     element.ControlType,
                     before = action == "set_value" ? element.Value : action == "toggle" ? element.ToggleState : null,
+                    beforeTruncated = action == "set_value" && element.ValueTruncated,
                     proposedValue = value,
                 }, JsonSerializerOptions.Web);
                 var prompt = string.Join("\t", "UIA_ACTION_PROMPT1", requestId.ToString("N"), clientId.ToString("N"),
@@ -389,6 +395,7 @@ internal sealed partial class McpAttachConsent
         element.IsPassword,
         element.Patterns,
         Value = includeValues ? element.Value : null,
+        ValueTruncated = includeValues && element.Value is not null ? element.ValueTruncated : (bool?)null,
         IsReadOnly = includeValues ? element.IsReadOnly : null,
         ToggleState = includeValues ? element.ToggleState : null,
     };
@@ -415,7 +422,7 @@ internal sealed partial class McpAttachConsent
     };
 
     private string? GetUiaAvailabilityError(ClaimsPrincipal principal, UiaTarget target, CancellationToken cancellationToken)
-        => target.Lifetime.IsCancellationRequested ? BridgeErrorCodes.TargetExited
+        => target.HasExited ? BridgeErrorCodes.TargetExited
             : this.GetWriteAvailabilityError(principal, cancellationToken);
 
     private UiaSession? FindUiaUnderGate(ClaimsPrincipal principal, Guid id)

@@ -7,6 +7,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Automation;
 using Microsoft.Win32.SafeHandles;
@@ -30,6 +31,7 @@ internal sealed class WindowsUiaSession : IDisposable
     private readonly int processId;
     private readonly SafeProcessHandle process;
     private readonly IntPtr selectedWindow;
+    private readonly bool allowsActions;
     private readonly bool targetIdentityVerified;
     private readonly Dictionary<string, ElementEntry> handles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ElementEntry> handlesByRuntimeKey = new(StringComparer.Ordinal);
@@ -38,15 +40,16 @@ internal sealed class WindowsUiaSession : IDisposable
     private ElementEntry? root;
     private PreparedAction? preparation;
 
-    public WindowsUiaSession(int processId, long creationTime, IntPtr selectedWindow)
+    public WindowsUiaSession(int processId, long creationTime, IntPtr selectedWindow, bool allowActions)
     {
         this.processId = processId;
         this.selectedWindow = selectedWindow;
+        this.allowsActions = allowActions;
         this.process = NativeMethods.OpenProcess(QueryLimitedInformation | Synchronize, false, processId);
         this.targetIdentityVerified = this.VerifyTargetIdentity(creationTime);
     }
 
-    private bool IsReadOnly => this.selectedWindow != IntPtr.Zero;
+    private bool IsWindowScoped => this.selectedWindow != IntPtr.Zero;
 
     public UiaWorkerReply Handle(UiaWorkerRequest request)
     {
@@ -58,7 +61,7 @@ internal sealed class WindowsUiaSession : IDisposable
             }
 
             if (!this.targetIdentityVerified
-                || (this.IsReadOnly && request.Operation is not ("discover" or "open" or "tree" or "inspect")))
+                || (!this.allowsActions && request.Operation is not ("discover" or "open" or "tree" or "inspect")))
             {
                 return new UiaWorkerReply(Error: "ACCESS_DENIED");
             }
@@ -101,7 +104,7 @@ internal sealed class WindowsUiaSession : IDisposable
             return false;
         }
 
-        if (this.IsReadOnly)
+        if (this.IsWindowScoped)
         {
             return true;
         }
@@ -117,7 +120,7 @@ internal sealed class WindowsUiaSession : IDisposable
         var windows = new List<UiaWorkerWindow>();
         var title = new StringBuilder(MaxTextLength + 1);
         var className = new StringBuilder(MaxTextLength + 1);
-        if (this.IsReadOnly)
+        if (this.IsWindowScoped)
         {
             CollectWindow(this.selectedWindow, IntPtr.Zero);
             return new UiaWorkerReply(Windows: windows.ToArray());
@@ -134,7 +137,7 @@ internal sealed class WindowsUiaSession : IDisposable
                 && NativeMethods.GetClassNameW(handle, className, className.Capacity) > 0)
             {
                 var name = className.ToString();
-                if (this.IsReadOnly || name.StartsWith("WindowsForms10.", StringComparison.Ordinal))
+                if (this.IsWindowScoped || name.StartsWith("WindowsForms10.", StringComparison.Ordinal))
                 {
                     // For a different process, GetWindowText reads the caption without sending WM_GETTEXT.
                     var titleLength = NativeMethods.GetWindowTextW(handle, title, title.Capacity);
@@ -181,7 +184,7 @@ internal sealed class WindowsUiaSession : IDisposable
 
     private bool OwnsVisibleWindow(IntPtr handle)
         => handle != IntPtr.Zero
-           && (!this.IsReadOnly || (handle == this.selectedWindow && NativeMethods.GetAncestor(handle, GaRoot) == handle))
+           && (!this.IsWindowScoped || (handle == this.selectedWindow && NativeMethods.GetAncestor(handle, GaRoot) == handle))
            && NativeMethods.GetWindowThreadProcessId(handle, out var owner) != 0
            && owner == this.processId
            && NativeMethods.IsWindowVisible(handle);
@@ -222,8 +225,9 @@ internal sealed class WindowsUiaSession : IDisposable
     private UiaWorkerReply Inspect(string? elementId, bool includeSupportedPatterns)
     {
         var entry = this.Resolve(elementId);
-        var snapshot = Describe(entry, includeValues: !this.IsReadOnly, includeSupportedPatterns: this.IsReadOnly && includeSupportedPatterns);
-        if (this.IsReadOnly)
+        var snapshot = Describe(entry, includeValues: this.allowsActions,
+            includeSupportedPatterns: this.IsWindowScoped && includeSupportedPatterns);
+        if (this.IsWindowScoped)
         {
             this.Resolve(entry.Id);
         }
@@ -233,7 +237,7 @@ internal sealed class WindowsUiaSession : IDisposable
 
     private UiaWorkerReply ReadTree(UiaWorkerRequest request)
     {
-        var maximumDepth = this.IsReadOnly ? UiaWorkerLimits.ReadOnlyTreeDepth : MaxDepth;
+        var maximumDepth = this.IsWindowScoped ? UiaWorkerLimits.ReadOnlyTreeDepth : MaxDepth;
         if (request.Depth < 0 || request.Depth > maximumDepth || request.PageSize is < 1 or > MaxPageSize)
         {
             return new UiaWorkerReply(Error: "INVALID_ARGUMENT");
@@ -260,7 +264,7 @@ internal sealed class WindowsUiaSession : IDisposable
         var page = new List<UiaWorkerElement>(request.PageSize);
         var newHandles = new List<ElementEntry>(request.PageSize);
         var retiredHandles = new HashSet<string>(StringComparer.Ordinal);
-        var scopedPositions = this.IsReadOnly ? new List<TreePosition>(request.PageSize) : null;
+        var scopedPositions = this.IsWindowScoped ? new List<TreePosition>(request.PageSize) : null;
         var foreignProcessSubtreeSkipped = false;
         while (position is not null && page.Count < request.PageSize)
         {
@@ -342,7 +346,7 @@ internal sealed class WindowsUiaSession : IDisposable
         }
 
         return new UiaWorkerReply(Nodes: page.ToArray(), NextCursor: nextCursor,
-            ForeignProcessSubtreeSkipped: this.IsReadOnly ? foreignProcessSubtreeSkipped : null);
+            ForeignProcessSubtreeSkipped: this.IsWindowScoped ? foreignProcessSubtreeSkipped : null);
     }
 
     private static string? GetRuntimeKey(AutomationElement element)
@@ -426,6 +430,17 @@ internal sealed class WindowsUiaSession : IDisposable
         this.preparation = null;
         var target = this.Resolve(request.ElementId);
         var action = CaptureAction(target, request.Action, request.Value);
+        if (request.ExpectedActionState is { } expected
+            && !string.Equals(expected, GetActionState(target.Id, request.Action!, action.Fingerprint, action.RuntimeId), StringComparison.Ordinal))
+        {
+            return new UiaWorkerReply(Error: "TARGET_CHANGED");
+        }
+
+        if (this.IsWindowScoped)
+        {
+            this.Resolve(target.Id);
+        }
+
         var token = NewId();
         this.preparation = new PreparedAction(token, request.Action!, target.Id, request.Value, action.Fingerprint, action.RuntimeId, Stopwatch.GetTimestamp());
         return new UiaWorkerReply(Element: action.Preview, PreparationToken: token);
@@ -450,6 +465,11 @@ internal sealed class WindowsUiaSession : IDisposable
         if (action.Fingerprint != prepared.Fingerprint || !action.RuntimeId.AsSpan().SequenceEqual(prepared.RuntimeId))
         {
             return new UiaWorkerReply(Error: "TARGET_CHANGED");
+        }
+
+        if (this.IsWindowScoped)
+        {
+            this.Resolve(target.Id);
         }
 
         try
@@ -518,13 +538,12 @@ internal sealed class WindowsUiaSession : IDisposable
                 }
 
                 var before = setValue.Current.Value;
-                if (before.Length > MaxTextLength)
+                return new ActionCandidate(preview with
                 {
-                    throw new UiaFailure("RESOURCE_LIMIT");
-                }
-
-                return new ActionCandidate(preview with { Value = before, IsReadOnly = false }, fingerprint with { Value = before },
-                    runtimeId, () => setValue.SetValue(value!));
+                    Value = Clip(before),
+                    IsReadOnly = false,
+                    ValueTruncated = before.Length > MaxTextLength,
+                }, fingerprint with { ValueHash = HashValue(before) }, runtimeId, () => setValue.SetValue(value!));
             default:
                 throw new UiaFailure("UNSUPPORTED");
         }
@@ -563,11 +582,101 @@ internal sealed class WindowsUiaSession : IDisposable
         }
 
         var password = current.IsPassword;
-        var readValue = includeValues && !password && value is not null;
-        return new UiaWorkerElement(entry.Id, entry.ParentId, entry.Depth, Clip(current.Name), Clip(current.AutomationId),
-            Clip(current.ClassName), Clip(current.ControlType?.ProgrammaticName), Clip(current.FrameworkId), current.IsEnabled,
-            current.IsOffscreen, password, patterns.ToArray(), readValue ? Clip(value!.Current.Value) : null,
-            readValue ? value!.Current.IsReadOnly : null, includeValues ? toggle?.Current.ToggleState.ToString() : null);
+        (string? Text, bool? IsReadOnly) valueData = default;
+        if (includeValues && !password)
+        {
+            try
+            {
+                if ((includeSupportedPatterns ? TryPattern<ValuePattern>(element, ValuePattern.Pattern) : value) is { } valuePattern)
+                {
+                    var state = valuePattern.Current;
+                    valueData = (state.Value, state.IsReadOnly);
+                }
+            }
+            catch (Exception exception) when (includeSupportedPatterns && IsProviderFailure(exception))
+            {
+                // A provider can report support while failing to return optional action metadata.
+            }
+        }
+
+        string? toggleState = null;
+        if (includeValues)
+        {
+            try
+            {
+                var togglePattern = includeSupportedPatterns ? TryPattern<TogglePattern>(element, TogglePattern.Pattern) : toggle;
+                toggleState = togglePattern?.Current.ToggleState.ToString();
+            }
+            catch (Exception exception) when (includeSupportedPatterns && IsProviderFailure(exception))
+            {
+                // Keep the remaining inspection metadata available.
+            }
+        }
+
+        var (currentValue, isReadOnly) = valueData;
+        var name = current.Name;
+        var automationId = current.AutomationId;
+        var className = current.ClassName;
+        var controlType = current.ControlType?.ProgrammaticName;
+        var snapshot = new UiaWorkerElement(entry.Id, entry.ParentId, entry.Depth, Clip(name), Clip(automationId),
+            Clip(className), Clip(controlType), Clip(current.FrameworkId), current.IsEnabled, current.IsOffscreen, password,
+            patterns.ToArray(), currentValue is null ? null : Clip(currentValue), isReadOnly, toggleState,
+            ValueTruncated: currentValue?.Length > MaxTextLength);
+        if (!includeValues || !includeSupportedPatterns || !snapshot.IsEnabled || password || controlType is null)
+        {
+            return snapshot;
+        }
+
+        var canInvoke = patterns.Contains("Invoke", StringComparer.Ordinal);
+        var canSetValue = currentValue is not null && isReadOnly == false;
+        if (!canInvoke && !canSetValue && toggleState is null)
+        {
+            return snapshot;
+        }
+
+        try
+        {
+            var fingerprint = new ActionFingerprint(name, automationId, className, controlType, current.NativeWindowHandle, null, null);
+            var runtimeId = element.GetRuntimeId();
+            return snapshot with
+            {
+                InvokeActionState = canInvoke ? GetActionState(entry.Id, "invoke", fingerprint, runtimeId) : null,
+                SetValueActionState = canSetValue
+                    ? GetActionState(entry.Id, "set_value", fingerprint with { ValueHash = HashValue(currentValue!) }, runtimeId) : null,
+                ToggleActionState = toggleState is not null
+                    ? GetActionState(entry.Id, "toggle", fingerprint with { ToggleState = toggleState }, runtimeId) : null,
+            };
+        }
+        catch (Exception exception) when (IsProviderFailure(exception))
+        {
+            return snapshot;
+        }
+    }
+
+    private static string HashValue(string value) => Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(value.AsSpan())));
+
+    private static string GetActionState(string elementId, string action, ActionFingerprint fingerprint, int[] runtimeId)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        AppendText(elementId);
+        AppendText(action);
+        AppendText(fingerprint.Name);
+        AppendText(fingerprint.AutomationId);
+        AppendText(fingerprint.ClassName);
+        AppendText(fingerprint.ControlType);
+        AppendText(fingerprint.ValueHash);
+        AppendText(fingerprint.ToggleState);
+        Span<int> nativeIdentity = stackalloc int[] { fingerprint.WindowHandle, runtimeId.Length };
+        hash.AppendData(MemoryMarshal.AsBytes(nativeIdentity));
+        hash.AppendData(MemoryMarshal.AsBytes(runtimeId.AsSpan()));
+        return Convert.ToHexString(hash.GetHashAndReset());
+
+        void AppendText(string? value)
+        {
+            Span<int> length = stackalloc int[] { value?.Length ?? -1 };
+            hash.AppendData(MemoryMarshal.AsBytes(length));
+            hash.AppendData(MemoryMarshal.AsBytes(value.AsSpan()));
+        }
     }
 
     private static TPattern? TryPattern<TPattern>(AutomationElement element, AutomationPattern pattern)
@@ -608,7 +717,7 @@ internal sealed class WindowsUiaSession : IDisposable
     private sealed record TreeCursor(string RootId, int Depth, int PageSize, TreePosition Position);
 
     private sealed record ActionFingerprint(
-        string Name, string AutomationId, string ClassName, string ControlType, int WindowHandle, string? Value, string? ToggleState);
+        string Name, string AutomationId, string ClassName, string ControlType, int WindowHandle, string? ValueHash, string? ToggleState);
 
     private sealed record ActionCandidate(UiaWorkerElement Preview, ActionFingerprint Fingerprint, int[] RuntimeId, Action Apply);
 

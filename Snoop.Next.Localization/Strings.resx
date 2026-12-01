@@ -241,7 +241,7 @@
   <data name="UiaInspector.ReadingChildren" xml:space="preserve"><value>Reading child elements…</value></data>
   <data name="UiaInspector.ReadingElement" xml:space="preserve"><value>Reading element details…</value></data>
   <data name="UiaInspector.Refreshing" xml:space="preserve"><value>Refreshing the Control View…</value></data>
-  <data name="UiaInspector.Ready" xml:space="preserve"><value>Connected · Read-only</value></data>
+  <data name="UiaInspector.Ready" xml:space="preserve"><value>Connected</value></data>
   <data name="UiaInspector.Partial" xml:space="preserve"><value>More children are available for this branch.</value></data>
   <data name="UiaInspector.ForeignSubtree" xml:space="preserve"><value>Skipped controls owned by another process.</value></data>
   <data name="UiaInspector.Timeout" xml:space="preserve"><value>The UI Automation provider timed out. Refresh to try again.</value></data>
@@ -252,4 +252,47 @@
   <data name="UiaInspector.TargetUnavailable" xml:space="preserve"><value>The target window is no longer available.</value></data>
   <data name="UiaInspector.Disconnected" xml:space="preserve"><value>The UI Automation session ended.</value></data>
   <data name="UiaInspector.DisconnectedTimeout" xml:space="preserve"><value>The UI Automation provider timed out and the session ended.</value></data>
+  <data name="UiaInspector.CurrentValue" xml:space="preserve"><value>Current value</value></data>
+  <data name="UiaInspector.CurrentValuePreview" xml:space="preserve"><value>Current value preview</value></data>
+  <data name="UiaInspector.ReadOnlyValue" xml:space="preserve"><value>Read-only value</value></data>
+  <data name="UiaInspector.ToggleState" xml:space="preserve"><value>Toggle state</value></data>
+  <data name="UiaInspector.ToggleOn" xml:space="preserve"><value>On</value></data>
+  <data name="UiaInspector.ToggleOff" xml:space="preserve"><value>Off</value></data>
+  <data name="UiaInspector.ToggleIndeterminate" xml:space="preserve"><value>Indeterminate</value></data>
+  <data name="UiaInspector.Actions" xml:space="preserve"><value>Actions</value></data>
+  <data name="UiaInspector.Invoke" xml:space="preserve"><value>Invoke</value></data>
+  <data name="UiaInspector.Toggle" xml:space="preserve"><value>Toggle</value></data>
+  <data name="UiaInspector.NewValue" xml:space="preserve"><value>New value</value></data>
+  <data name="UiaInspector.ApplyValue" xml:space="preserve"><value>Apply value</value></data>
+  <data name="UiaInspector.ApplyingAction" xml:space="preserve"><value>Applying action…</value></data>
+  <data name="UiaInspector.ActionApplied" xml:space="preserve"><value>Action applied.</value></data>
+  <data name="UiaInspector.ActionTargetChanged" xml:space="preserve"><value>The selected element changed before the action could run. Review its current details.</value></data>
+  <data name="UiaInspector.ActionUnavailable" xml:space="preserve"><value>The selected element no longer supports this action.</value></data>
+  <data name="UiaInspector.ActionFailed" xml:space="preserve"><value>Could not apply the action.</value></data>
+  <data name="UiaInspector.ActionOutcomeUnknown" xml:space="preserve"><value>The action may have been applied. Check the target window before trying again.</value></data>
+  <data name="Mcp.Uia.Scope" xml:space="preserve"><value>UI Automation window</value></data>
+  <data name="Mcp.Uia.SelectWindow" xml:space="preserve"><value>Select a visible UI Automation window in the Launcher and reopen this dashboard.</value></data>
+  <data name="Mcp.Uia.ChangeWindow" xml:space="preserve"><value>To change the scope, stop the Host, choose a window in the Launcher, and reopen this dashboard.</value></data>
+  <data name="Mcp.Uia.TargetIdentity" xml:space="preserve"><value>{0} · PID {1} · HWND {2} · Started {3:yyyy-MM-dd HH:mm:ss.fffffff} UTC</value></data>
+  <data name="Mcp.Uia.ErrorTargetUnavailable" xml:space="preserve"><value>The selected window is no longer available.</value></data>
+  <data name="Mcp.Uia.ErrorWorkerMissing" xml:space="preserve"><value>The packaged UI Automation Worker is missing. Reinstall Snoop Next or extract the full portable package.</value></data>
+  <data name="Mcp.Uia.WriteModeHint" xml:space="preserve"><value>Paired clients can request UI Automation actions for this window. Each action needs local approval.</value></data>
+  <data name="Mcp.Uia.WindowTitle" xml:space="preserve"><value>Window title</value></data>
+  <data name="Mcp.Uia.WindowHandle" xml:space="preserve"><value>Window handle</value></data>
+  <data name="Mcp.Uia.AutomationId" xml:space="preserve"><value>Automation ID</value></data>
+  <data name="Mcp.Uia.AttachTitle" xml:space="preserve"><value>MCP UI Automation attachment</value></data>
+  <data name="Mcp.Uia.AttachPrompt" xml:space="preserve"><value>A paired MCP client requests approval to attach to this UI Automation window.</value></data>
+  <data name="Mcp.Uia.AttachHint" xml:space="preserve"><value>Approving gives this client permission to inspect this window through UI Automation.</value></data>
+  <data name="Mcp.Uia.ActionTitle" xml:space="preserve"><value>MCP UI Automation action request</value></data>
+  <data name="Mcp.Uia.ActionPrompt" xml:space="preserve"><value>A paired MCP client requests an action on this UI Automation element.</value></data>
+  <data name="Mcp.Uia.ActionHint" xml:space="preserve"><value>Allow once authorizes the displayed action on this element.</value></data>
+  <data name="Mcp.Uia.Invoke" xml:space="preserve"><value>Invoke</value></data>
+  <data name="Mcp.Uia.SetValue" xml:space="preserve"><value>Set value</value></data>
+  <data name="Mcp.Uia.BeforeTruncated" xml:space="preserve"><value>Current value (truncated)</value></data>
+  <data name="Mcp.Uia.Toggle" xml:space="preserve"><value>Toggle</value></data>
+  <data name="Mcp.Uia.AuditList" xml:space="preserve"><value>List UI Automation windows</value></data>
+  <data name="Mcp.Uia.AuditAttach" xml:space="preserve"><value>Request UI Automation attachment</value></data>
+  <data name="Mcp.Uia.AuditTree" xml:space="preserve"><value>Read UI Automation tree</value></data>
+  <data name="Mcp.Uia.AuditInspect" xml:space="preserve"><value>Inspect UI Automation element</value></data>
+  <data name="Mcp.Uia.AuditAction" xml:space="preserve"><value>Request UI Automation action</value></data>
 </root>

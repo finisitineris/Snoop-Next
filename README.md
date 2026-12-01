@@ -12,7 +12,7 @@ Get the portable ZIP and its SHA-256 file from [Snoop Next Releases](https://git
 
 The portable launcher uses the inherited Snoop settings and log locations. Use a separate Windows user profile when evaluating Snoop Next alongside upstream Snoop. See the [portable preview guide](docs/next/portable-preview.md) for the acceptance scope and release assets.
 
-Choose **UIA** in the launcher to inspect the read-only UI Automation tree of a desktop window. [Desktop UIA inspection](docs/next/uia-desktop-attach.md)
+Choose **UIA** in the launcher to inspect a desktop window and use the UI Automation actions its controls support. [Desktop UIA inspection and actions](docs/next/uia-desktop-attach.md)
 
 ## Optional MCP dashboard
 
@@ -23,6 +23,8 @@ the service stops. The read-only `list_processes` tool lists visible WPF process
 Windows user and session.
 The MCP dashboard keeps the latest 128 activity records for the current launcher run. Each row shows the UTC
 time, operation, outcome and request ID. Stopping the service keeps the rows available until the next start.
+
+To pair an MCP client with a UIA window, select that window in **UIA** mode before opening the dashboard. [Desktop UIA actions](docs/next/uia-desktop-actions.md)
 
 ## Preview validation scope
 

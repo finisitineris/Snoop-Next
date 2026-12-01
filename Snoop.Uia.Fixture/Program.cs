@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 internal static class Program
@@ -17,9 +18,11 @@ internal static class Program
     private static int Main(string[] args)
     {
         var hostedButton = args.Length == 5 && args[0] == "--hosted-button";
+        var siblingWindow = args.Length == 5 && args[4] == "--sibling-window";
         var mainWindow = (args.Length is 4 or 6) && args[0] == "--ready-file" && args[2] == "--state-file"
                          && (args.Length == 4 || (args[4] == "--snapshot-marker" && !string.IsNullOrWhiteSpace(args[5])));
-        if (!hostedButton && !mainWindow)
+        if (!hostedButton && !mainWindow
+            && !(siblingWindow && args[0] == "--ready-file" && args[2] == "--state-file"))
         {
             return 2;
         }
@@ -37,8 +40,63 @@ internal static class Program
         }
 
         using var window = CreateWindow(args[1], args[3], args.Length == 6 ? args[5] : null);
-        Application.Run(window);
+        if (siblingWindow)
+        {
+            RunWindowPair(window, args[1]);
+        }
+        else
+        {
+            Application.Run(window);
+        }
+
         return 0;
+    }
+
+    private static void RunWindowPair(Form window, string readyFile)
+    {
+        using var sibling = new Form { Text = "Snoop UIA sibling window" };
+        sibling.Controls.Add(MakeButton("Sibling", "Snoop UIA sibling button", 16, 16));
+        window.Controls.Add(new TextBox
+        {
+            AccessibleName = "Snoop UIA Password",
+            Location = new Point(400, 64),
+            UseSystemPasswordChar = true,
+            Text = "fixture-secret",
+        });
+        var longPrefix = new string('x', 256);
+        var longValue = new TextBox
+        {
+            AccessibleName = "Snoop UIA Long Value",
+            Location = new Point(400, 86),
+            Text = longPrefix + "original",
+        };
+        window.Controls.Add(longValue);
+        void PublishLongValue() => WriteJson(readyFile + ".value", new { value = longValue.Text });
+        longValue.TextChanged += (_, _) => PublishLongValue();
+        window.Shown += (_, _) =>
+        {
+            WriteJson(readyFile + ".sibling", new { windowHandle = sibling.Handle.ToInt64() });
+            PublishLongValue();
+            _ = Task.Run(() =>
+            {
+                while (Console.ReadLine() is { } command)
+                {
+                    if (command == "CLOSE_SELECTED1")
+                    {
+                        window.BeginInvoke(window.Close);
+                        return;
+                    }
+
+                    if (command == "DRIFT_LONG_VALUE1")
+                    {
+                        window.BeginInvoke(() => longValue.Text = longPrefix + "drift");
+                    }
+                }
+            });
+        };
+        sibling.Show();
+        window.Show();
+        Application.Run();
     }
 
     private static int RunHostedButton(string[] args)

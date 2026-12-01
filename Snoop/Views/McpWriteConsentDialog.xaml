@@ -38,6 +38,9 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <TextBlock x:Name="McpWriteProcessNameLabel" Grid.Row="0" Margin="0,0,12,5"
                                    Text="{local:Loc Mcp.Attach.Process}" />
@@ -72,10 +75,12 @@
                         <TextBlock x:Name="McpWriteBeforeValueLabel" Grid.Row="6" Margin="0,0,12,5" Visibility="Collapsed"
                                    Text="{local:Loc Mcp.Write.BeforeValue}" />
                         <TextBlock x:Name="McpWriteBeforeValue" Grid.Row="6" Grid.Column="1" Margin="0,0,0,5" Visibility="Collapsed" TextWrapping="Wrap"
+                                   AutomationProperties.AutomationId="McpWriteBeforeValue"
                                    AutomationProperties.LabeledBy="{Binding ElementName=McpWriteBeforeValueLabel}" />
                         <TextBlock x:Name="McpWriteValueLabel" Grid.Row="7" Margin="0,0,12,5"
                                    Text="{local:Loc Mcp.Write.Value}" />
                         <TextBlock x:Name="McpWriteValue" Grid.Row="7" Grid.Column="1" Margin="0,0,0,5" TextWrapping="Wrap"
+                                   AutomationProperties.AutomationId="McpWriteValue"
                                    AutomationProperties.LabeledBy="{Binding ElementName=McpWriteValueLabel}" />
                         <TextBlock x:Name="McpWriteModeLabel" Grid.Row="8" Margin="0,0,12,5"
                                    Text="{local:Loc Mcp.Write.Mode}" />
@@ -101,6 +106,20 @@
                                    Text="{local:Loc Mcp.Write.ElementHandle}" />
                         <TextBlock x:Name="McpWriteElementHandle" Grid.Row="13" Grid.Column="1" Margin="0,0,0,5" TextWrapping="Wrap" FontFamily="Consolas"
                                    AutomationProperties.LabeledBy="{Binding ElementName=McpWriteElementHandleLabel}" />
+                        <TextBlock x:Name="McpWriteWindowTitleLabel" Grid.Row="14" Margin="0,0,12,5" Visibility="Collapsed"
+                                   Text="{local:Loc Mcp.Uia.WindowTitle}" />
+                        <TextBlock x:Name="McpWriteWindowTitle" Grid.Row="14" Grid.Column="1" Margin="0,0,0,5" TextWrapping="Wrap"
+                                   Visibility="Collapsed" AutomationProperties.LabeledBy="{Binding ElementName=McpWriteWindowTitleLabel}" />
+                        <TextBlock x:Name="McpWriteWindowHandleLabel" Grid.Row="15" Margin="0,0,12,5" Visibility="Collapsed"
+                                   Text="{local:Loc Mcp.Uia.WindowHandle}" />
+                        <TextBlock x:Name="McpWriteWindowHandle" Grid.Row="15" Grid.Column="1" Margin="0,0,0,5" TextWrapping="Wrap"
+                                   Visibility="Collapsed" FontFamily="Consolas" AutomationProperties.AutomationId="McpWriteWindowHandle"
+                                   AutomationProperties.LabeledBy="{Binding ElementName=McpWriteWindowHandleLabel}" />
+                        <TextBlock x:Name="McpWriteAutomationIdLabel" Grid.Row="16" Margin="0,0,12,5" Visibility="Collapsed"
+                                   Text="{local:Loc Mcp.Uia.AutomationId}" />
+                        <TextBlock x:Name="McpWriteAutomationId" Grid.Row="16" Grid.Column="1" Margin="0,0,0,5" TextWrapping="Wrap"
+                                   Visibility="Collapsed" AutomationProperties.AutomationId="McpWriteAutomationId"
+                                   AutomationProperties.LabeledBy="{Binding ElementName=McpWriteAutomationIdLabel}" />
                     </Grid>
                 </ScrollViewer>
             </Border>
@@ -113,6 +132,7 @@
                 <Button x:Name="McpWriteDenyButton" MinWidth="88" MinHeight="34" IsDefault="True"
                         Content="{local:Loc Mcp.Attach.Deny}" Click="HandleDeny" />
                 <Button x:Name="McpWriteApproveOnceButton" MinWidth="110" MinHeight="34" Margin="8,0,0,0" Visibility="Collapsed"
+                        AutomationProperties.AutomationId="McpWriteApproveOnceButton"
                         Content="{local:Loc Mcp.Write.ApproveOnce}" Click="HandleApproveOnce" />
                 <Button x:Name="McpWriteApproveSessionButton" MinWidth="145" MinHeight="34" Margin="8,0,0,0" Visibility="Collapsed"
                         AutomationProperties.AutomationId="McpWriteApproveSessionButton"

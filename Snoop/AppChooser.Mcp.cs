@@ -31,6 +31,17 @@ public partial class AppChooser
 
     private void OpenMcpDashboard()
     {
+        if (this.mcpHostController is null)
+        {
+            this.mcpHostController = new McpHostController { LaunchApprovedTarget = this.LaunchApprovedMcpTargetAsync };
+            this.mcpHostController.AttachConsentChanged += this.HandleMcpAttachConsentChanged;
+            this.mcpHostController.WriteConsentChanged += this.HandleMcpWriteConsentChanged;
+            this.StateChanged += this.HandleMcpWriteOwnerStateChanged;
+            this.IsVisibleChanged += this.HandleMcpWriteOwnerVisibilityChanged;
+            this.mcpHostController.AttachmentReady += this.SelectMcpAttachedTarget;
+        }
+
+        this.mcpHostController.SelectScope(this.IsUiaTargetMode, this.WindowInfos.CurrentItem as WindowInfo);
         if (this.mcpDashboard is { } dashboard)
         {
             if (dashboard.WindowState == WindowState.Minimized)
@@ -40,16 +51,6 @@ public partial class AppChooser
 
             dashboard.Activate();
             return;
-        }
-
-        if (this.mcpHostController is null)
-        {
-            this.mcpHostController = new McpHostController { LaunchApprovedTarget = this.LaunchApprovedMcpTargetAsync };
-            this.mcpHostController.AttachConsentChanged += this.HandleMcpAttachConsentChanged;
-            this.mcpHostController.WriteConsentChanged += this.HandleMcpWriteConsentChanged;
-            this.StateChanged += this.HandleMcpWriteOwnerStateChanged;
-            this.IsVisibleChanged += this.HandleMcpWriteOwnerVisibilityChanged;
-            this.mcpHostController.AttachmentReady += this.SelectMcpAttachedTarget;
         }
 
         dashboard = new McpDashboard(this.mcpHostController) { Owner = this };
@@ -83,6 +84,25 @@ public partial class AppChooser
             return;
         }
 
+        if (pending.WindowHandle is { } hwnd)
+        {
+            var target = controller.FindUiaTarget(pending.ProcessId, pending.ProcessCreationTime, hwnd);
+            if (target is null)
+            {
+                await controller.CompleteAttachConsentAsync(pending, McpAttachOutcome.TargetExited);
+                return;
+            }
+
+            using var process = McpHostController.OpenUiaTarget(target);
+            if (process is null || !this.TryShowMcpAttachDialog(pending, target, process))
+            {
+                await controller.CompleteAttachConsentAsync(pending,
+                    process is null ? McpAttachOutcome.TargetExited : McpAttachOutcome.Unavailable);
+            }
+
+            return;
+        }
+
         foreach (var handle in NativeMethods.GetRootWindowsOfProcess(pending.ProcessId))
         {
             var window = WindowInfo.GetWindowInfo(handle);
@@ -92,22 +112,31 @@ public partial class AppChooser
                 continue;
             }
 
-            var path = ReadMcpTargetImagePath(process);
-            var name = path is null ? ReadMcpTargetName(pending.ProcessId) : Path.GetFileName(path);
-            if (name is null || name.Length == 0)
+            if (!this.TryShowMcpAttachDialog(pending, window, process))
             {
                 await controller.CompleteAttachConsentAsync(pending, McpAttachOutcome.Unavailable);
-                return;
             }
 
-            var dialog = new McpAttachConsentDialog(pending, window, name, path) { Owner = this };
-            this.mcpAttachDialog = dialog;
-            dialog.Closed += this.HandleMcpAttachDialogClosed;
-            dialog.Show();
             return;
         }
 
         await controller.CompleteAttachConsentAsync(pending, McpAttachOutcome.TargetExited);
+    }
+
+    private bool TryShowMcpAttachDialog(McpAttachRequest request, WindowInfo target, NativeMethods.ProcessHandle process)
+    {
+        var path = ReadMcpTargetImagePath(process);
+        var name = path is null ? ReadMcpTargetName(request.ProcessId) : Path.GetFileName(path);
+        if (name is not { Length: > 0 })
+        {
+            return false;
+        }
+
+        var dialog = new McpAttachConsentDialog(request, target, name, path) { Owner = this };
+        this.mcpAttachDialog = dialog;
+        dialog.Closed += this.HandleMcpAttachDialogClosed;
+        dialog.Show();
+        return true;
     }
 
     private void CloseMcpAttachDialog()
@@ -137,7 +166,9 @@ public partial class AppChooser
         var outcome = McpAttachOutcome.Denied;
         if (dialog.Approved)
         {
-            using var process = OpenMcpAttachTarget(dialog.Target, dialog.Request);
+            using var process = dialog.Request.WindowHandle is null
+                ? OpenMcpAttachTarget(dialog.Target, dialog.Request)
+                : this.CanShowMcpWriteDialog ? McpHostController.OpenUiaTarget(dialog.Target) : null;
             outcome = process is null ? McpAttachOutcome.TargetExited : McpAttachOutcome.Approved;
         }
 

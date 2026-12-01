@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Automation;
@@ -59,13 +60,14 @@ internal static class PackagedUiaLauncherSmoke
 
             SelectSecond();
             Invoke(GetControl(chooser, "InspectTargetButton"));
-            var inspector = WaitFor(() => FindInspector(launcher), "the read-only inspector");
+            var inspector = WaitFor(() => FindInspector(launcher), "the UIA inspector");
             VerifySelectedTree(inspector);
             foreach (var forbidden in new[] { "WorkbenchPreviewPickerButton", "ShowDiagnosticsPaneItem", "MagnifyTargetButton", "EditPropertyButton" })
             {
                 Require(FindById(inspector, forbidden) is null, $"The UIA inspector exposed {forbidden}.");
             }
 
+            VerifyActions(inspector, first, second);
             Invoke(GetControl(inspector, "UiaRefresh"));
             WaitUntil(() => FindById(inspector, "UiaElementName") is { } refreshed
                             && refreshed.Current.Name.IndexOf(secondTitle, StringComparison.Ordinal) >= 0,
@@ -90,7 +92,7 @@ internal static class PackagedUiaLauncherSmoke
                 "the inspector to retire data from the closed window");
             Require(!target.HasExited && NativeMethods.IsWindowVisible(first),
                 "Losing one window must not terminate the target process or retarget to its other window.");
-            Console.WriteLine("PASS: The extracted Snoop.exe inspected the selected native Win32 window, showed UIA controls, refreshed, disconnected, and retired a closed window.");
+            Console.WriteLine("PASS: The extracted Snoop.exe inspected the selected native Win32 window, applied UIA Value, Invoke and Toggle, refreshed, disconnected, and retired a closed window.");
         }
         finally
         {
@@ -102,6 +104,76 @@ internal static class PackagedUiaLauncherSmoke
 
             StopOwnedProcess(target);
         }
+    }
+
+    private static void VerifyActions(AutomationElement inspector, IntPtr first, IntPtr second)
+    {
+        Require(ReadNativeText(first, 103) == "Invocations: 0" && ReadNativeText(second, 103) == "Invocations: 0",
+            "The native fixture's buttons must start unused.");
+        Invoke(GetAction(inspector, "UiaDesktopInvokeButton"));
+        WaitUntil(() => ReadNativeText(second, 103) == "Invocations: 1", "one native button invocation on the selected window");
+
+        var tree = GetControl(inspector, "UiaControlViewTree");
+        SelectNode(WaitFor(() => FindByName(tree, "Edit"), "the native edit control"));
+        var editor = GetAction(inspector, "UiaDesktopValueTextBox");
+        ((ValuePattern)editor.GetCurrentPattern(ValuePattern.Pattern)).SetValue("Snoop wrote this value");
+        var changed = new string('x', 256) + " original suffix";
+        WriteNativeFixtureText(second, 101, changed);
+        Invoke(GetAction(inspector, "UiaDesktopApplyValueButton"));
+        WaitUntil(() => FindById(inspector, "UiaDesktopCurrentValue") is { } preview
+                        && preview.Current.Name.StartsWith(new string('x', 32), StringComparison.Ordinal)
+                        && FindById(inspector, "UiaDesktopValueTextBox") is { Current.IsEnabled: true } refreshedEditor
+                        && ((ValuePattern)refreshedEditor.GetCurrentPattern(ValuePattern.Pattern)).Current.Value.Length == 0,
+            "changed value details and an empty editor for the long previous value");
+        Require(ReadNativeText(second, 101) == changed, "An action based on the old Inspector value must leave the external change intact.");
+        editor = GetAction(inspector, "UiaDesktopValueTextBox");
+        ((ValuePattern)editor.GetCurrentPattern(ValuePattern.Pattern)).SetValue("Snoop wrote this value");
+        Invoke(GetAction(inspector, "UiaDesktopApplyValueButton"));
+        WaitUntil(() => ReadNativeText(second, 101) == "Snoop wrote this value", "the native edit control to receive the new value");
+
+        SelectNode(WaitFor(() => FindByName(tree, "Native test toggle"), "the native check box"));
+        Invoke(GetAction(inspector, "UiaDesktopToggleButton"));
+        WaitUntil(() => ReadNativeCheckState(second) == 1, "the native check box to toggle");
+
+        Require(ReadNativeText(first, 101) == "Initial value" && ReadNativeText(first, 103) == "Invocations: 0"
+                && ReadNativeCheckState(first) == 0 && ReadNativeText(second, 103) == "Invocations: 1",
+            "UIA actions must affect only the selected window, and the invocation must run once.");
+    }
+
+    private static AutomationElement GetAction(AutomationElement inspector, string automationId)
+        => WaitFor(() => FindById(inspector, automationId) is { Current.IsEnabled: true } action ? action : null,
+            $"enabled UIA action {automationId}");
+
+    private static void SelectNode(AutomationElement node)
+        => ((SelectionItemPattern)node.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+
+    private static string ReadNativeText(IntPtr parent, int controlId)
+    {
+        var buffer = new StringBuilder(512);
+        var control = GetDlgItem(parent, controlId);
+        Require(control != IntPtr.Zero
+                && ReadControlText(control, 0x000D, (UIntPtr)buffer.Capacity, buffer, 2, 1000, out _) != IntPtr.Zero,
+            $"Could not read the native fixture control {controlId}.");
+        return buffer.ToString();
+    }
+
+    private static void WriteNativeFixtureText(IntPtr parent, int controlId, string value)
+    {
+        var control = GetDlgItem(parent, controlId);
+        Require(control != IntPtr.Zero
+                && ReadControlText(control, 0x000C, UIntPtr.Zero, new StringBuilder(value), 2, 1000, out var state) != IntPtr.Zero
+                && state != UIntPtr.Zero,
+            "Could not simulate an external change in the owned native fixture.");
+    }
+
+    private static ulong ReadNativeCheckState(IntPtr parent)
+    {
+        var control = GetDlgItem(parent, 102);
+        var state = UIntPtr.Zero;
+        Require(control != IntPtr.Zero
+                && ReadControlState(control, 0x00F0, UIntPtr.Zero, IntPtr.Zero, 2, 1000, out state) != IntPtr.Zero,
+            "Could not read the native fixture check box state.");
+        return state.ToUInt64();
     }
 
     private static void VerifySelectedTree(AutomationElement inspector)
@@ -123,7 +195,7 @@ internal static class PackagedUiaLauncherSmoke
         }
 
         Require(FindByName(tree, FirstButton) is null, "The UIA tree included a sibling window in the same process.");
-        ((SelectionItemPattern)node.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+        SelectNode(node);
         WaitUntil(() => FindById(inspector, "UiaElementName") is { } detail
                         && detail.Current.Name.IndexOf(SecondButton, StringComparison.Ordinal) >= 0,
             "metadata for the selected provider element");
@@ -250,4 +322,13 @@ internal static class PackagedUiaLauncherSmoke
     [DllImport("user32.dll", EntryPoint = "PostMessageW", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern IntPtr GetDlgItem(IntPtr parent, int controlId);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr ReadControlText(IntPtr control, uint message, UIntPtr wparam, StringBuilder text, uint flags, uint timeout, out UIntPtr result);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr ReadControlState(IntPtr control, uint message, UIntPtr wparam, IntPtr lparam, uint flags, uint timeout, out UIntPtr result);
 }
