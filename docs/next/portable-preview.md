@@ -14,13 +14,13 @@ if ((Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash -ne $expect
 
 校验通过后，将整包解压至独立目录并打开 `Snoop.exe`。
 
-Launcher 的构建目标为 .NET Framework 4.6.2，已有 CLR4 桌面验收使用 .NET Framework 4.8.1。Windows x64 的打包验收覆盖 CLR4 x86 与 .NET 10 x64 WPF 测试目标，验证 Launcher 附加、断开和认证 MCP Probe。MCP 启动需要对应架构的 ASP.NET Core Runtime 10。独立 `--uia-snapshot` 使用[原型文档](uia-backend-prototype.md)所述的 Worker 构建方式。其他桌面运行时记录见[兼容性矩阵](p0/SMOKE-MATRIX.md)。
+Launcher 的构建目标为 .NET Framework 4.6.2，已有 CLR4 桌面验收使用 .NET Framework 4.8.1。Windows x64 的打包验收覆盖 CLR4 x86 与 .NET 10 x64 WPF 测试目标，验证 Launcher 附加、断开和认证 MCP Probe。MCP 启动需要与 Windows 原生架构匹配的 ASP.NET Core Runtime 10。使用 UIA 检查器或通过 MCP 操作 UIA 时，还需要匹配架构的 .NET Desktop Runtime 10。便携 ZIP 已包含对应架构的 MCP Host 和 UIA Worker。见[UIA 附加说明](uia-desktop-attach.md)和[兼容性矩阵](p0/SMOKE-MATRIX.md)。
 
 便携启动沿用 Snoop 的设置与日志查找路径，可能访问同一 Windows 用户下的 `%APPDATA%\Snoop`。与上游 Snoop 并行评估时，使用独立 Windows 用户。见[设置路径](../../Snoop.Core/SettingsHelper.cs)。
 
 ## 候选资产与验收
 
-1. 选择 `develop` 上成功完成 Windows 构建、包内容检查、便携附加和 MCP 验收的 push 运行。记录该提交和运行链接。
+1. 选择 `develop` 上成功完成 Windows 构建、包内容检查、WPF 附加、UIA 操作和 MCP 验收的运行。若 `develop` 的最新提交缺少 push 运行，可在 GitHub Actions 的 `continuous` 工作流中选中 `develop` 并手动运行同一套检查。核对并记录该运行的提交和链接。
 2. 下载该运行的 `portable-preview` 工件。工作流使用实际通过验收的 ZIP，并核对构建及候选包的 SHA-256。工件包含 `SnoopNext-<版本>-portable.zip` 和同名 `.sha256`。
 3. 使用独立 Windows 用户或干净 VM 复验候选 ZIP。在同一测试用户下启动 Snoop Next 和 WPF 目标，记录启动、CLR4 x86 与 .NET 10 x64 WPF 附加、MCP 启动与批准后的 Probe 结果。
 4. 以 ZIP 中的构建版本为发布版本，在 GitHub 创建指向候选提交的预发布草稿。上传 ZIP 与 SHA-256，填写签名状态、运行时、支持范围、使用步骤和验收记录。发布前再次核对标签、提交、版本及资产摘要。
