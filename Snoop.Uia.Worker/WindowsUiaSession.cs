@@ -233,7 +233,8 @@ internal sealed class WindowsUiaSession : IDisposable
 
     private UiaWorkerReply ReadTree(UiaWorkerRequest request)
     {
-        if (request.Depth is < 0 or > MaxDepth || request.PageSize is < 1 or > MaxPageSize)
+        var maximumDepth = this.IsReadOnly ? UiaWorkerLimits.ReadOnlyTreeDepth : MaxDepth;
+        if (request.Depth < 0 || request.Depth > maximumDepth || request.PageSize is < 1 or > MaxPageSize)
         {
             return new UiaWorkerReply(Error: "INVALID_ARGUMENT");
         }

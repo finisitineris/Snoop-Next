@@ -2,6 +2,11 @@ namespace Snoop;
 
 using System.Diagnostics.CodeAnalysis;
 
+internal static class UiaWorkerLimits
+{
+    public const int ReadOnlyTreeDepth = 16;
+}
+
 [SuppressMessage("Performance", "CA1812:Avoid uninstantiated internal classes", Justification = "Constructed by the host and deserialized in the UIA worker.")]
 internal sealed record UiaWorkerRequest(
     string Operation,

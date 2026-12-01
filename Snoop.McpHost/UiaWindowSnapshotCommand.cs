@@ -17,7 +17,6 @@ internal static class UiaWindowSnapshotCommand
     public const string Option = "--uia-snapshot";
 
     private const int DefaultDepth = 2;
-    private const int MaxDepth = 6;
     private const int MaxNodes = 200;
     private const int MaxPageSize = 50;
     private const string WindowNotFound = "WINDOW_NOT_FOUND";
@@ -37,7 +36,7 @@ internal static class UiaWindowSnapshotCommand
             || !UiaTarget.TryParseWindowHandle(args[1], out var windowHandle)
             || !UiaTarget.IsWorkerPath(args[2])
             || (args.Length >= 4 && (!int.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out depth)
-                                    || depth is < 0 or > MaxDepth))
+                                    || depth is < 0 or > UiaWorkerLimits.ReadOnlyTreeDepth))
             || (args.Length == 5 && (!int.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out maxNodes)
                                     || maxNodes is < 1 or > MaxNodes)))
         {
@@ -195,7 +194,7 @@ internal static class UiaWindowSnapshotCommand
 
     private static string DescribeError(string code) => code switch
     {
-        BridgeErrorCodes.InvalidValue => "Expected a decimal window handle, an absolute UIA Worker path, a depth from 0 to 6, and a node limit from 1 to 200.",
+        BridgeErrorCodes.InvalidValue => $"Expected a decimal window handle, an absolute UIA Worker path, a depth from 0 to {UiaWorkerLimits.ReadOnlyTreeDepth}, and a node limit from 1 to 200.",
         BridgeErrorCodes.NotSupported => "UI Automation snapshots require Windows.",
         WindowNotFound => "The selected window is unavailable on the current desktop.",
         AccessDenied => "Access to the selected window was denied.",

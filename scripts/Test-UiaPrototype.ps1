@@ -245,10 +245,13 @@ function Assert-WindowSnapshot([hashtable]$Selected, [hashtable]$Unselected) {
     $root = Invoke-WindowSnapshot -Arguments @($windowHandle, $workerExecutable, '0', '1')
     Assert-Condition ($root['ok'] -eq $true -and $root['data']['depth'] -eq 0 -and
         @($root['data']['nodes']).Count -eq 1 -and $root['data']['truncated'] -eq $false) 'A complete root-only snapshot was incorrectly marked as truncated.'
+    $deep = Invoke-WindowSnapshot -Arguments @($windowHandle, $workerExecutable, '16', '200')
+    Assert-Condition ($deep['ok'] -eq $true -and $deep['data']['depth'] -eq 16 -and
+        @($deep['data']['nodes']).Count -ge $nodes.Count) 'Snapshot did not accept the maximum read-only depth.'
 
     $invalidArguments = @(
         @{ operands = @('0', $workerExecutable); reason = 'zero window handle' }
-        @{ operands = @($windowHandle, $workerExecutable, '7'); reason = 'out-of-range depth' }
+        @{ operands = @($windowHandle, $workerExecutable, '17'); reason = 'out-of-range depth' }
         @{ operands = @($windowHandle, $workerExecutable, '2', '201'); reason = 'out-of-range node limit' }
         @{ operands = @($windowHandle, (Join-Path $stateDirectory 'missing/Snoop.Uia.Worker.exe')); reason = 'missing Worker executable' }
     )
@@ -456,6 +459,7 @@ try {
         $readCapabilities = @('get_automation_tree', 'inspect_uia_element')
         Assert-Condition ($session.capabilities.Count -eq $readCapabilities.Count -and
             !(Compare-Object $readCapabilities @($session.capabilities) -CaseSensitive)) 'Read-only attachment exposed an unexpected capability.'
+        Invoke-UiTool get_automation_tree @{ attachmentId = $attachmentId; depth = 7; pageSize = 4 } -ExpectedError 'INVALID_VALUE'
     }
 
     if ($TestHostCrashCleanup) {

@@ -84,14 +84,19 @@ $hwnd = (Get-Process -Id $targetProcessId).MainWindowHandle.ToInt64()
 & "$out/host/Snoop.McpHost.exe" --uia-snapshot "$hwnd" "$out/worker/Snoop.Uia.Worker.exe" 2 200
 ```
 
-最后两个参数可省略。树深度默认为 2，可设为 0 至 6。最多输出 200 个节点，可指定更小的上限。`depth=0` 只读取根节点。节点上限导致剩余节点未返回时，`data.truncated` 为 `true`。读取请求的总期限为 20 秒。输出包含窗口句柄、进程实例、窗口标题、类名和同进程 Control View 元素元数据。元素 ID 仅在该快照内用于描述树关系。输出省略控件即时值和开关状态。
+最后两个参数可省略。树深度默认为 2，可设为 0 至 16。`depth=0` 只读取根节点。交互式 MCP 的 `get_automation_tree` 深度范围仍为 0 至 6。最多输出 200 个节点，可指定更小的上限。节点上限导致剩余节点未返回时，`data.truncated` 为 `true`。读取请求的总期限为 20 秒。输出包含窗口句柄、进程实例、窗口标题、类名和同进程 Control View 元素元数据。元素 ID 仅在该快照内用于描述树关系。输出省略控件即时值和开关状态。
 
 命令写出一条 JSON。成功时退出码为 0。参数错误为 2，窗口不可用或读取失败为 1，原因见 `error.code`。Host 结束后目标应用继续运行。
 
 在 Windows 实机验收命令中加入 `-TestWindowSnapshot`，使用两个独立 WinForms 测试窗口验证目标范围、分页、父子关系、截断、错误和目标生命周期。
 
-## 浏览器本地快照验收目标
+## 浏览器本地快照
 
-- 在独立 Chromium 浏览器窗口中加载合成页面，使用本地只读快照取得文档及其带名称的控件。验收时从测试进程取得指定 HWND，并使用一次性用户配置目录。
-- 快照支持显式请求更深的树。保留现有默认深度、节点预算、同进程选窗范围和超时。交互式 MCP 工具继续使用现有深度范围。
-- 验证浏览器仍在运行，快照省略输入值，超出深度上限时返回结构化错误。
+Chromium 浏览器的文档可能位于窗口树的较深位置。从本地命令行显式指定深度 16，可以读取由选中目标进程提供、且位于节点预算内的网页控件。可见的控件仍取决于浏览器版本和 UIA Provider。
+
+```powershell
+& "$out/host/Snoop.McpHost.exe" --uia-snapshot "$hwnd" "$out/worker/Snoop.Uia.Worker.exe" 16 200
+./scripts/Test-UiaBrowserSnapshot.ps1 -HostPath "$out/host/Snoop.McpHost.exe" -WorkerPath "$out/worker/Snoop.Uia.Worker.exe" -BrowserPath "$browserExecutable"
+```
+
+使用同一次发布的 Host 和 Worker。运行验收脚本前，将 `$browserExecutable` 设为已安装的 Chrome 或 Microsoft Edge 可执行文件路径。脚本启动带临时配置目录的浏览器并加载合成页面，验证文档及命名控件、输入值省略、窗口身份和浏览器存活。

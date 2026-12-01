@@ -35,6 +35,7 @@ on:
       - 'Shared/WpfWindowClass.cs'
       - 'scripts/Test-McpHost.ps1'
       - 'scripts/Test-UiaPrototype.ps1'
+      - 'scripts/Test-UiaBrowserSnapshot.ps1'
       - 'Directory.build.props'
       - 'Directory.build.targets'
       - 'Directory.packages.props'
@@ -262,6 +263,19 @@ jobs:
           ./scripts/Test-UiaPrototype.ps1 @prototype -TestHostCrashCleanup
           ./scripts/Test-UiaPrototype.ps1 @prototype -TestReadOnlyWindow
           ./scripts/Test-UiaPrototype.ps1 @prototype -TestWindowSnapshot
+      - name: Verify isolated browser window snapshots with Chrome and Edge
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $hostExecutable = Join-Path $PWD.Path 'bin/Release/net462/McpHost/x64/Snoop.McpHost.exe'
+          $worker = Join-Path $env:RUNNER_TEMP 'snoop-uia-prototype/worker/Snoop.Uia.Worker.exe'
+          $locations = @($env:ProgramFiles, ${env:ProgramFiles(x86)})
+          foreach ($relativePath in @('Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe')) {
+            $browser = $locations | ForEach-Object { Join-Path $_ $relativePath } |
+              Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+            if (!$browser) { throw "Browser is missing from the runner: $relativePath" }
+            ./scripts/Test-UiaBrowserSnapshot.ps1 -HostPath $hostExecutable -WorkerPath $worker -BrowserPath $browser
+          }
       - name: Check host-side DLL and explicit install manifests
         shell: pwsh
         run: |
