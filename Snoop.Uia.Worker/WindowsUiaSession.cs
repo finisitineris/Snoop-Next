@@ -30,6 +30,7 @@ internal sealed class WindowsUiaSession : IDisposable
     private readonly SafeProcessHandle process;
     private readonly bool fixtureIdentityVerified;
     private readonly Dictionary<string, ElementEntry> handles = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ElementEntry> handlesByRuntimeKey = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TreeCursor> cursors = new(StringComparer.Ordinal);
     private IntPtr window;
     private ElementEntry? root;
@@ -223,17 +224,32 @@ internal sealed class WindowsUiaSession : IDisposable
 
         var page = new List<UiaWorkerElement>(request.PageSize);
         var newHandles = new List<ElementEntry>(request.PageSize);
+        var retiredHandles = new HashSet<string>(StringComparer.Ordinal);
         while (position is not null && page.Count < request.PageSize)
         {
             if (position.Id is null)
             {
-                if (this.handles.Count + newHandles.Count >= MaxHandles)
+                var runtimeKey = GetRuntimeKey(position.Element);
+                var existing = runtimeKey is null ? null : this.handlesByRuntimeKey.GetValueOrDefault(runtimeKey);
+                if (existing is not null && !retiredHandles.Contains(existing.Id) && this.CanReuseHandle(existing, entry.Element))
                 {
-                    return new UiaWorkerReply(Error: "RESOURCE_LIMIT");
+                    position = position with { Id = existing.Id };
                 }
+                else
+                {
+                    if (existing is not null)
+                    {
+                        retiredHandles.Add(existing.Id);
+                    }
 
-                position = position with { Id = NewId() };
-                newHandles.Add(new ElementEntry(position.Id!, position.Element, position.Parent?.Id, position.Depth));
+                    if (this.handles.Count - retiredHandles.Count + newHandles.Count >= MaxHandles)
+                    {
+                        return new UiaWorkerReply(Error: "RESOURCE_LIMIT");
+                    }
+
+                    position = position with { Id = NewId() };
+                    newHandles.Add(new ElementEntry(position.Id!, position.Element, position.Parent?.Id, position.Depth, runtimeKey));
+                }
             }
 
             page.Add(Describe(new ElementEntry(position.Id!, position.Element, position.Parent?.Id, position.Depth), includeValues: false));
@@ -241,9 +257,18 @@ internal sealed class WindowsUiaSession : IDisposable
         }
 
         // Commit only after the whole page is available.
+        foreach (var retiredHandle in retiredHandles)
+        {
+            this.handles.Remove(retiredHandle);
+        }
+
         foreach (var newHandle in newHandles)
         {
             this.handles.Add(newHandle.Id, newHandle);
+            if (newHandle.RuntimeKey is { } runtimeKey)
+            {
+                this.handlesByRuntimeKey[runtimeKey] = newHandle;
+            }
         }
 
         if (request.Cursor is not null)
@@ -264,6 +289,24 @@ internal sealed class WindowsUiaSession : IDisposable
         }
 
         return new UiaWorkerReply(Nodes: page.ToArray(), NextCursor: nextCursor);
+    }
+
+    private static string? GetRuntimeKey(AutomationElement element)
+        => element.GetRuntimeId() is { Length: > 0 } id
+            ? Convert.ToHexString(MemoryMarshal.AsBytes(id.AsSpan()))
+            : null;
+
+    private bool CanReuseHandle(ElementEntry entry, AutomationElement scope)
+    {
+        try
+        {
+            // A runtime ID can be recycled. Keep the original node only while it is still live in this scope.
+            return this.IsWithin(entry.Element, scope);
+        }
+        catch (Exception exception) when (IsProviderFailure(exception) && MapProviderFailure(exception) == "STALE_HANDLE")
+        {
+            return false;
+        }
     }
 
     private bool IsCurrentPosition(TreePosition position, AutomationElement scope)
@@ -486,7 +529,7 @@ internal sealed class WindowsUiaSession : IDisposable
         _ => "PROVIDER_ERROR",
     };
 
-    private sealed record ElementEntry(string Id, AutomationElement Element, string? ParentId, int Depth);
+    private sealed record ElementEntry(string Id, AutomationElement Element, string? ParentId, int Depth, string? RuntimeKey = null);
 
     private sealed record TreePosition(AutomationElement Element, TreePosition? Parent, int Depth, string? Id = null);
 

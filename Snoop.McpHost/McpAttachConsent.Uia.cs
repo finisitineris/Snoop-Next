@@ -177,7 +177,14 @@ internal sealed partial class McpAttachConsent
     public async Task<McpProbeReadResult> ReadUiaAsync(ClaimsPrincipal principal, Guid attachmentId, UiaWorkerRequest request,
         CancellationToken cancellationToken)
     {
+        if (this.uiaFixture is not { } fixture)
+        {
+            return WriteFailure(BridgeErrorCodes.TargetNotAttached);
+        }
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, fixture.Lifetime);
         UiaSession session;
+        Task<UiaWorkerReply> read;
         lock (this.gate)
         {
             if (this.FindUiaUnderGate(principal, attachmentId) is not { } current)
@@ -190,10 +197,12 @@ internal sealed partial class McpAttachConsent
             {
                 return WriteFailure(BridgeErrorCodes.RateLimited);
             }
+
+            // Reserve the Worker before a write can start its approval preflight.
+            read = session.Worker.ExchangeAsync(request, lifetime.Token);
         }
 
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, session.Fixture.Lifetime);
-        var reply = await session.Worker.ExchangeAsync(request, lifetime.Token);
+        var reply = await read;
         lock (this.gate)
         {
             if (!ReferenceEquals(this.FindUiaUnderGate(principal, attachmentId), session))

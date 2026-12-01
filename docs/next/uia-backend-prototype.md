@@ -46,7 +46,7 @@ if ($LASTEXITCODE) { throw 'WPF fixture publish failed.' }
 | `inspect_uia_element` | `attachmentId`、`elementHandle` | 控件标识、名称、类型、框架、当前状态和支持的 Pattern |
 | `invoke_uia_element` | `attachmentId`、`elementHandle`、`action`、`requestId`，`set_value` 须提供 `value` | 审批后派发 `invoke`、`set_value` 或 `toggle` |
 
-`processCreationTime` 和 `windowHandle` 使用发现响应中的十进制字符串。续页沿用初始查询的根、深度和页大小，成功后消耗游标。会话归已配对的客户端所有。附加被替换、客户端被撤销或目标退出后，原会话句柄失效。
+`processCreationTime` 和 `windowHandle` 使用发现响应中的十进制字符串。续页沿用初始查询的根、深度和页大小，成功后消耗游标。重新读取时，仍处于查询范围内的同一 UIA 元素会复用句柄。会话归已配对的客户端所有。附加被替换、客户端被撤销或目标退出后，原会话句柄失效。
 
 ## 本地审批控制通道
 

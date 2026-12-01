@@ -56,7 +56,7 @@ function Invoke-UiTool {
         [scriptblock]$OnPrompt
     )
 
-    # Keep one request in flight and stay below the Host's loopback rate limit.
+    # Space requests to stay below the Host's loopback rate limit.
     Start-Sleep -Milliseconds 80
     $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post, "http://127.0.0.1:$port/mcp")
     try {
@@ -247,6 +247,12 @@ try {
     Assert-Condition ($window.processId -eq $ready.processId -and $window.windowHandle -ceq [string]$ready.windowHandle -and
         $window.title -ceq $ready.title -and $window.className -clike 'WindowsForms10.*') 'Discovery did not return the owned WinForms window.'
     $target = @{ processId = $window.processId; processCreationTime = $window.processCreationTime; windowHandle = $window.windowHandle }
+    $wrongProcess = $target.Clone()
+    $wrongProcess.processId = $PID
+    Invoke-UiTool request_uia_attach $wrongProcess -ExpectedError 'TARGET_NOT_ATTACHED'
+    $wrongCreationTime = $target.Clone()
+    $wrongCreationTime.processCreationTime = ([long]$target.processCreationTime + 1L).ToString([Globalization.CultureInfo]::InvariantCulture)
+    Invoke-UiTool request_uia_attach $wrongCreationTime -ExpectedError 'TARGET_NOT_ATTACHED'
     $forged = $target.Clone()
     $forged.windowHandle = '1'
     Invoke-UiTool request_uia_attach $forged -ExpectedError 'WINDOW_NOT_FOUND'
@@ -295,6 +301,12 @@ try {
     $stale = $names['Snoop UIA Stale']
     Assert-Condition ($null -ne $invoke -and $null -ne $value -and $null -ne $toggle -and $null -ne $remove -and $null -ne $stale) `
         'The automation tree omitted one or more fixture controls.'
+    if (!$ExpectInvalidActionReceipt) {
+        $refresh = Invoke-UiTool get_automation_tree @{ attachmentId = $attachmentId; depth = 2; pageSize = 50 }
+        $refreshedInvoke = @($refresh.nodes | Where-Object name -CEQ $invoke.name)
+        Assert-Condition ($refreshedInvoke.Count -eq 1 -and $refreshedInvoke[0].elementHandle -ceq $invoke.elementHandle) `
+            'Refreshing an unchanged UIA tree allocated a new handle for the existing control.'
+    }
     Assert-Condition ($invoke.patterns -ccontains 'Invoke' -and $value.patterns -ccontains 'Value' -and
         $toggle.patterns -ccontains 'Toggle') 'UIA did not report Invoke, Value and Toggle on their respective fixture controls.'
     $valueIdentity = @{ attachmentId = $attachmentId; elementHandle = $value.elementHandle }
@@ -313,6 +325,7 @@ try {
     $approvedInvoke = New-ActionArguments $invoke 'invoke'
     $expectedInvokeError = if ($ExpectInvalidActionReceipt) { 'ACTION_OUTCOME_UNKNOWN' }
     $action = Send-UiAction $approvedInvoke 'ApprovedOnce' -ExpectedError $expectedInvokeError -BeforeDecision {
+        Invoke-UiTool inspect_uia_element $valueIdentity -ExpectedError 'RATE_LIMITED'
         [void](Wait-FixtureFile 'state.json' { param($state) $state.invokeCount -eq 0 })
     }
     [void](Wait-FixtureFile 'state.json' { param($state) $state.invokeCount -eq 1 })
