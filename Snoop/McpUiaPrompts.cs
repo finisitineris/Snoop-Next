@@ -131,10 +131,11 @@ internal static class McpUiaPrompts
     private static bool TryReadBeforeTruncated(XElement preview, string action, out bool truncated)
     {
         truncated = false;
+        var isSetValue = action == "set_value";
         var field = preview.Elements("beforeTruncated").SingleOrDefault();
         if (field is null)
         {
-            return preview.Elements().Count() == 5;
+            return !isSetValue && preview.Elements().Count() == 5;
         }
 
         if (preview.Elements().Count() != 6)
@@ -142,18 +143,19 @@ internal static class McpUiaPrompts
             return false;
         }
 
-        if ((string?)field.Attribute("type") == "null")
+        var type = (string?)field.Attribute("type");
+        if (type == "null")
         {
-            return true;
+            return !isSetValue;
         }
 
-        if ((string?)field.Attribute("type") != "boolean" || field.Value is not ("true" or "false"))
+        if (type != "boolean" || field.Value is not ("true" or "false"))
         {
             return false;
         }
 
         truncated = field.Value == "true";
-        return !truncated || action == "set_value";
+        return !truncated || isSetValue;
     }
 
     private static string QuoteValue(string text) => "\"" + EscapeLabel(text, quote: true) + "\"";

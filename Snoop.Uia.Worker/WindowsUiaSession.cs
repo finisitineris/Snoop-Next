@@ -593,7 +593,7 @@ internal sealed class WindowsUiaSession : IDisposable
                     valueData = (state.Value, state.IsReadOnly);
                 }
             }
-            catch (Exception exception) when (includeSupportedPatterns && IsProviderFailure(exception))
+            catch (Exception exception) when (IsProviderFailure(exception))
             {
                 // A provider can report support while failing to return optional action metadata.
             }
@@ -607,7 +607,7 @@ internal sealed class WindowsUiaSession : IDisposable
                 var togglePattern = includeSupportedPatterns ? TryPattern<TogglePattern>(element, TogglePattern.Pattern) : toggle;
                 toggleState = togglePattern?.Current.ToggleState.ToString();
             }
-            catch (Exception exception) when (includeSupportedPatterns && IsProviderFailure(exception))
+            catch (Exception exception) when (IsProviderFailure(exception))
             {
                 // Keep the remaining inspection metadata available.
             }

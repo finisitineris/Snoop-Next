@@ -8,6 +8,7 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
@@ -29,6 +30,7 @@ internal static partial class McpDashboardSmoke
         var chooser = new AppChooser();
         try
         {
+            VerifyUiaActionPreviewProtocol();
             Settings.Default.GlobalHotKey = null;
             chooser.Show();
             var mode = Find<ComboBox>(chooser, "LauncherTargetKind");
@@ -53,6 +55,41 @@ internal static partial class McpDashboardSmoke
             chooser.Close();
             app.Shutdown();
         }
+    }
+
+    private static void VerifyUiaActionPreviewProtocol()
+    {
+        var parser = typeof(AppChooser).Assembly.GetType("Snoop.McpUiaPrompts")?.GetMethod("ParseAction")
+            ?? throw new InvalidOperationException("Missing the launcher UIA action parser.");
+        var framePrefix = string.Join("\t", "UIA_ACTION_PROMPT1", Guid.NewGuid().ToString("N"),
+            Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"), "1", "1", "1", "element");
+        var valuePreview = new Dictionary<string, object?>
+        {
+            ["name"] = "Edit",
+            ["automationId"] = "101",
+            ["controlType"] = "Edit",
+            ["before"] = "current",
+            ["proposedValue"] = "proposed",
+        };
+        bool Parses(string action)
+        {
+            var preview = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonArguments(valuePreview)));
+            return parser.Invoke(null, new object[] { framePrefix + "\t" + action + "\t" + preview }) is not null;
+        }
+
+        Require(!Parses("set_value"), "a missing SetValue truncation flag to invalidate the review");
+        valuePreview["beforeTruncated"] = null;
+        Require(!Parses("set_value"), "a null SetValue truncation flag to invalidate the review");
+        valuePreview["beforeTruncated"] = false;
+        Require(Parses("set_value"), "an explicit false SetValue truncation flag to permit review");
+        valuePreview["beforeTruncated"] = true;
+        Require(Parses("set_value"), "an explicit true SetValue truncation flag to permit review");
+        valuePreview["beforeTruncated"] = false;
+        valuePreview["proposedValue"] = null;
+        valuePreview["before"] = "Off";
+        Require(Parses("toggle"), "a regular Toggle approval frame to permit review");
+        valuePreview["before"] = null;
+        Require(Parses("invoke"), "a regular Invoke approval frame to permit review");
     }
 
     private static void VerifyUiaDashboard(AppChooser chooser, Button dashboardButton, string fixturePath)
