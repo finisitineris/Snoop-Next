@@ -260,6 +260,7 @@ jobs:
           }
           ./scripts/Test-UiaPrototype.ps1 @prototype
           ./scripts/Test-UiaPrototype.ps1 @prototype -TestHostCrashCleanup
+          ./scripts/Test-UiaPrototype.ps1 @prototype -TestReadOnlyWindow
       - name: Verify MCP Dashboard lifecycle
         timeout-minutes: 3
         shell: pwsh

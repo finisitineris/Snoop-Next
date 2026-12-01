@@ -21,6 +21,7 @@ internal sealed class WindowsUiaSession : IDisposable
     private const int MaxAncestors = 128;
     private const int MaxTextLength = 256;
     private const int MaxWindowCount = 16;
+    private const uint GaRoot = 2;
     private const uint QueryLimitedInformation = 0x1000;
     private const uint Synchronize = 0x100000;
     private const uint WaitTimeout = 0x102;
@@ -28,7 +29,8 @@ internal sealed class WindowsUiaSession : IDisposable
 
     private readonly int processId;
     private readonly SafeProcessHandle process;
-    private readonly bool fixtureIdentityVerified;
+    private readonly IntPtr selectedWindow;
+    private readonly bool targetIdentityVerified;
     private readonly Dictionary<string, ElementEntry> handles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ElementEntry> handlesByRuntimeKey = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TreeCursor> cursors = new(StringComparer.Ordinal);
@@ -36,12 +38,15 @@ internal sealed class WindowsUiaSession : IDisposable
     private ElementEntry? root;
     private PreparedAction? preparation;
 
-    public WindowsUiaSession(int processId, long creationTime)
+    public WindowsUiaSession(int processId, long creationTime, IntPtr selectedWindow)
     {
         this.processId = processId;
+        this.selectedWindow = selectedWindow;
         this.process = NativeMethods.OpenProcess(QueryLimitedInformation | Synchronize, false, processId);
-        this.fixtureIdentityVerified = this.VerifyFixtureIdentity(creationTime);
+        this.targetIdentityVerified = this.VerifyTargetIdentity(creationTime);
     }
+
+    private bool IsReadOnly => this.selectedWindow != IntPtr.Zero;
 
     public UiaWorkerReply Handle(UiaWorkerRequest request)
     {
@@ -52,7 +57,8 @@ internal sealed class WindowsUiaSession : IDisposable
                 return new UiaWorkerReply(Error: "TARGET_EXITED");
             }
 
-            if (!this.fixtureIdentityVerified)
+            if (!this.targetIdentityVerified
+                || (this.IsReadOnly && request.Operation is not ("discover" or "open" or "tree" or "inspect")))
             {
                 return new UiaWorkerReply(Error: "ACCESS_DENIED");
             }
@@ -62,7 +68,7 @@ internal sealed class WindowsUiaSession : IDisposable
                 "discover" => this.Discover(),
                 "open" => this.Open(request.WindowHandle),
                 "tree" => this.ReadTree(request),
-                "inspect" => new UiaWorkerReply(Element: Describe(this.Resolve(request.ElementId), includeValues: true)),
+                "inspect" => this.Inspect(request.ElementId),
                 "prepare" => this.Prepare(request),
                 "invoke" or "set_value" or "toggle" => this.Apply(request),
                 _ => new UiaWorkerReply(Error: "INVALID_ARGUMENT"),
@@ -83,17 +89,26 @@ internal sealed class WindowsUiaSession : IDisposable
         this.process.Dispose();
     }
 
-    private bool VerifyFixtureIdentity(long creationTime)
+    private bool VerifyTargetIdentity(long creationTime)
     {
+        if (this.process.IsInvalid
+            || !NativeMethods.ProcessIdToSessionId(Environment.ProcessId, out var ownSession)
+            || !NativeMethods.ProcessIdToSessionId(this.processId, out var targetSession)
+            || ownSession != targetSession
+            || !NativeMethods.GetProcessTimes(this.process, out var created, out _, out _, out _)
+            || (((long)created.dwHighDateTime << 32) | (uint)created.dwLowDateTime) != creationTime)
+        {
+            return false;
+        }
+
+        if (this.IsReadOnly)
+        {
+            return true;
+        }
+
         var image = new StringBuilder(32768);
         var length = image.Capacity;
-        return !this.process.IsInvalid
-            && NativeMethods.ProcessIdToSessionId(Environment.ProcessId, out var ownSession)
-            && NativeMethods.ProcessIdToSessionId(this.processId, out var targetSession)
-            && ownSession == targetSession
-            && NativeMethods.GetProcessTimes(this.process, out var created, out _, out _, out _)
-            && (((long)created.dwHighDateTime << 32) | (uint)created.dwLowDateTime) == creationTime
-            && NativeMethods.QueryFullProcessImageNameW(this.process, 0, image, ref length)
+        return NativeMethods.QueryFullProcessImageNameW(this.process, 0, image, ref length)
             && string.Equals(Path.GetFileName(image.ToString()), "Snoop.Uia.Fixture.exe", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -102,6 +117,12 @@ internal sealed class WindowsUiaSession : IDisposable
         var windows = new List<UiaWorkerWindow>();
         var title = new StringBuilder(MaxTextLength + 1);
         var className = new StringBuilder(MaxTextLength + 1);
+        if (this.IsReadOnly)
+        {
+            CollectWindow(this.selectedWindow, IntPtr.Zero);
+            return new UiaWorkerReply(Windows: windows.ToArray());
+        }
+
         var enumerated = NativeMethods.EnumDesktopWindows(IntPtr.Zero, CollectWindow, IntPtr.Zero);
         return enumerated
             ? new UiaWorkerReply(Windows: windows.ToArray())
@@ -113,7 +134,7 @@ internal sealed class WindowsUiaSession : IDisposable
                 && NativeMethods.GetClassNameW(handle, className, className.Capacity) > 0)
             {
                 var name = className.ToString();
-                if (name.StartsWith("WindowsForms10.", StringComparison.Ordinal))
+                if (this.IsReadOnly || name.StartsWith("WindowsForms10.", StringComparison.Ordinal))
                 {
                     // For a different process, GetWindowText reads the caption without sending WM_GETTEXT.
                     var titleLength = NativeMethods.GetWindowTextW(handle, title, title.Capacity);
@@ -160,6 +181,7 @@ internal sealed class WindowsUiaSession : IDisposable
 
     private bool OwnsVisibleWindow(IntPtr handle)
         => handle != IntPtr.Zero
+           && (!this.IsReadOnly || (handle == this.selectedWindow && NativeMethods.GetAncestor(handle, GaRoot) == handle))
            && NativeMethods.GetWindowThreadProcessId(handle, out var owner) != 0
            && owner == this.processId
            && NativeMethods.IsWindowVisible(handle);
@@ -197,6 +219,18 @@ internal sealed class WindowsUiaSession : IDisposable
         return false;
     }
 
+    private UiaWorkerReply Inspect(string? elementId)
+    {
+        var entry = this.Resolve(elementId);
+        var snapshot = Describe(entry, includeValues: !this.IsReadOnly);
+        if (this.IsReadOnly)
+        {
+            this.Resolve(entry.Id);
+        }
+
+        return new UiaWorkerReply(Element: snapshot);
+    }
+
     private UiaWorkerReply ReadTree(UiaWorkerRequest request)
     {
         if (request.Depth is < 0 or > MaxDepth || request.PageSize is < 1 or > MaxPageSize)
@@ -225,8 +259,14 @@ internal sealed class WindowsUiaSession : IDisposable
         var page = new List<UiaWorkerElement>(request.PageSize);
         var newHandles = new List<ElementEntry>(request.PageSize);
         var retiredHandles = new HashSet<string>(StringComparer.Ordinal);
+        var scopedPositions = this.IsReadOnly ? new List<TreePosition>(request.PageSize) : null;
         while (position is not null && page.Count < request.PageSize)
         {
+            if (scopedPositions is not null && !this.IsCurrentPosition(position, entry.Element))
+            {
+                return new UiaWorkerReply(Error: "STALE_HANDLE");
+            }
+
             if (position.Id is null)
             {
                 var runtimeKey = GetRuntimeKey(position.Element);
@@ -253,7 +293,18 @@ internal sealed class WindowsUiaSession : IDisposable
             }
 
             page.Add(Describe(new ElementEntry(position.Id!, position.Element, position.Parent?.Id, position.Depth), includeValues: false));
+            scopedPositions?.Add(position);
             position = this.NextPosition(position, request.Depth);
+        }
+
+        if (scopedPositions is not null)
+        {
+            // External providers can reparent controls while the Worker is collecting metadata.
+            this.Resolve(entry.Id);
+            if (scopedPositions.Any(candidate => !this.IsCurrentPosition(candidate, entry.Element)))
+            {
+                return new UiaWorkerReply(Error: "STALE_HANDLE");
+            }
         }
 
         // Commit only after the whole page is available.
@@ -564,6 +615,9 @@ internal sealed class WindowsUiaSession : IDisposable
         [DllImport("user32.dll", ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool IsWindowVisible(IntPtr window);
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        public static extern IntPtr GetAncestor(IntPtr window, uint flags);
 
         [DllImport("user32.dll", ExactSpelling = true)]
         public static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);

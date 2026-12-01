@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Runtime.Versioning;
+using System.Security;
 using System.Text;
 using System.Threading.RateLimiting;
 using System.Threading.Tasks;
@@ -26,8 +27,9 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
-        var uiaEnabled = args.Length == 5 && args[1] == "--uia-fixture";
-        if ((args.Length != 1 && !uiaEnabled)
+        var uiaFixture = args.Length == 5 && args[1] == "--uia-fixture";
+        var uiaReadOnly = args.Length == 4 && args[1] == "--uia-readonly";
+        if ((args.Length != 1 && !uiaFixture && !uiaReadOnly)
             || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var port)
             || port is < 1 or > 65535
             || !Console.IsInputRedirected)
@@ -52,8 +54,8 @@ internal static class Program
             return ReportStartupFailure(McpHostControl.StartFailed);
         }
 
-        UiaFixture? uiaFixture = null;
-        if (uiaEnabled)
+        UiaTarget? uiaTarget = null;
+        if (uiaFixture || uiaReadOnly)
         {
             if (!OperatingSystem.IsWindows())
             {
@@ -62,22 +64,35 @@ internal static class Program
 
             try
             {
-                uiaFixture = UiaFixture.Start(args[2], args[3], args[4]);
+                if (uiaFixture)
+                {
+                    uiaTarget = UiaTarget.StartFixture(args[2], args[3], args[4]);
+                }
+                else
+                {
+                    if (!long.TryParse(args[2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var window)
+                        || args[2] != window.ToString(CultureInfo.InvariantCulture))
+                    {
+                        return ReportStartupFailure(McpHostControl.StartFailed);
+                    }
+
+                    uiaTarget = UiaTarget.SelectWindow(window, args[3]);
+                }
             }
             catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException
-                                               or InvalidOperationException or Win32Exception)
+                                               or InvalidOperationException or SecurityException or Win32Exception)
             {
                 return ReportStartupFailure(McpHostControl.StartFailed);
             }
         }
 
-        using var ownedFixture = uiaFixture;
+        using var ownedUiaTarget = uiaTarget;
         var clients = new McpClientRegistry();
         using var output = new McpControlWriter();
         var consent = new McpAttachConsent(clients, output);
-        if (uiaFixture is not null)
+        if (uiaTarget is not null)
         {
-            consent.EnableUiaFixture(uiaFixture);
+            consent.EnableUiaTarget(uiaTarget);
         }
 
         clients.ClientRevoked += consent.Revoke;
@@ -127,7 +142,7 @@ internal static class Program
         }).WithHttpTransport(options => options.SessionMode = HttpServerSessionMode.Stateless);
         if (OperatingSystem.IsWindows())
         {
-            RegisterWindowsTools(mcp, consent, clients, audit, uiaFixture is not null);
+            RegisterWindowsTools(mcp, consent, clients, audit, uiaTarget);
         }
 
         await using var app = builder.Build();
@@ -174,14 +189,22 @@ internal static class Program
 
     [SupportedOSPlatform("windows")]
     private static void RegisterWindowsTools(IMcpServerBuilder mcp, McpAttachConsent consent, McpClientRegistry clients,
-        McpAuditWriter audit, bool uiaEnabled)
+        McpAuditWriter audit, UiaTarget? uiaTarget)
     {
+        if (uiaTarget is { AllowsActions: false })
+        {
+            var readOnly = new McpUiaTools(consent, audit);
+            mcp.WithListToolsHandler((_, _) => ValueTask.FromResult(new ListToolsResult { Tools = McpUiaTools.ReadOnlyDefinitions }))
+                .WithCallToolHandler(readOnly.CallAsync);
+            return;
+        }
+
         var listProcesses = new ListProcessesTool(audit);
         var requestAttach = new RequestAttachTool(consent, clients, audit);
         var probeTools = new McpProbeReadTools(consent, audit);
         var setProperty = new SetPropertyTool(consent, audit);
         var invokeElement = new InvokeElementTool(consent, audit);
-        var uia = uiaEnabled ? new McpUiaTools(consent, audit) : null;
+        var uia = uiaTarget is not null ? new McpUiaTools(consent, audit) : null;
         var definitions = new[]
         {
             ListProcessesTool.Definition,

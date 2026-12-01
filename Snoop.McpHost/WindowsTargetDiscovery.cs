@@ -26,6 +26,7 @@ internal sealed class WindowsTargetDiscovery
     private const uint Synchronize = 0x00100000;
     private const uint TokenQuery = 0x0008;
     private const uint WaitTimeout = 0x00000102;
+    private const uint RootAncestor = 2;
     private const int DwmWindowAttributeCloaked = 14;
     private static readonly TimeSpan ScanBudget = TimeSpan.FromMilliseconds(750);
     private static readonly long MaximumFileTime = DateTime.MaxValue.ToFileTimeUtc();
@@ -97,6 +98,52 @@ internal sealed class WindowsTargetDiscovery
         }
     }
 
+    public static SafeProcessHandle? OpenSelectedWindow(IntPtr window, out int processId, out long creationTime)
+    {
+        processId = 0;
+        creationTime = 0;
+        if (!Environment.UserInteractive || !IsVisibleRoot(window) || !IsOnCurrentDesktop(window)
+            || NativeMethods.GetWindowThreadProcessId(window, out processId) == 0 || processId <= 0
+            || !NativeMethods.ProcessIdToSessionId(Environment.ProcessId, out var session)
+            || !NativeMethods.ProcessIdToSessionId(processId, out var ownerSession) || ownerSession != session)
+        {
+            return null;
+        }
+
+        using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
+        if (identity.User is not { } user)
+        {
+            return null;
+        }
+
+        SafeProcessHandle? process = NativeMethods.OpenProcess(QueryLimitedInformation | Synchronize, false, processId);
+        try
+        {
+            if (process.IsInvalid || !IsSameUser(process, user)
+                || !NativeMethods.GetProcessTimes(process, out var creation, out _, out _, out _)
+                || NativeMethods.WaitForSingleObject(process, 0) != WaitTimeout
+                || NativeMethods.GetWindowThreadProcessId(window, out var actualPid) == 0 || actualPid != processId
+                || !IsVisibleRoot(window))
+            {
+                return null;
+            }
+
+            creationTime = ((long)creation.dwHighDateTime << 32) | (uint)creation.dwLowDateTime;
+            if (creationTime <= 0 || creationTime > MaximumFileTime)
+            {
+                return null;
+            }
+
+            var selected = process;
+            process = null;
+            return selected;
+        }
+        finally
+        {
+            process?.Dispose();
+        }
+    }
+
     private static DiscoveryCandidate? Describe(
         IntPtr window, int pid, uint session, SecurityIdentifier user, string query,
         StringBuilder imageName, StringBuilder className)
@@ -147,6 +194,28 @@ internal sealed class WindowsTargetDiscovery
            && WpfWindowClass.IsMatch(className.ToString())
            && NativeMethods.DwmGetWindowAttribute(window, DwmWindowAttributeCloaked, out var cloaked, sizeof(int)) >= 0
            && cloaked == 0;
+
+    private static bool IsVisibleRoot(IntPtr window)
+        => window != IntPtr.Zero
+           && NativeMethods.GetAncestor(window, RootAncestor) == window
+           && NativeMethods.IsWindowVisible(window)
+           && NativeMethods.DwmGetWindowAttribute(window, DwmWindowAttributeCloaked, out var cloaked, sizeof(int)) >= 0
+           && cloaked == 0;
+
+    private static bool IsOnCurrentDesktop(IntPtr target)
+    {
+        var found = false;
+        var remaining = WindowLimit;
+        var elapsed = Stopwatch.StartNew();
+        NativeMethods.EnumDesktopWindows(IntPtr.Zero, MatchWindow, IntPtr.Zero);
+        return found;
+
+        bool MatchWindow(IntPtr window, IntPtr parameter)
+        {
+            found = window == target;
+            return !found && --remaining > 0 && elapsed.Elapsed < ScanBudget;
+        }
+    }
 
     private static bool IsSameUser(SafeProcessHandle process, SecurityIdentifier user)
     {
@@ -221,6 +290,9 @@ internal sealed class WindowsTargetDiscovery
         [DllImport("user32.dll", ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool IsWindowVisible(IntPtr window);
+
+        [DllImport("user32.dll", ExactSpelling = true)]
+        public static extern IntPtr GetAncestor(IntPtr window, uint flags);
 
         [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
         public static extern int GetClassNameW(IntPtr window, StringBuilder className, int capacity);

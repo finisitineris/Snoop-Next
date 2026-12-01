@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][string]$FixturePath,
     [Parameter(Mandatory)][string]$WorkerPath,
     [Parameter(ParameterSetName = 'InvalidReceipt')][switch]$ExpectInvalidActionReceipt,
-    [Parameter(ParameterSetName = 'CrashCleanup')][switch]$TestHostCrashCleanup
+    [Parameter(ParameterSetName = 'CrashCleanup')][switch]$TestHostCrashCleanup,
+    [Parameter(ParameterSetName = 'ReadOnlyWindow')][switch]$TestReadOnlyWindow
 )
 
 Set-StrictMode -Version Latest
@@ -47,6 +48,68 @@ function New-PairedClient {
     return @{ id = $id; token = $token }
 }
 
+function Invoke-UiRequest {
+    param(
+        [string]$Method,
+        [string]$Name,
+        [hashtable]$Arguments = @{},
+        $Client = $primary,
+        [int]$ExpectedStatus = 200,
+        [scriptblock]$OnPrompt
+    )
+
+    # Space requests to stay below the Host's loopback rate limit.
+    Start-Sleep -Milliseconds 80
+    $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post, "http://127.0.0.1:$port/mcp")
+    try {
+        if ($null -ne $Client) {
+            $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Client.token)
+        }
+        $request.Headers.Accept.ParseAdd('application/json, text/event-stream')
+        $request.Headers.Add('MCP-Protocol-Version', '2026-07-28')
+        $request.Headers.Add('Mcp-Method', $Method)
+        $parameters = @{
+            _meta = @{
+                'io.modelcontextprotocol/protocolVersion' = '2026-07-28'
+                'io.modelcontextprotocol/clientInfo' = @{ name = 'Snoop.Uia.Smoke'; version = '1.0' }
+                'io.modelcontextprotocol/clientCapabilities' = @{}
+            }
+        }
+        if ($Name) {
+            $request.Headers.Add('Mcp-Name', $Name)
+            $parameters.name = $Name
+            $parameters.arguments = $Arguments
+        }
+        $payload = @{
+            jsonrpc = '2.0'
+            id = 1
+            method = $Method
+            params = $parameters
+        } | ConvertTo-Json -Compress -Depth 8
+        $request.Content = [Net.Http.StringContent]::new($payload, [Text.Encoding]::UTF8, 'application/json')
+        $pending = $http.SendAsync($request)
+        if ($OnPrompt) { & $OnPrompt }
+        $response = $pending.GetAwaiter().GetResult()
+        try {
+            Assert-Condition ([int]$response.StatusCode -eq $ExpectedStatus) "$Method $Name returned HTTP $([int]$response.StatusCode). Expected $ExpectedStatus."
+            if ($ExpectedStatus -ne 200) { return }
+            $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            if ($response.Content.Headers.ContentType.MediaType -eq 'text/event-stream') {
+                $body = ($body -split '\r?\n' | Where-Object { $_.StartsWith('data:') } |
+                    ForEach-Object { $_.Substring(5).TrimStart() } |
+                    Where-Object { ($_ | ConvertFrom-Json -AsHashtable)['id'] -eq 1 } | Select-Object -First 1)
+            }
+            $reply = ConvertFrom-Json -AsHashtable $body
+            Assert-Condition ($reply['jsonrpc'] -ceq '2.0' -and $reply['id'] -eq 1 -and !$reply['error']) "$Method $Name failed at JSON-RPC level."
+            return $reply['result']
+        } finally {
+            $response.Dispose()
+        }
+    } finally {
+        $request.Dispose()
+    }
+}
+
 function Invoke-UiTool {
     param(
         [string]$Name,
@@ -56,62 +119,19 @@ function Invoke-UiTool {
         [scriptblock]$OnPrompt
     )
 
-    # Space requests to stay below the Host's loopback rate limit.
-    Start-Sleep -Milliseconds 80
-    $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::Post, "http://127.0.0.1:$port/mcp")
-    try {
-        $request.Headers.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Client.token)
-        $request.Headers.Accept.ParseAdd('application/json, text/event-stream')
-        $request.Headers.Add('MCP-Protocol-Version', '2026-07-28')
-        $request.Headers.Add('Mcp-Method', 'tools/call')
-        $request.Headers.Add('Mcp-Name', $Name)
-        $payload = @{
-            jsonrpc = '2.0'
-            id = 1
-            method = 'tools/call'
-            params = @{
-                name = $Name
-                arguments = $Arguments
-                _meta = @{
-                    'io.modelcontextprotocol/protocolVersion' = '2026-07-28'
-                    'io.modelcontextprotocol/clientInfo' = @{ name = 'Snoop.Uia.Smoke'; version = '1.0' }
-                    'io.modelcontextprotocol/clientCapabilities' = @{}
-                }
-            }
-        } | ConvertTo-Json -Compress -Depth 8
-        $request.Content = [Net.Http.StringContent]::new($payload, [Text.Encoding]::UTF8, 'application/json')
-        $pending = $http.SendAsync($request)
-        if ($OnPrompt) { & $OnPrompt }
-        $response = $pending.GetAwaiter().GetResult()
-        try {
-            Assert-Condition ([int]$response.StatusCode -eq 200) "$Name returned HTTP $([int]$response.StatusCode)."
-            $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
-            if ($response.Content.Headers.ContentType.MediaType -eq 'text/event-stream') {
-                $body = ($body -split '\r?\n' | Where-Object { $_.StartsWith('data:') } |
-                    ForEach-Object { $_.Substring(5).TrimStart() } |
-                    Where-Object { ($_ | ConvertFrom-Json -AsHashtable)['id'] -eq 1 } | Select-Object -First 1)
-            }
-            $reply = ConvertFrom-Json -AsHashtable $body
-            Assert-Condition ($reply['jsonrpc'] -ceq '2.0' -and $reply['id'] -eq 1 -and !$reply['error']) "$Name failed at JSON-RPC level."
-            $result = $reply['result']['structuredContent']
-            Assert-Condition ($null -ne $result -and $result['schemaVersion'] -ceq '1.0') "$Name omitted the MCP envelope."
-            if ($ExpectedError) {
-                $actual = if ($result['ok']) { 'success' } else { $result['error']['code'] }
-                Assert-Condition (!$result['ok'] -and $actual -ceq $ExpectedError) "$Name returned $actual. Expected $ExpectedError."
-                return
-            }
-            if (!$result['ok']) { throw "$Name returned $($result['error']['code']): $($result['error']['message'])" }
-            return $result['data']
-        } finally {
-            $response.Dispose()
-        }
-    } finally {
-        $request.Dispose()
+    $result = (Invoke-UiRequest -Method 'tools/call' -Name $Name -Arguments $Arguments -Client $Client -OnPrompt $OnPrompt)['structuredContent']
+    Assert-Condition ($null -ne $result -and $result['schemaVersion'] -ceq '1.0') "$Name omitted the MCP envelope."
+    if ($ExpectedError) {
+        $actual = if ($result['ok']) { 'success' } else { $result['error']['code'] }
+        Assert-Condition (!$result['ok'] -and $actual -ceq $ExpectedError) "$Name returned $actual. Expected $ExpectedError."
+        return
     }
+    if (!$result['ok']) { throw "$Name returned $($result['error']['code']): $($result['error']['message'])" }
+    return $result['data']
 }
 
-function Wait-FixtureFile([string]$Name, [scriptblock]$Accept) {
-    $path = Join-Path $stateDirectory $Name
+function Wait-FixtureFile([string]$Name, [scriptblock]$Accept, [string]$Directory = $stateDirectory) {
+    $path = Join-Path $Directory $Name
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
         if (Test-Path -LiteralPath $path -PathType Leaf) {
@@ -126,6 +146,30 @@ function Wait-FixtureFile([string]$Name, [scriptblock]$Accept) {
         Start-Sleep -Milliseconds 50
     } while ($timer.Elapsed.TotalSeconds -lt 10)
     throw "The fixture did not publish the expected $Name state."
+}
+
+function Start-IndependentFixture([string]$Directory) {
+    [void][IO.Directory]::CreateDirectory($Directory)
+    $info = [Diagnostics.ProcessStartInfo]::new($fixtureExecutable)
+    $info.UseShellExecute = $false
+    $info.RedirectStandardInput = $true
+    $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+    foreach ($argument in @('--ready-file', (Join-Path $Directory 'ready.json'), '--state-file', (Join-Path $Directory 'state.json'))) {
+        $info.ArgumentList.Add($argument)
+    }
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $process.StandardInput.WriteLine('START1')
+        $process.StandardInput.Close()
+        $fixtureReady = Wait-FixtureFile 'ready.json' { param($state) $state.processId -gt 0 -and $state.windowHandle -ne 0 } $Directory
+        Assert-Condition (!$process.HasExited -and $fixtureReady.processId -eq $process.Id) 'Fixture ready file did not identify the process started by this test.'
+        return @{ process = $process; ready = $fixtureReady }
+    } catch {
+        try {
+            if (!$process.HasExited) { $process.Kill(); [void]$process.WaitForExit(5000) }
+        } finally { $process.Dispose() }
+        throw
+    }
 }
 
 function Request-UiAttach([string]$Decision, [string]$ExpectedError) {
@@ -171,8 +215,14 @@ function Assert-PrototypeShutdown {
     $hostProcess.StandardInput.Close()
     $output = $hostProcess.StandardOutput.ReadToEndAsync()
     Assert-Condition ($hostProcess.WaitForExit(10000) -and $hostProcess.ExitCode -eq 0 -and $output.Wait(2000)) 'MCP Host did not exit cleanly.'
-    Assert-Condition ($fixtureProcess.WaitForExit(5000)) 'The owned fixture survived MCP Host shutdown.'
-    Write-Host 'PASS prototype Host and fixture shutdown'
+    if ($TestReadOnlyWindow) {
+        Assert-Condition ($workerProcess.WaitForExit(5000)) 'The Worker survived read-only MCP Host shutdown.'
+        Assert-Condition (!$fixtureProcess.HasExited -and !$unselectedProcess.HasExited) 'Read-only MCP Host shut down an independent fixture.'
+        Write-Host 'PASS read-only Host releases its Worker and leaves both independent fixtures running'
+    } else {
+        Assert-Condition ($fixtureProcess.WaitForExit(5000)) 'The owned fixture survived MCP Host shutdown.'
+        Write-Host 'PASS prototype Host and fixture shutdown'
+    }
 }
 
 function Test-OwnedChild([Diagnostics.Process]$Process, [string]$Executable) {
@@ -207,6 +257,7 @@ $fixtureExecutable = (Resolve-Path -LiteralPath $FixturePath).ProviderPath
 $workerExecutable = (Resolve-Path -LiteralPath $WorkerPath).ProviderPath
 $hostProcess = [Diagnostics.Process]::new()
 $fixtureProcess = $null
+$unselectedProcess = $null
 $workerProcess = $null
 $hostStarted = $false
 $http = [Net.Http.HttpClient]::new()
@@ -220,7 +271,17 @@ try {
 
     [void][IO.Directory]::CreateDirectory($stateDirectory)
     $hostProcess.StartInfo.FileName = (Resolve-Path -LiteralPath $HostPath).ProviderPath
-    foreach ($argument in @([string]$port, '--uia-fixture', $fixtureExecutable, $workerExecutable, $stateDirectory)) {
+    if ($TestReadOnlyWindow) {
+        $selected = Start-IndependentFixture $stateDirectory
+        $fixtureProcess = $selected.process
+        $ready = $selected.ready
+        $unselected = Start-IndependentFixture (Join-Path $stateDirectory 'unselected')
+        $unselectedProcess = $unselected.process
+        $hostArguments = @([string]$port, '--uia-readonly', [string]$ready.windowHandle, $workerExecutable)
+    } else {
+        $hostArguments = @([string]$port, '--uia-fixture', $fixtureExecutable, $workerExecutable, $stateDirectory)
+    }
+    foreach ($argument in $hostArguments) {
         $hostProcess.StartInfo.ArgumentList.Add($argument)
     }
     $hostProcess.StartInfo.UseShellExecute = $false
@@ -229,24 +290,45 @@ try {
     $hostProcess.StartInfo.RedirectStandardOutput = $true
     $hostStarted = $hostProcess.Start()
     Assert-Condition $hostStarted 'MCP Host could not be started.'
-    Send-ControlLine 'CONTROL1'
-    Assert-Condition ((Read-ControlLine) -ceq 'READY') 'MCP Host did not start with the UIA fixture enabled.'
+    try { Send-ControlLine 'CONTROL1' } catch [IO.IOException] {
+        # A Host that rejects its command line may close stdin before reporting START_FAILED.
+        if (!$hostProcess.WaitForExit(5000)) { throw }
+    }
+    $startup = Read-ControlLine
+    Assert-Condition ($startup -ceq 'READY') "MCP Host did not start in the requested UIA mode. Received '$startup'."
     $primary = New-PairedClient
     $secondary = New-PairedClient
 
-    $ready = Wait-FixtureFile 'ready.json' { param($state) $state.processId -gt 0 -and $state.windowHandle -gt 0 }
-    $fixtureCandidate = [Diagnostics.Process]::GetProcessById($ready.processId)
-    if (!(Test-OwnedChild $fixtureCandidate $fixtureExecutable)) {
-        $fixtureCandidate.Dispose()
-        throw 'Fixture startup did not identify a live child of the Host.'
+    if ($TestReadOnlyWindow) {
+        Invoke-UiRequest -Method 'tools/list' -Client $null -ExpectedStatus 401
+        $catalog = (Invoke-UiRequest -Method 'tools/list')['tools']
+        $readOnlyTools = @('list_uia_windows', 'request_uia_attach', 'get_automation_tree', 'inspect_uia_element')
+        $unexpectedTools = Compare-Object $readOnlyTools @($catalog | ForEach-Object { $_['name'] }) -CaseSensitive
+        Assert-Condition ($catalog.Count -eq $readOnlyTools.Count -and !$unexpectedTools) 'Read-only Host did not expose exactly the selected-window tool catalog.'
+        Invoke-UiTool list_processes -ExpectedError 'INVALID_VALUE'
+    } else {
+        $ready = Wait-FixtureFile 'ready.json' { param($state) $state.processId -gt 0 -and $state.windowHandle -gt 0 }
+        $fixtureCandidate = [Diagnostics.Process]::GetProcessById($ready.processId)
+        if (!(Test-OwnedChild $fixtureCandidate $fixtureExecutable)) {
+            $fixtureCandidate.Dispose()
+            throw 'Fixture startup did not identify a live child of the Host.'
+        }
+        $fixtureProcess = $fixtureCandidate
     }
-    $fixtureProcess = $fixtureCandidate
     $windows = Invoke-UiTool list_uia_windows
     Assert-Condition ($windows.backend -ceq 'uia' -and @($windows.windows).Count -eq 1) 'Discovery must list exactly one fixture window.'
     $window = $windows.windows[0]
     Assert-Condition ($window.processId -eq $ready.processId -and $window.windowHandle -ceq [string]$ready.windowHandle -and
         $window.title -ceq $ready.title -and $window.className -clike 'WindowsForms10.*') 'Discovery did not return the owned WinForms window.'
     $target = @{ processId = $window.processId; processCreationTime = $window.processCreationTime; windowHandle = $window.windowHandle }
+    if ($TestReadOnlyWindow) {
+        $otherTarget = @{
+            processId = $unselected.ready.processId
+            processCreationTime = $unselectedProcess.StartTime.ToUniversalTime().ToFileTimeUtc().ToString([Globalization.CultureInfo]::InvariantCulture)
+            windowHandle = [string]$unselected.ready.windowHandle
+        }
+        Invoke-UiTool request_uia_attach $otherTarget -ExpectedError 'TARGET_NOT_ATTACHED'
+    }
     $wrongProcess = $target.Clone()
     $wrongProcess.processId = $PID
     Invoke-UiTool request_uia_attach $wrongProcess -ExpectedError 'TARGET_NOT_ATTACHED'
@@ -260,6 +342,11 @@ try {
     $session = Request-UiAttach 'Approved'
     $attachmentId = $session.attachmentId
     Assert-Condition ($session.backend -ceq 'uia' -and $session.root -and $attachmentId) 'Approved attach did not return a live UIA root.'
+    if ($TestReadOnlyWindow) {
+        $readCapabilities = @('get_automation_tree', 'inspect_uia_element')
+        Assert-Condition ($session.capabilities.Count -eq $readCapabilities.Count -and
+            !(Compare-Object $readCapabilities @($session.capabilities) -CaseSensitive)) 'Read-only attachment exposed an unexpected capability.'
+    }
 
     if ($TestHostCrashCleanup) {
         $workerProcess = Get-SessionWorker
@@ -278,7 +365,7 @@ try {
 
     $tree = @{ attachmentId = $attachmentId; depth = 2; pageSize = 4 }
     Invoke-UiTool get_automation_tree $tree -Client $secondary -ExpectedError 'TARGET_NOT_ATTACHED'
-    Invoke-UiTool get_visual_tree $tree -ExpectedError 'TARGET_NOT_ATTACHED'
+    if (!$TestReadOnlyWindow) { Invoke-UiTool get_visual_tree $tree -ExpectedError 'TARGET_NOT_ATTACHED' }
     $names = @{}
     $handles = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $pages = 0
@@ -311,6 +398,19 @@ try {
         $toggle.patterns -ccontains 'Toggle') 'UIA did not report Invoke, Value and Toggle on their respective fixture controls.'
     $valueIdentity = @{ attachmentId = $attachmentId; elementHandle = $value.elementHandle }
     $valueInfo = Invoke-UiTool inspect_uia_element $valueIdentity
+    if ($TestReadOnlyWindow) {
+        Assert-Condition ($valueInfo.name -ceq $value.name -and $valueInfo.isEnabled -and
+            $valueInfo.patterns -ccontains 'Value' -and $null -eq $valueInfo['value']) `
+            'Read-only element inspection did not preserve metadata while withholding the control value.'
+        $mode = [Guid]::NewGuid().ToString('N')
+        Assert-ControlReply "WRITE_MODE1`t$mode`t1" "CLIENT1`t$mode`tReadOnly"
+        Invoke-UiTool invoke_uia_element (New-ActionArguments $invoke 'invoke') -ExpectedError 'PERMISSION_DENIED'
+        [void](Wait-FixtureFile 'state.json' { param($state) $state.invokeCount -eq 0 -and $state.value -ceq 'initial' })
+        Write-Host 'PASS read-only Host exposes only the approved window and rejects actions while preserving inspection metadata'
+        $workerProcess = Get-SessionWorker
+        Assert-PrototypeShutdown
+        return
+    }
     Assert-Condition ($valueInfo.name -ceq $value.name -and $valueInfo.isEnabled -and $valueInfo.value -ceq 'initial' -and
         $valueInfo.isReadOnly -eq $false) 'Element inspection failed to return the editable fixture value and properties.'
     Write-Host 'PASS owned WinForms discovery, consent, scoped attachment, tree pagination, properties and patterns'
@@ -372,7 +472,7 @@ try {
         [void]$hostProcess.WaitForExit(5000)
     }
     $hostProcess.Dispose()
-    foreach ($ownedProcess in @($workerProcess, $fixtureProcess)) {
+    foreach ($ownedProcess in @($workerProcess, $fixtureProcess, $unselectedProcess)) {
         if ($null -ne $ownedProcess) {
             if (!$ownedProcess.HasExited) {
                 $ownedProcess.Kill()
