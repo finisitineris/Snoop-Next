@@ -106,6 +106,7 @@ internal static class UiaWindowSnapshotCommand
         // A continuation is valid only for the original page size, even when the remaining budget is smaller.
         var pageSize = Math.Min(MaxPageSize, maxNodes);
         string? cursor = null;
+        bool? foreignProcessSubtreeSkipped = false;
         do
         {
             var page = await worker.ExchangeAsync(new("tree", ElementId: rootId, Depth: depth, PageSize: pageSize, Cursor: cursor), lifetime.Token);
@@ -150,11 +151,14 @@ internal static class UiaWindowSnapshotCommand
                 });
             }
 
+            // A missing report from an older Worker stays unknown unless a page confirms a skip.
+            foreignProcessSubtreeSkipped |= page.ForeignProcessSubtreeSkipped;
             if (cursor is null || nodes.Count == maxNodes)
             {
                 var truncated = count < rows.Length || cursor is not null;
                 return (new WindowSnapshot(windowHandle.ToString(CultureInfo.InvariantCulture), target.ProcessId,
-                    target.CreationTime.ToString(CultureInfo.InvariantCulture), window.Title, window.ClassName, depth, nodes, truncated), null);
+                    target.CreationTime.ToString(CultureInfo.InvariantCulture), window.Title, window.ClassName, depth, nodes, truncated,
+                    foreignProcessSubtreeSkipped), null);
             }
         }
         while (true);
@@ -206,5 +210,5 @@ internal static class UiaWindowSnapshotCommand
     };
 
     private sealed record WindowSnapshot(string WindowHandle, int ProcessId, string ProcessCreationTime,
-        string Title, string ClassName, int Depth, IReadOnlyList<object> Nodes, bool Truncated);
+        string Title, string ClassName, int Depth, IReadOnlyList<object> Nodes, bool Truncated, bool? ForeignProcessSubtreeSkipped);
 }

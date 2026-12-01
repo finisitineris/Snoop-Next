@@ -261,6 +261,7 @@ internal sealed class WindowsUiaSession : IDisposable
         var newHandles = new List<ElementEntry>(request.PageSize);
         var retiredHandles = new HashSet<string>(StringComparer.Ordinal);
         var scopedPositions = this.IsReadOnly ? new List<TreePosition>(request.PageSize) : null;
+        var foreignProcessSubtreeSkipped = false;
         while (position is not null && page.Count < request.PageSize)
         {
             if (scopedPositions is not null && !this.IsCurrentPosition(position, entry.Element))
@@ -295,7 +296,7 @@ internal sealed class WindowsUiaSession : IDisposable
 
             page.Add(Describe(new ElementEntry(position.Id!, position.Element, position.Parent?.Id, position.Depth), includeValues: false));
             scopedPositions?.Add(position);
-            position = this.NextPosition(position, request.Depth);
+            position = this.NextPosition(position, request.Depth, ref foreignProcessSubtreeSkipped);
         }
 
         if (scopedPositions is not null)
@@ -340,7 +341,8 @@ internal sealed class WindowsUiaSession : IDisposable
             this.cursors.Add(nextCursor, new TreeCursor(entry.Id, request.Depth, request.PageSize, position));
         }
 
-        return new UiaWorkerReply(Nodes: page.ToArray(), NextCursor: nextCursor);
+        return new UiaWorkerReply(Nodes: page.ToArray(), NextCursor: nextCursor,
+            ForeignProcessSubtreeSkipped: this.IsReadOnly ? foreignProcessSubtreeSkipped : null);
     }
 
     private static string? GetRuntimeKey(AutomationElement element)
@@ -377,17 +379,17 @@ internal sealed class WindowsUiaSession : IDisposable
         return position.Element == scope;
     }
 
-    private TreePosition? NextPosition(TreePosition position, int depth)
+    private TreePosition? NextPosition(TreePosition position, int depth, ref bool foreignProcessSubtreeSkipped)
     {
         var walker = TreeWalker.ControlViewWalker;
-        if (position.Depth < depth && this.FindOwnedSibling(walker.GetFirstChild(position.Element)) is { } child)
+        if (position.Depth < depth && this.FindOwnedSibling(walker.GetFirstChild(position.Element), ref foreignProcessSubtreeSkipped) is { } child)
         {
             return new TreePosition(child, position, position.Depth + 1);
         }
 
         for (TreePosition? current = position; current?.Parent is { } parent; current = parent)
         {
-            if (this.FindOwnedSibling(walker.GetNextSibling(current.Element)) is { } sibling)
+            if (this.FindOwnedSibling(walker.GetNextSibling(current.Element), ref foreignProcessSubtreeSkipped) is { } sibling)
             {
                 return new TreePosition(sibling, parent, current.Depth);
             }
@@ -396,11 +398,18 @@ internal sealed class WindowsUiaSession : IDisposable
         return null;
     }
 
-    private AutomationElement? FindOwnedSibling(AutomationElement? candidate)
+    private AutomationElement? FindOwnedSibling(AutomationElement? candidate, ref bool foreignProcessSubtreeSkipped)
     {
         var skipped = 0;
-        while (candidate is not null && candidate.Current.ProcessId != this.processId)
+        while (candidate is not null)
         {
+            var candidateProcessId = candidate.Current.ProcessId;
+            if (candidateProcessId == this.processId)
+            {
+                return candidate;
+            }
+
+            foreignProcessSubtreeSkipped |= candidateProcessId > 0;
             if (++skipped == MaxAncestors)
             {
                 throw new UiaFailure("RESOURCE_LIMIT");
@@ -409,7 +418,7 @@ internal sealed class WindowsUiaSession : IDisposable
             candidate = TreeWalker.ControlViewWalker.GetNextSibling(candidate);
         }
 
-        return candidate;
+        return null;
     }
 
     private UiaWorkerReply Prepare(UiaWorkerRequest request)

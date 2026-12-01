@@ -27,7 +27,8 @@ internal sealed record UiaWorkerReply(
     UiaWorkerElement[]? Nodes = null,
     string? NextCursor = null,
     string? PreparationToken = null,
-    string? AppliedPreparationToken = null);
+    string? AppliedPreparationToken = null,
+    bool? ForeignProcessSubtreeSkipped = null);
 
 [SuppressMessage("Performance", "CA1812:Avoid uninstantiated internal classes", Justification = "Constructed by the UIA worker and deserialized in the host.")]
 internal sealed record UiaWorkerWindow(long WindowHandle, string Title, string ClassName);

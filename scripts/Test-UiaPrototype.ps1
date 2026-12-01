@@ -177,7 +177,7 @@ function Start-IndependentFixture([string]$Directory, [string]$SnapshotMarker) {
     }
 }
 
-function Invoke-WindowSnapshot([string[]]$Arguments, [int]$ExpectedExitCode = 0) {
+function Invoke-WindowSnapshot([string[]]$Arguments, [int]$ExpectedExitCode = 0, [string]$ExcludedMarker) {
     $info = [Diagnostics.ProcessStartInfo]::new($hostExecutable)
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -195,6 +195,7 @@ function Invoke-WindowSnapshot([string[]]$Arguments, [int]$ExpectedExitCode = 0)
             "Window snapshot exited with code $($process.ExitCode), expected $ExpectedExitCode. stdout: $($stdout.Result) stderr: $($stderr.Result)")
         $json = $stdout.Result.Trim()
         Assert-Condition ([string]::IsNullOrWhiteSpace($stderr.Result) -and ($json -split '\r?\n').Count -eq 1) 'Window snapshot did not write exactly one JSON line and no diagnostic output.'
+        Assert-Condition (!$ExcludedMarker -or !$json.Contains($ExcludedMarker, [StringComparison]::Ordinal)) 'Window snapshot exposed the excluded provider marker.'
         $reply = ConvertFrom-Json -AsHashtable $json
         Assert-Condition ($null -ne $reply -and $reply['schemaVersion'] -ceq '1.0') 'Window snapshot did not return the versioned JSON envelope.'
         return $reply
@@ -202,6 +203,70 @@ function Invoke-WindowSnapshot([string[]]$Arguments, [int]$ExpectedExitCode = 0)
         if (!$process.HasExited) { $process.Kill($true); [void]$process.WaitForExit(5000) }
         $process.Dispose()
     }
+}
+
+function Assert-MixedProcessWindowSnapshot([hashtable]$Selected, [hashtable]$Unselected, [int]$OwnedNodeCount) {
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    $windowHandle = ([long]$Selected.ready.windowHandle).ToString($culture)
+    $selectedId = $Selected.process.Id
+    $created = $Selected.process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString($culture)
+    $directory = Join-Path $stateDirectory 'hosted-button'
+    [void][IO.Directory]::CreateDirectory($directory)
+    $marker = 'ForeignScopeButton-' + [Guid]::NewGuid().ToString('N')
+    $info = [Diagnostics.ProcessStartInfo]::new($fixtureExecutable)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
+    $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+    foreach ($argument in @('--hosted-button', (Join-Path $directory 'ready.json'), $windowHandle, $selectedId.ToString($culture), $marker)) {
+        $info.ArgumentList.Add($argument)
+    }
+    $foreign = [Diagnostics.Process]::Start($info)
+    try {
+        [void]$foreign.SafeHandle
+        $foreign.StandardInput.WriteLine('START1')
+        $foreign.StandardInput.Close()
+        $ready = Wait-FixtureFile 'ready.json' { param($state) $state.processId -gt 0 -and $state.windowHandle -ne 0 } $directory
+        Assert-Condition (!$foreign.HasExited -and $ready.processId -eq $foreign.Id -and $foreign.Id -ne $selectedId) 'Foreign fixture did not publish its own window.'
+
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $element = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$Selected.ready.windowHandle)
+        $name = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $marker)
+        $hosted = $element.FindFirst([Windows.Automation.TreeScope]::Descendants, $name)
+        Assert-Condition ($null -ne $hosted -and $hosted.Current.ProcessId -eq $foreign.Id -and
+            [long]$hosted.Current.NativeWindowHandle -eq $ready.windowHandle) 'UIA did not expose the foreign fixture control under its test parent.'
+        $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
+        Assert-Condition ($walker.GetParent($hosted) -eq $element) 'The foreign fixture was not a direct Control View child.'
+        $isFirstChild = $walker.GetFirstChild($element) -eq $hosted
+
+        $mixed = Invoke-WindowSnapshot -Arguments @($windowHandle, $workerExecutable, '2', '200') -ExcludedMarker $marker
+        $data = $mixed['data']
+        Assert-Condition ($mixed['ok'] -eq $true -and $data['windowHandle'] -ceq $windowHandle -and
+            $data['processId'] -eq $selectedId -and $data['processCreationTime'] -ceq $created -and
+            $data['title'] -ceq $Selected.ready.title) 'Mixed-process snapshot selected the wrong fixture window.'
+        Assert-Condition ($data['foreignProcessSubtreeSkipped'] -is [bool] -and $data['foreignProcessSubtreeSkipped'] -and
+            $data['truncated'] -eq $false -and @($data['nodes']).Count -eq $OwnedNodeCount) 'Mixed-process snapshot did not report the excluded subtree and preserve all owned nodes.'
+        $root = Invoke-WindowSnapshot -Arguments @($windowHandle, $workerExecutable, '0', '1') -ExcludedMarker $marker
+        Assert-Condition ($root['ok'] -eq $true -and $root['data']['foreignProcessSubtreeSkipped'] -is [bool] -and
+            !$root['data']['foreignProcessSubtreeSkipped'] -and $root['data']['truncated'] -eq $false) 'Root-only snapshot incorrectly reported an unvisited subtree.'
+        $capped = Invoke-WindowSnapshot -Arguments @($windowHandle, $workerExecutable, '2', '1') -ExcludedMarker $marker
+        Assert-Condition ($capped['ok'] -eq $true -and $capped['data']['truncated'] -eq $true -and
+            $capped['data']['foreignProcessSubtreeSkipped'] -is [bool] -and
+            (!$isFirstChild -or $capped['data']['foreignProcessSubtreeSkipped'])) 'Snapshot node budget and observed subtree flags did not match traversal.'
+        Assert-Condition (!$Selected.process.HasExited -and !$Unselected.process.HasExited -and !$foreign.HasExited) 'The snapshot shut down an independent fixture.'
+    } finally {
+        try {
+            if (!$foreign.HasExited) {
+                $foreign.Kill()
+                Assert-Condition ($foreign.WaitForExit(5000)) 'The hosted button fixture did not shut down.'
+            }
+        } finally { $foreign.Dispose() }
+    }
+
+    $after = Invoke-WindowSnapshot -Arguments @($windowHandle, $workerExecutable, '2', '200') -ExcludedMarker $marker
+    Assert-Condition ($after['ok'] -eq $true -and $after['data']['foreignProcessSubtreeSkipped'] -is [bool] -and
+        !$after['data']['foreignProcessSubtreeSkipped'] -and $after['data']['truncated'] -eq $false) 'Snapshot reported a foreign subtree after the fixture exited.'
+    Write-Host 'PASS local window snapshot reports observed foreign subtrees without exposing metadata or exceeding its node budget'
 }
 
 function Assert-WindowSnapshot([hashtable]$Selected, [hashtable]$Unselected) {
@@ -219,6 +284,7 @@ function Assert-WindowSnapshot([hashtable]$Selected, [hashtable]$Unselected) {
     $nodes = @($data['nodes'])
     Assert-Condition ($data['depth'] -eq 2 -and $data['truncated'] -eq $false -and $nodes.Count -gt 51 -and $nodes.Count -le 200 -and
         $nodes[0]['name'] -ceq $Selected.ready.title) 'Default snapshot did not return the complete selected window tree across multiple pages.'
+    Assert-Condition ($data['foreignProcessSubtreeSkipped'] -is [bool] -and !$data['foreignProcessSubtreeSkipped']) 'The single-process fixture did not report a false foreign-subtree flag.'
     $depths = [Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
     for ($index = 0; $index -lt $nodes.Count; $index++) {
         $node = $nodes[$index]
@@ -273,6 +339,7 @@ function Assert-WindowSnapshot([hashtable]$Selected, [hashtable]$Unselected) {
     $unchanged = { param($state) $state.invokeCount -eq 0 -and $state.value -ceq 'initial' -and !$state.toggleState }
     [void](Wait-FixtureFile 'state.json' $unchanged)
     [void](Wait-FixtureFile 'state.json' $unchanged (Join-Path $stateDirectory 'unselected'))
+    Assert-MixedProcessWindowSnapshot $Selected $Unselected $nodes.Count
     Write-Host 'PASS local window snapshot selects the exact fixture, preserves tree order across pages, enforces limits and reports failures'
 }
 

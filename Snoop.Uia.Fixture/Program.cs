@@ -1,8 +1,11 @@
 namespace Snoop.Uia.Fixture;
 
 using System;
+using System.ComponentModel;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows.Forms;
 
@@ -13,8 +16,10 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length is not (4 or 6) || args[0] != "--ready-file" || args[2] != "--state-file"
-            || (args.Length == 6 && (args[4] != "--snapshot-marker" || string.IsNullOrWhiteSpace(args[5]))))
+        var hostedButton = args.Length == 5 && args[0] == "--hosted-button";
+        var mainWindow = (args.Length is 4 or 6) && args[0] == "--ready-file" && args[2] == "--state-file"
+                         && (args.Length == 4 || (args[4] == "--snapshot-marker" && !string.IsNullOrWhiteSpace(args[5])));
+        if (!hostedButton && !mainWindow)
         {
             return 2;
         }
@@ -26,9 +31,53 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
+        if (hostedButton)
+        {
+            return RunHostedButton(args);
+        }
+
         using var window = CreateWindow(args[1], args[3], args.Length == 6 ? args[5] : null);
         Application.Run(window);
         return 0;
+    }
+
+    private static int RunHostedButton(string[] args)
+    {
+        if (!IntPtr.TryParse(args[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var parent)
+            || parent == IntPtr.Zero
+            || !uint.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out var parentProcessId)
+            || parentProcessId == 0 || parentProcessId == Environment.ProcessId
+            || string.IsNullOrWhiteSpace(args[4])
+            || NativeMethods.GetWindowThreadProcessId(parent, out var actualProcessId) == 0
+            || actualProcessId != parentProcessId)
+        {
+            return 2;
+        }
+
+        const uint childVisible = 0x50000000;
+        var button = NativeMethods.CreateWindowEx(0, "BUTTON", args[4], childVisible, 22, 380, 260, 34, parent, new IntPtr(900), IntPtr.Zero, IntPtr.Zero);
+        if (button == IntPtr.Zero)
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        try
+        {
+            // Put the excluded child before the owned controls to exercise aggregation across Worker pages.
+            const uint noSizeMoveOrActivate = 0x0013;
+            if (!NativeMethods.SetWindowPos(button, IntPtr.Zero, 0, 0, 0, 0, noSizeMoveOrActivate))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            WriteJson(args[1], new { processId = Environment.ProcessId, windowHandle = button.ToInt64() });
+            Application.Run();
+            return 0;
+        }
+        finally
+        {
+            _ = NativeMethods.DestroyWindow(button);
+        }
     }
 
     private static Form CreateWindow(string readyFile, string stateFile, string? snapshotMarker)
@@ -124,5 +173,21 @@ internal static class Program
         var temporaryPath = path + ".tmp";
         File.WriteAllText(temporaryPath, JsonSerializer.Serialize(value));
         File.Move(temporaryPath, path, overwrite: true);
+    }
+
+    private static class NativeMethods
+    {
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+        [DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        public static extern IntPtr CreateWindowEx(int extendedStyle, string className, string windowName, uint style, int x, int y, int width, int height,
+            IntPtr parent, IntPtr menu, IntPtr instance, IntPtr parameter);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+
+        [DllImport("user32.dll")]
+        public static extern bool DestroyWindow(IntPtr window);
     }
 }

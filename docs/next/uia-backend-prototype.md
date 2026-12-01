@@ -110,3 +110,13 @@ Chromium 浏览器的文档可能位于窗口树的较深位置。从本地命�
 ```
 
 在启用资源管理器的交互式 Windows 桌面运行验收。脚本新建只含合成文件的目录，验证新窗口的身份、目录项和快照结束后的窗口存活。清理只针对本次测试打开的窗口和创建的目录。
+
+## 跨进程子树提示
+
+`data.foreignProcessSubtreeSkipped` 为 `true` 时，Worker 在快照的实际遍历中遇到并跳过了至少一个属于其他进程的 UIA 子树。输出只包含选中进程的控件。`false` 表示本次遍历未观察到此情况。`null` 表示 Worker 未提供该信息，例如使用了旧版 Worker。
+
+此提示包含翻页时的预读，受请求深度和节点预算限制。深度为 0 时只读取根节点。UIA 未提供有效进程 ID 的子树仍会被过滤。`data.truncated` 继续表示节点预算导致的截断。
+
+`-TestWindowSnapshot` 用两个测试进程构造跨进程父子窗口，验证控件过滤和分页提示。
+
+使用启用站点隔离的 Chrome 158 和 Edge 153 验收跨站 iframe 时，iframe 按钮由所选浏览器进程通过 UIA 提供，因此仍能出现在快照中。字段只依据 UIA 提供的进程 ID 判断子树归属。 [Chromium 的多进程无障碍架构](https://chromium.googlesource.com/chromium/src.git/+/HEAD/docs/accessibility/overview.md#site-isolation_out_of-process-iframes)
