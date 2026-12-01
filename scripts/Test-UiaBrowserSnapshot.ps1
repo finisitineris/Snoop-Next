@@ -104,7 +104,8 @@ $browser = $null
 try {
     $info = [Diagnostics.ProcessStartInfo]::new($browserExecutable)
     $info.UseShellExecute = $false
-    foreach ($argument in @("--user-data-dir=$profile", '--disable-background-networking', '--disable-component-update',
+    # Keep the fixture renderer HWND attached when another window covers the browser.
+    foreach ($argument in @("--user-data-dir=$profile", '--disable-background-networking', '--disable-backgrounding-occluded-windows', '--disable-component-update',
         '--disable-sync', '--no-default-browser-check', '--no-first-run', '--disable-features=msEdgeFirstRunExperience,msEdgeSignIn',
         '--enable-features=UiaProvider', '--force-renderer-accessibility=complete', '--new-window', "data:text/html;base64,$pageBase64")) {
         $info.ArgumentList.Add($argument)

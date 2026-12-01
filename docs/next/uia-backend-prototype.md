@@ -101,6 +101,10 @@ Chromium 浏览器的文档可能位于窗口树的较深位置。从本地命�
 
 使用同一次发布的 Host 和 Worker。运行验收脚本前，将 `$browserExecutable` 设为已安装的 Chrome 或 Microsoft Edge 可执行文件路径。脚本启动带临时配置目录的浏览器并加载合成页面，验证文档及命名控件、输入值省略、窗口身份和浏览器存活。
 
+Chromium 在窗口被遮挡时可能把页面渲染子窗口移出原窗口的树。此时，快照可能只包含浏览器框架控件。对日常启动的浏览器，如果缺少文档节点，请激活所选窗口，切换到目标标签页并让窗口露出后重新获取快照。 [Chromium 窗口遮挡跟踪](https://github.com/chromium/chromium/blob/main/docs/windows_native_window_occlusion_tracking.md)
+
+验收脚本只给临时测试实例传入 `--disable-backgrounding-occluded-windows`。本机 Chrome 158 和 Edge 153 的对照测试中，加上该参数后，后台测试窗口的页面文档同时出现在原生 UIA 树和快照里。 [Chromium 渲染子窗口处理](https://chromium.googlesource.com/chromium/src/+/main/content/browser/renderer_host/render_widget_host_view_aura.cc#857)
+
 ## 资源管理器本地快照
 
 资源管理器窗口可以用同一个 `--uia-snapshot` 命令读取。输出可包含当前目录中可见的文件和子目录控件。当 UIA Provider 未提供可识别的控件类型时，该节点的 `controlType` 是空字符串，其余元数据仍可读取。
