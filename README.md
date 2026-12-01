@@ -8,7 +8,7 @@ Use it to inspect the visual, logical and automation trees of WPF applications, 
 
 ## Portable preview
 
-Get the portable ZIP and its SHA-256 file from [Snoop Next Releases](https://github.com/finisitineris/Snoop-Next/releases). Compare the ZIP hash with the SHA-256 file, extract the full archive into its own folder, and run `Snoop.exe`. Run `Snoop.com --help` from the extracted folder for the CLI commands.
+Get the portable ZIP and its SHA-256 file from [Snoop Next Releases](https://github.com/finisitineris/Snoop-Next/releases). Compare the ZIP hash with the SHA-256 file, extract the full archive into its own folder, and open `Snoop.exe`. In PowerShell, run `.\Snoop.com --help` from the extracted folder for the CLI commands.
 
 The portable launcher uses the inherited Snoop settings and log locations. Use a separate Windows user profile when evaluating Snoop Next alongside upstream Snoop. See the [portable preview guide](docs/next/portable-preview.md) for the acceptance scope and release assets.
 

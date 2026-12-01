@@ -27,5 +27,5 @@ Copy-Item -LiteralPath $archive.FullName -Destination $asset
 if ((Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ne $hash) {
     throw 'The staged ZIP does not match the verified Windows build ZIP.'
 }
-[IO.File]::WriteAllText("$asset.sha256", "$($hash.ToLowerInvariant())  $assetName$([char]10)", [Text.Encoding]::ASCII)
+[IO.File]::WriteAllText("$asset.sha256", $hash, [Text.Encoding]::ASCII)
 Write-Host "Staged $assetName and verified its SHA-256."

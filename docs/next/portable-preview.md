@@ -2,7 +2,17 @@
 
 ## 使用范围
 
-从 [Snoop Next Releases](https://github.com/finisitineris/Snoop-Next/releases) 下载便携 ZIP 和对应的 SHA-256 文件。用 `Get-FileHash -Algorithm SHA256 <ZIP路径>` 校验后，将整包解压至独立目录并运行 `Snoop.exe`。
+从 [Snoop Next Releases](https://github.com/finisitineris/Snoop-Next/releases) 下载便携 ZIP 和对应的 SHA-256 文件。将两个文件放在同一目录，在 PowerShell 中核对摘要。
+
+```powershell
+$zip = Get-Item -LiteralPath (Read-Host '输入下载的 ZIP 路径')
+$expected = (Get-Content -LiteralPath ($zip.FullName + '.sha256') -Raw).Trim()
+if ((Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash -ne $expected) {
+    throw 'ZIP 的 SHA-256 与发布记录不一致。'
+}
+```
+
+校验通过后，将整包解压至独立目录并打开 `Snoop.exe`。
 
 Launcher 的构建目标为 .NET Framework 4.6.2，已有 CLR4 桌面验收使用 .NET Framework 4.8.1。Windows x64 的打包验收覆盖 CLR4 x86 与 .NET 10 x64 WPF 测试目标，验证 Launcher 附加、断开和认证 MCP Probe。MCP 启动需要对应架构的 ASP.NET Core Runtime 10。独立 `--uia-snapshot` 使用[原型文档](uia-backend-prototype.md)所述的 Worker 构建方式。其他桌面运行时记录见[兼容性矩阵](p0/SMOKE-MATRIX.md)。
 
