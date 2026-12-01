@@ -24,6 +24,7 @@ time, operation, outcome and request ID. Stopping the service keeps the rows ava
 
 ## Preview validation scope
 
+- The launcher targets .NET Framework 4.6.2. Recorded CLR4 desktop tests ran on .NET Framework 4.8.1.
 - Windows x64 CI checks the extracted package against a 32-bit CLR4 WPF fixture and a 64-bit .NET 10 WPF fixture, including native attachment and the authenticated MCP Probe.
 - See the [desktop compatibility matrix](docs/next/p0/SMOKE-MATRIX.md) for the recorded CLR4 and .NET 6, 8, 10 and 11 WPF tests. Attaching to a self-contained single-file WPF target is outside the preview scope.
 - The standalone `--uia-snapshot` command requires a matching UIA Worker. Build it using the [UIA prototype instructions](docs/next/uia-backend-prototype.md).
