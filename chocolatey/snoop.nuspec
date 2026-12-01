@@ -36,6 +36,9 @@
     <file src="..\bin\$Configuration$\McpHost\x64\Snoop.McpHost.exe*" target="tools\McpHost\x64\" />
     <file src="..\bin\$Configuration$\McpHost\arm64\Snoop.McpHost.exe*" target="tools\McpHost\arm64\" />
     <file src="..\.build\McpHostNotices\*.txt" target="tools\McpHost\" />
+    <file src="..\bin\$Configuration$\UiaWorker\x86\Snoop.Uia.Worker.exe*" target="tools\UiaWorker\x86\" />
+    <file src="..\bin\$Configuration$\UiaWorker\x64\Snoop.Uia.Worker.exe*" target="tools\UiaWorker\x64\" />
+    <file src="..\bin\$Configuration$\UiaWorker\arm64\Snoop.Uia.Worker.exe*" target="tools\UiaWorker\arm64\" />
 
     <file src="..\bin\$Configuration$\Snoop.exe" target="tools\" />
     <file src="..\bin\$Configuration$\Snoop.exe.config" target="tools\" />

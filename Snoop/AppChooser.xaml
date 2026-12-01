@@ -44,8 +44,10 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" MinHeight="46" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -62,7 +64,19 @@
                 <TextBlock x:Name="BrandLabel" VerticalAlignment="Center" FontWeight="SemiBold" Text="{local:Loc Shell.Title}" />
             </StackPanel>
 
-            <snoop:LauncherTargetPicker x:Name="windowsComboBox" Grid.Column="1" VerticalAlignment="Center"
+            <ComboBox x:Name="LauncherTargetKind" Grid.Column="1" Height="32" MinWidth="72" Margin="0,0,6,0"
+                      VerticalAlignment="Center" SelectedIndex="0" SelectionChanged="HandleTargetKindChanged"
+                      IsEnabled="{Binding IsAttaching, Converter={x:Static coreConverters:InvertBoolConverter.DefaultInstance}}"
+                      AutomationProperties.Name="{local:Loc Chooser.TargetKind}"
+                      AutomationProperties.HelpText="{local:Loc Chooser.TargetKindTip}" ToolTip="{local:Loc Chooser.TargetKindTip}">
+                <ComboBox.Resources>
+                    <ResourceDictionary Source="pack://application:,,,/Snoop.Core;component/Themes/FluentFlyouts.xaml" />
+                </ComboBox.Resources>
+                <ComboBoxItem x:Name="TargetKindWpf" Content="{local:Loc Chooser.TargetKindWpf}" />
+                <ComboBoxItem x:Name="TargetKindUia" Content="{local:Loc Chooser.TargetKindUia}" />
+            </ComboBox>
+
+            <snoop:LauncherTargetPicker x:Name="windowsComboBox" Grid.Column="2" VerticalAlignment="Center"
                       Style="{StaticResource LauncherTargetList}" MaxDropDownHeight="320"
                       IsEnabled="{Binding IsAttaching, Converter={x:Static coreConverters:InvertBoolConverter.DefaultInstance}}"
                       IsSynchronizedWithCurrentItem="True" TextSearch.TextPath="ProcessName" ItemsSource="{Binding WindowInfos}"
@@ -87,11 +101,11 @@
                             <TextBlock x:Name="Process" Grid.Column="2" Style="{StaticResource TargetColumn}" MaxWidth="155"
                                        Text="{Binding ProcessName}" ToolTip="{local:Loc Chooser.SortProcess}"
                                        MouseRightButtonUp="HandleDropDownColumn_OnMouseRightButtonUp" />
-                            <TextBlock x:Name="Caption" Grid.Column="3" Style="{StaticResource TargetColumn}" MaxWidth="320" Text="{Binding WindowTitle}"
+                            <TextBlock x:Name="Caption" Grid.Column="3" Style="{StaticResource TargetColumn}" MaxWidth="320" Text="{Binding WindowLabel}"
                                        MouseRightButtonUp="HandleDropDownColumn_OnMouseRightButtonUp">
                                 <TextBlock.ToolTip>
                                     <StackPanel>
-                                        <TextBlock Text="{Binding WindowTitle}" />
+                                        <TextBlock Text="{Binding WindowLabel}" />
                                         <TextBlock Text="{local:Loc Chooser.SortTitle}" />
                                     </StackPanel>
                                 </TextBlock.ToolTip>
@@ -112,7 +126,7 @@
                 </ComboBox.ItemTemplate>
             </snoop:LauncherTargetPicker>
 
-            <Border Grid.Column="1" Height="32" VerticalAlignment="Center" Padding="8,3" CornerRadius="4"
+            <Border Grid.Column="2" Height="32" VerticalAlignment="Center" Padding="8,3" CornerRadius="4"
                     Background="{DynamicResource SnoopNext.Brush.Control}" IsHitTestVisible="False"
                     Visibility="{Binding IsAttaching, Converter={x:Static snoopwpf:BoolToVisibilityConverter.DefaultInstance}}">
                 <Grid>
@@ -129,19 +143,33 @@
                 </Grid>
             </Border>
 
-            <WrapPanel x:Name="TargetActions" Grid.Column="2" Margin="3,0,0,0" VerticalAlignment="Center"
+            <WrapPanel x:Name="TargetActions" Grid.Column="3" Margin="3,0,0,0" VerticalAlignment="Center"
                        IsEnabled="{Binding IsAttaching, Converter={x:Static coreConverters:InvertBoolConverter.DefaultInstance}}">
                 <Button x:Name="RefreshTargetsButton" Style="{StaticResource LauncherButton}" Command="{x:Static snoop:AppChooser.RefreshCommand}"
                         AutomationProperties.Name="{local:Loc Chooser.Refresh}" ToolTip="{local:Loc Chooser.Refresh}">
                     <Path Style="{StaticResource LauncherIcon}" Data="M14,6 A6,6 0 1 0 14,11 M14,2 L14,6.5 L9.5,6.5" />
                 </Button>
                 <Border Style="{StaticResource LauncherDivider}" />
-                <Button x:Name="InspectTargetButton" Style="{StaticResource LauncherPrimaryButton}"
-                        Command="{x:Static snoop:AppChooser.InspectCommand}" Content="{local:Loc Chooser.AttachLabel}"
-                        AutomationProperties.Name="{local:Loc Chooser.Inspect}" ToolTip="{local:Loc Chooser.Inspect}" />
-                <snoop:WindowFinder x:Name="InspectWindowFinder" WindowFinderType="Snoop" ToolTip="{local:Loc Chooser.PickInspect}" />
-                <Border Style="{StaticResource LauncherDivider}" />
+                <Button x:Name="InspectTargetButton" Command="{x:Static snoop:AppChooser.InspectCommand}" Content="{local:Loc Chooser.AttachLabel}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource LauncherPrimaryButton}">
+                            <Setter Property="AutomationProperties.Name" Value="{local:Loc Chooser.Inspect}" />
+                            <Setter Property="ToolTip" Value="{local:Loc Chooser.Inspect}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsUiaTargetMode}" Value="True">
+                                    <Setter Property="AutomationProperties.Name" Value="{local:Loc Chooser.UiaInspect}" />
+                                    <Setter Property="ToolTip" Value="{local:Loc Chooser.UiaInspect}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <snoop:WindowFinder x:Name="InspectWindowFinder" WindowFinderType="Snoop" ToolTip="{local:Loc Chooser.PickInspect}"
+                                    Visibility="{Binding IsUiaTargetMode, Converter={x:Static snoopwpf:BoolToVisibilityConverter.DefaultInstance}, ConverterParameter=True}" />
+                <Border Style="{StaticResource LauncherDivider}"
+                        Visibility="{Binding IsUiaTargetMode, Converter={x:Static snoopwpf:BoolToVisibilityConverter.DefaultInstance}, ConverterParameter=True}" />
                 <Button x:Name="MagnifyTargetButton" Style="{StaticResource LauncherButton}" Command="{x:Static snoop:AppChooser.MagnifyCommand}"
+                        Visibility="{Binding IsUiaTargetMode, Converter={x:Static snoopwpf:BoolToVisibilityConverter.DefaultInstance}, ConverterParameter=True}"
                         AutomationProperties.Name="{local:Loc Chooser.Magnify}" ToolTip="{local:Loc Chooser.Magnify}">
                     <StackPanel Orientation="Horizontal">
                         <Path Style="{StaticResource LauncherIcon}" Width="14" Height="14"
@@ -149,13 +177,15 @@
                         <TextBlock Margin="5,0,0,0" Text="{local:Loc Chooser.MagnifyLabel}" />
                     </StackPanel>
                 </Button>
-                <snoop:WindowFinder x:Name="MagnifyWindowFinder" WindowFinderType="Magnify" ToolTip="{local:Loc Chooser.PickMagnify}" />
+                <snoop:WindowFinder x:Name="MagnifyWindowFinder" WindowFinderType="Magnify" ToolTip="{local:Loc Chooser.PickMagnify}"
+                                    Visibility="{Binding IsUiaTargetMode, Converter={x:Static snoopwpf:BoolToVisibilityConverter.DefaultInstance}, ConverterParameter=True}" />
                 <Button x:Name="McpDashboardButton" Style="{StaticResource LauncherButton}" Padding="2,0"
+                        Visibility="{Binding IsUiaTargetMode, Converter={x:Static snoopwpf:BoolToVisibilityConverter.DefaultInstance}, ConverterParameter=True}"
                         Click="HandleOpenMcpDashboard"
                         Content="{local:Loc Mcp.ToolbarLabel}" AutomationProperties.Name="{local:Loc Mcp.Title}"
                         ToolTip="{local:Loc Mcp.Title}" />
             </WrapPanel>
-            <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+            <StackPanel x:Name="WindowActions" Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
                 <Border x:Name="WindowActionsDivider" Style="{StaticResource LauncherDivider}" />
                 <Button x:Name="SettingsButton" Style="{StaticResource LauncherButton}" Command="{x:Static snoop:AppChooser.SettingsCommand}"
                         AutomationProperties.Name="{local:Loc Chooser.Settings}" ToolTip="{local:Loc Chooser.Settings}">

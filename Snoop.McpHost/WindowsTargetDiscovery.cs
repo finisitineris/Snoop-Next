@@ -144,6 +144,9 @@ internal sealed class WindowsTargetDiscovery
         }
     }
 
+    internal static bool IsSelectedWindowCurrent(IntPtr window, int processId)
+        => NativeMethods.GetWindowThreadProcessId(window, out var owner) != 0 && owner == processId && IsVisibleRoot(window);
+
     private static DiscoveryCandidate? Describe(
         IntPtr window, int pid, uint session, SecurityIdentifier user, string query,
         StringBuilder imageName, StringBuilder className)

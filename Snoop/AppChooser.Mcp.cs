@@ -216,7 +216,7 @@ public partial class AppChooser
 
     private void SelectMcpAttachedTarget(WindowInfo target)
     {
-        if (this.isClosed)
+        if (this.isClosed || this.IsUiaTargetMode)
         {
             return;
         }
@@ -257,7 +257,7 @@ public partial class AppChooser
 
     private static NativeMethods.ProcessHandle? OpenMcpAttachTarget(WindowInfo window, int processId, long processCreationTime)
     {
-        if (window.OwningProcessId != processId || window.ProcessCreationTime != processCreationTime)
+        if (window.IsUiaTarget || window.OwningProcessId != processId || window.ProcessCreationTime != processCreationTime)
         {
             return null;
         }

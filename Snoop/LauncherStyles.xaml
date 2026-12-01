@@ -94,7 +94,7 @@
 
     <Style x:Key="LauncherTargetRow" TargetType="ComboBoxItem">
         <Setter Property="AutomationProperties.Name" Value="{Binding Description}" />
-        <Setter Property="AutomationProperties.AutomationId" Value="{Binding OwningProcessId, StringFormat='TargetProcess.{0}', ConverterCulture=en-US}" />
+        <Setter Property="AutomationProperties.AutomationId" Value="{Binding TargetAutomationId}" />
         <Setter Property="Foreground" Value="{DynamicResource SnoopNext.Brush.Text}" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Padding" Value="8,5" />
@@ -136,7 +136,7 @@
                     <MultiBinding StringFormat="{}{0} [{1}] — {2}">
                         <Binding Path="ProcessName" />
                         <Binding Path="OwningProcessId" />
-                        <Binding Path="WindowTitle" />
+                        <Binding Path="WindowLabel" />
                     </MultiBinding>
                 </TextBlock.Text>
             </TextBlock>
@@ -216,7 +216,8 @@
                                             <Path Style="{StaticResource LauncherIcon}" Width="11" Height="11" Data="M1,1 L10,10 M10,1 L1,10" />
                                         </Button>
                                     </Grid>
-                                    <Grid Grid.Row="1" Margin="2,0,2,5">
+                                    <Grid Grid.Row="1" Margin="2,0,2,5"
+                                          Visibility="{Binding IsUiaTargetMode, Converter={x:Static snoopwpf:BoolToVisibilityConverter.DefaultInstance}, ConverterParameter=True}">
                                         <Grid.Resources>
                                             <ResourceDictionary Source="pack://application:,,,/Snoop.Core;component/Themes/FluentFlyouts.xaml" />
                                         </Grid.Resources>
@@ -276,6 +277,16 @@
                             <Setter TargetName="Placeholder" Property="Text" Value="{Binding TargetFilterText}" />
                             <Setter TargetName="EmptyList" Property="Text" Value="{local:Loc Chooser.NoMatches}" />
                         </DataTrigger>
+                        <DataTrigger Binding="{Binding IsUiaTargetMode}" Value="True">
+                            <Setter TargetName="EmptyList" Property="Text" Value="{local:Loc Chooser.UiaEmpty}" />
+                        </DataTrigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding IsUiaTargetMode}" Value="True" />
+                                <Condition Binding="{Binding HasTargetFilter}" Value="True" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter TargetName="EmptyList" Property="Text" Value="{local:Loc Chooser.UiaNoMatches}" />
+                        </MultiDataTrigger>
                         <MultiDataTrigger>
                             <MultiDataTrigger.Conditions>
                                 <Condition Binding="{Binding HasTargetFilter}" Value="True" />
@@ -290,6 +301,10 @@
                         <DataTrigger Binding="{Binding HasTargetExitNotice}" Value="True">
                             <Setter TargetName="Placeholder" Property="Text" Value="{local:Loc Chooser.TargetExited}" />
                             <Setter Property="AutomationProperties.ItemStatus" Value="{local:Loc Chooser.TargetExited}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding HasUiaWindowUnavailableNotice}" Value="True">
+                            <Setter TargetName="Placeholder" Property="Text" Value="{local:Loc Chooser.UiaWindowUnavailable}" />
+                            <Setter Property="AutomationProperties.ItemStatus" Value="{local:Loc Chooser.UiaWindowUnavailable}" />
                         </DataTrigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

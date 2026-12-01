@@ -12,6 +12,8 @@ Get the portable ZIP and its SHA-256 file from [Snoop Next Releases](https://git
 
 The portable launcher uses the inherited Snoop settings and log locations. Use a separate Windows user profile when evaluating Snoop Next alongside upstream Snoop. See the [portable preview guide](docs/next/portable-preview.md) for the acceptance scope and release assets.
 
+Choose **UIA** in the launcher to inspect the read-only UI Automation tree of a desktop window. [Desktop UIA inspection](docs/next/uia-desktop-attach.md)
+
 ## Optional MCP dashboard
 
 The launcher starts with MCP stopped. To start it, install [ASP.NET Core Runtime 10](https://dotnet.microsoft.com/download/dotnet/10.0)

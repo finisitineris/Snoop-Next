@@ -8,14 +8,14 @@ using Snoop.Next.Localization;
 
 public partial class AttachFailureDialog
 {
-    public AttachFailureDialog(string titleKey, string target, Exception? exception)
+    public AttachFailureDialog(string titleKey, string target, Exception? exception, string? guidanceKey = null)
     {
         this.InitializeComponent();
 
         var text = LocalizationManager.Default;
         this.Title = text[titleKey];
         this.FailureCaption.Text = text.Format("Chooser.AttachFailureDetail", target);
-        var guidanceKey = exception switch
+        guidanceKey ??= exception switch
         {
             Win32Exception { NativeErrorCode: 5 } => "Chooser.AttachAccessDenied",
             Win32Exception { NativeErrorCode: 1223 } => "Chooser.AttachElevationCanceled",

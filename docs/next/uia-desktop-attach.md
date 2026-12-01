@@ -1,12 +1,14 @@
 # 非 WPF 窗口的 UIA 检查
 
-在 Snoop 启动器选择标记为 UIA 的窗口并点击「附加」。UIA 目标按可见顶层窗口列出，同一个进程的多个窗口可以分别附加。会话绑定到所选窗口、进程 ID 和进程创建时间。
+在 Snoop 启动器的目标类型中选择 UIA，再选中窗口并点击「附加」。列表按当前桌面的可见顶层窗口展示，同一个进程的多个窗口可以分别选择。附加时校验窗口属于当前用户和会话，并将会话绑定到所选窗口、进程 ID 和进程创建时间。
 
 ## 检查器
 
 UIA 检查器提供只读控件树、节点详情、刷新和断开。详情展示控件名称、类型、AutomationId、状态和支持的 UIA Pattern。WPF 专用树、属性编辑、绑定、资源、事件、预览及放大入口在 UIA 模式中隐藏。
 
-UIA Worker 读取该窗口的同进程 Control View。应用的 UIA Provider 决定可读内容。结束会话时释放 Snoop 启动的后台组件。
+UIA Worker 读取该窗口的同进程 Control View。应用的 UIA Provider 决定可读内容。结束会话时释放 Snoop 启动的后台组件，目标应用继续运行。
+
+Windows 便携 ZIP 和 MSI 包含 UIA Worker。运行 UIA 检查需要与 Windows 原生架构匹配的 .NET Desktop Runtime 10 和 ASP.NET Core Runtime 10。打开 Launcher 即可发起 UIA 附加。
 
 ## 验收
 

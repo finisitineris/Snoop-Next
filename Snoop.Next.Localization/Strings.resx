@@ -70,6 +70,17 @@
   <data name="Chooser.AttachLabel" xml:space="preserve"><value>Attach</value></data>
   <data name="Chooser.MagnifyLabel" xml:space="preserve"><value>Magnify</value></data>
   <data name="Chooser.SelectTarget" xml:space="preserve"><value>Choose a target window</value></data>
+  <data name="Chooser.TargetKind" xml:space="preserve"><value>Inspection mode</value></data>
+  <data name="Chooser.TargetKindWpf" xml:space="preserve"><value>WPF</value></data>
+  <data name="Chooser.TargetKindUia" xml:space="preserve"><value>UIA</value></data>
+  <data name="Chooser.TargetKindTip" xml:space="preserve"><value>Choose WPF or read-only UI Automation inspection</value></data>
+  <data name="Chooser.UiaEmpty" xml:space="preserve"><value>No desktop windows found</value></data>
+  <data name="Chooser.UiaNoMatches" xml:space="preserve"><value>No matching desktop windows</value></data>
+  <data name="Chooser.UiaInspect" xml:space="preserve"><value>Inspect the selected window with UI Automation (read-only)</value></data>
+  <data name="Chooser.UiaInspectFailed" xml:space="preserve"><value>Could not inspect the window with UI Automation</value></data>
+  <data name="Chooser.UiaInstallRuntime" xml:space="preserve"><value>Install the .NET Desktop Runtime 10 and ASP.NET Core Runtime 10 for this device’s Windows architecture, then retry.</value></data>
+  <data name="Chooser.UiaReinstallPackage" xml:space="preserve"><value>Reinstall Snoop or extract the entire portable package so the UI Automation components are available, then retry.</value></data>
+  <data name="Chooser.UiaWindowUnavailable" xml:space="preserve"><value>The selected window is no longer available.</value></data>
   <data name="Chooser.Empty" xml:space="preserve"><value>No WPF windows found</value></data>
   <data name="Chooser.SearchTip" xml:space="preserve"><value>Choose a target window or press Ctrl+F to search</value></data>
   <data name="Chooser.SearchTargets" xml:space="preserve"><value>Search by PID, name or title</value></data>
@@ -205,4 +216,40 @@
   <data name="Mcp.Audit.UnverifiedClient" xml:space="preserve"><value>Unverified</value></data>
   <data name="Mcp.Audit.RequestId" xml:space="preserve"><value>Request ID</value></data>
   <data name="Mcp.Audit.RowName" xml:space="preserve"><value>{0}, {1}, {2}. Client {4}. Request ID {3}.</value></data>
+  <data name="UiaInspector.WindowTitle" xml:space="preserve"><value>UI Automation Inspector — {0}</value></data>
+  <data name="UiaInspector.ControlView" xml:space="preserve"><value>Control View</value></data>
+  <data name="UiaInspector.SelectedElement" xml:space="preserve"><value>Selected element</value></data>
+  <data name="UiaInspector.Patterns" xml:space="preserve"><value>Supported patterns</value></data>
+  <data name="UiaInspector.NoPatterns" xml:space="preserve"><value>None reported</value></data>
+  <data name="UiaInspector.Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="UiaInspector.RefreshTip" xml:space="preserve"><value>Refresh the Control View (F5)</value></data>
+  <data name="UiaInspector.Disconnect" xml:space="preserve"><value>Disconnect</value></data>
+  <data name="UiaInspector.ResizePanes" xml:space="preserve"><value>Resize inspector panes</value></data>
+  <data name="UiaInspector.Name" xml:space="preserve"><value>Name</value></data>
+  <data name="UiaInspector.AutomationId" xml:space="preserve"><value>Automation ID</value></data>
+  <data name="UiaInspector.ClassName" xml:space="preserve"><value>Class name</value></data>
+  <data name="UiaInspector.ControlType" xml:space="preserve"><value>Control type</value></data>
+  <data name="UiaInspector.FrameworkId" xml:space="preserve"><value>Framework ID</value></data>
+  <data name="UiaInspector.IsEnabled" xml:space="preserve"><value>Enabled</value></data>
+  <data name="UiaInspector.IsOffscreen" xml:space="preserve"><value>Offscreen</value></data>
+  <data name="UiaInspector.IsPassword" xml:space="preserve"><value>Password</value></data>
+  <data name="UiaInspector.EmptyValue" xml:space="preserve"><value>—</value></data>
+  <data name="UiaInspector.Yes" xml:space="preserve"><value>Yes</value></data>
+  <data name="UiaInspector.No" xml:space="preserve"><value>No</value></data>
+  <data name="UiaInspector.LoadMore" xml:space="preserve"><value>Load more children</value></data>
+  <data name="UiaInspector.RetryChildren" xml:space="preserve"><value>Retry loading children</value></data>
+  <data name="UiaInspector.ReadingChildren" xml:space="preserve"><value>Reading child elements…</value></data>
+  <data name="UiaInspector.ReadingElement" xml:space="preserve"><value>Reading element details…</value></data>
+  <data name="UiaInspector.Refreshing" xml:space="preserve"><value>Refreshing the Control View…</value></data>
+  <data name="UiaInspector.Ready" xml:space="preserve"><value>Connected · Read-only</value></data>
+  <data name="UiaInspector.Partial" xml:space="preserve"><value>More children are available for this branch.</value></data>
+  <data name="UiaInspector.ForeignSubtree" xml:space="preserve"><value>Skipped controls owned by another process.</value></data>
+  <data name="UiaInspector.Timeout" xml:space="preserve"><value>The UI Automation provider timed out. Refresh to try again.</value></data>
+  <data name="UiaInspector.StaleElement" xml:space="preserve"><value>The element is no longer available. Refresh the Control View.</value></data>
+  <data name="UiaInspector.ResourceLimit" xml:space="preserve"><value>The session reached its element limit. Refresh to start a new tree.</value></data>
+  <data name="UiaInspector.AccessDenied" xml:space="preserve"><value>Windows denied access to the element.</value></data>
+  <data name="UiaInspector.ReadFailed" xml:space="preserve"><value>Could not read UI Automation data. Refresh to try again.</value></data>
+  <data name="UiaInspector.TargetUnavailable" xml:space="preserve"><value>The target window is no longer available.</value></data>
+  <data name="UiaInspector.Disconnected" xml:space="preserve"><value>The UI Automation session ended.</value></data>
+  <data name="UiaInspector.DisconnectedTimeout" xml:space="preserve"><value>The UI Automation provider timed out and the session ended.</value></data>
 </root>

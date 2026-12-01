@@ -40,6 +40,9 @@
             <Files Directory="SnoopMcpHostX64" Include="$(var.BuildOutputDirectory)\McpHost\x64\Snoop.McpHost.exe" />
             <Files Directory="SnoopMcpHostArm64" Include="$(var.BuildOutputDirectory)\McpHost\arm64\Snoop.McpHost.exe" />
             <Files Directory="SnoopMcpHost" Include=".build\McpHostNotices\*.txt" />
+            <Files Directory="SnoopUiaWorkerX86" Include="$(var.BuildOutputDirectory)\UiaWorker\x86\Snoop.Uia.Worker.exe" />
+            <Files Directory="SnoopUiaWorkerX64" Include="$(var.BuildOutputDirectory)\UiaWorker\x64\Snoop.Uia.Worker.exe" />
+            <Files Directory="SnoopUiaWorkerArm64" Include="$(var.BuildOutputDirectory)\UiaWorker\arm64\Snoop.Uia.Worker.exe" />
 
             <ComponentGroupRef Id="MainFiles"/>
 
@@ -86,6 +89,11 @@
                     <Directory Id="SnoopMcpHostX86" Name="x86" />
                     <Directory Id="SnoopMcpHostX64" Name="x64" />
                     <Directory Id="SnoopMcpHostArm64" Name="arm64" />
+                </Directory>
+                <Directory Id="SnoopUiaWorker" Name="UiaWorker">
+                    <Directory Id="SnoopUiaWorkerX86" Name="x86" />
+                    <Directory Id="SnoopUiaWorkerX64" Name="x64" />
+                    <Directory Id="SnoopUiaWorkerArm64" Name="arm64" />
                 </Directory>
 
                 <Directory Id="SnoopScriptsFolder" Name="Scripts">

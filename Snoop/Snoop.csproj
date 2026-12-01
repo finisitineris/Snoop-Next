@@ -30,6 +30,7 @@
     <Compile Include="../Shared/McpWritePromptRequest.cs" Link="McpWritePromptRequest.cs" />
     <Compile Include="../Shared/McpAuditEntry.cs" Link="McpAuditEntry.cs" />
     <Compile Include="../Shared/WpfWindowClass.cs" Link="WpfWindowClass.cs" />
+    <Compile Include="../Shared/UiaDesktopProtocol.cs" Link="UiaDesktopProtocol.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -40,5 +41,6 @@
 
   <ItemGroup>
     <PackageReference Include="CommandLineParser" />
+    <Reference Include="System.Runtime.Serialization" />
   </ItemGroup>
 </Project>

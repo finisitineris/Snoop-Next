@@ -98,8 +98,8 @@ public partial class AppChooser
         ThemeManager.Current.ApplyTheme(ThemeMode.Auto, this);
 
         this.CommandBindings.Add(new CommandBinding(RefreshCommand, this.HandleRefreshCommand, this.HandleCanUseLauncherCommand));
-        this.CommandBindings.Add(new CommandBinding(InspectCommand, this.HandleInspectCommand, this.HandleCanInspectOrMagnifyCommand));
-        this.CommandBindings.Add(new CommandBinding(MagnifyCommand, this.HandleMagnifyCommand, this.HandleCanInspectOrMagnifyCommand));
+        this.CommandBindings.Add(new CommandBinding(InspectCommand, this.HandleInspectCommand, this.HandleCanInspectCommand));
+        this.CommandBindings.Add(new CommandBinding(MagnifyCommand, this.HandleMagnifyCommand, this.HandleCanMagnifyCommand));
         this.CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, this.HandleFindTarget, this.HandleCanUseLauncherCommand));
         this.CommandBindings.Add(new CommandBinding(ClearTargetFiltersCommand, (_, _) => this.ClearTargetFilters(),
                                                    (_, e) => e.CanExecute = !this.IsAttaching && (this.HasTargetFilter || !string.IsNullOrEmpty(this.TargetSearch))));
@@ -273,9 +273,13 @@ public partial class AppChooser
         var compact = work.Width < this.singleRowMinimumWidth;
         this.BrandLabel.Visibility = this.WindowActionsDivider.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         Grid.SetRow(this.TargetActions, compact ? 1 : 0);
-        Grid.SetColumn(this.TargetActions, compact ? 0 : 2);
-        Grid.SetColumnSpan(this.TargetActions, compact ? 4 : 1);
+        Grid.SetColumn(this.TargetActions, compact ? 0 : 3);
+        Grid.SetColumnSpan(this.TargetActions, compact ? 5 : 1);
         this.TargetActions.Margin = compact ? new Thickness(0, 0, 0, 6) : new Thickness(3, 0, 0, 0);
+        Grid.SetRow(this.WindowActions, compact ? 2 : 0);
+        Grid.SetColumn(this.WindowActions, compact ? 0 : 4);
+        Grid.SetColumnSpan(this.WindowActions, compact ? 5 : 1);
+        this.WindowActions.Margin = compact ? new Thickness(0, 0, 0, 6) : default;
 
         this.MinWidth = Math.Min(this.singleRowMinimumWidth, work.Width);
         this.Width = Math.Min(this.preferredWidth, work.Width);
@@ -300,6 +304,7 @@ public partial class AppChooser
             return;
         }
 
+        var selected = this.WindowInfos.CurrentItem as WindowInfo;
         this.selectSingleTargetAfterRefresh = selectSingleTarget;
         this.windowInfos.Clear();
 
@@ -308,6 +313,17 @@ public partial class AppChooser
             try
             {
                 Mouse.OverrideCursor = Cursors.Wait;
+
+                if (this.isClosed)
+                {
+                    return;
+                }
+
+                if (this.IsUiaTargetMode)
+                {
+                    this.RefreshUiaTargets(selected);
+                    return;
+                }
 
                 using var currentProcess = Process.GetCurrentProcess();
                 var currentProcessId = currentProcess.Id;
@@ -387,7 +403,7 @@ public partial class AppChooser
 
     private void KeyboardHook_LowLevelKeyUp(object sender, KeyEventArgs e)
     {
-        if (this.CanStartAttach && Settings.Default?.GlobalHotKey?.Matches(null, e) == true)
+        if (!this.IsUiaTargetMode && this.CanStartAttach && Settings.Default?.GlobalHotKey?.Matches(null, e) == true)
         {
             var foregroundWindow = NativeMethods.GetForegroundWindow();
             // Defer discovery and attachment until the low-level hook has returned.
@@ -397,7 +413,7 @@ public partial class AppChooser
 
     private void AttachToForegroundWindow(IntPtr foregroundWindow)
     {
-        if (this.CanStartAttach && foregroundWindow != IntPtr.Zero)
+        if (!this.IsUiaTargetMode && this.CanStartAttach && foregroundWindow != IntPtr.Zero)
         {
             var windowInfo = WindowInfo.GetWindowInfo(foregroundWindow);
 
@@ -413,6 +429,7 @@ public partial class AppChooser
         if (this.IsAttaching && !this.waitingForMcpAttach)
         {
             this.closeAfterAttach = true;
+            this.uiaAttachCancellation?.Cancel();
             base.OnClosing(e);
             e.Cancel = true;
             return;
@@ -448,9 +465,17 @@ public partial class AppChooser
         base.OnClosed(e);
     }
 
-    private void HandleCanInspectOrMagnifyCommand(object sender, CanExecuteRoutedEventArgs e)
+    private void HandleCanInspectCommand(object sender, CanExecuteRoutedEventArgs e)
     {
-        e.CanExecute = this.CanStartAttach && this.WindowInfos.CurrentItem is not null;
+        e.CanExecute = this.CanStartAttach && this.WindowInfos.CurrentItem is WindowInfo window
+                       && window.IsUiaTarget == this.IsUiaTargetMode;
+        e.Handled = true;
+    }
+
+    private void HandleCanMagnifyCommand(object sender, CanExecuteRoutedEventArgs e)
+    {
+        e.CanExecute = !this.IsUiaTargetMode && this.CanStartAttach
+                       && this.WindowInfos.CurrentItem is WindowInfo { IsUiaTarget: false };
         e.Handled = true;
     }
 
@@ -476,12 +501,14 @@ public partial class AppChooser
 
     internal async void AttachWindow(WindowInfo window, SnoopStartTarget startTarget)
     {
-        if (!this.CanStartAttach)
+        var isSelected = ReferenceEquals(this.WindowInfos.CurrentItem, window);
+        if (!this.CanStartAttach || window.IsUiaTarget != this.IsUiaTargetMode
+            || (window.IsUiaTarget && (!isSelected || startTarget != SnoopStartTarget.SnoopUI)))
         {
             return;
         }
 
-        if (ReferenceEquals(this.WindowInfos.CurrentItem, window))
+        if (isSelected)
         {
             this.ObserveCurrentTarget();
             this.ReconcileSelectedTarget();
@@ -489,6 +516,12 @@ public partial class AppChooser
             {
                 return;
             }
+        }
+
+        if (window.IsUiaTarget)
+        {
+            await this.AttachUiaWindowAsync(window);
+            return;
         }
 
         var target = window.Description;
@@ -503,6 +536,7 @@ public partial class AppChooser
     {
         this.windowsComboBox.IsDropDownOpen = false;
         this.SetValue(HasTargetExitNoticePropertyKey, false);
+        this.SetValue(HasUiaWindowUnavailableNoticePropertyKey, false);
         this.SetValue(IsAttachingPropertyKey, true);
         CommandManager.InvalidateRequerySuggested();
     }

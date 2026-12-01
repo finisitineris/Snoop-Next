@@ -605,7 +605,7 @@ internal sealed partial class McpHostController : IDisposable
         this.Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    private static string? GetNativeArchitecture()
+    internal static string? GetNativeArchitecture()
     {
         try
         {
