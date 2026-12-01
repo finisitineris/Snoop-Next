@@ -7,9 +7,11 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Snoop;
 using Snoop.Next.Localization;
 
@@ -152,7 +154,15 @@ internal static partial class McpDashboardSmoke
             var client = new AuditRequest(chooser, endpoint);
             Trace("paired the client, requesting attach consent");
             var closing = BeginConsent(client, target, out var callerId);
+            Trace("attach request queued, waiting for the approval dialog");
+            var dispatcher = chooser.Dispatcher;
+            using var approvalWaitTrace = new Timer(_ =>
+            {
+                Trace($"still waiting for the approval dialog, client task is {closing.Status}");
+                dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() => Trace("approval wait dispatcher heartbeat")));
+            }, null, TimeSpan.FromSeconds(5), Timeout.InfiniteTimeSpan);
             var prompt = WaitForConsentWindow(chooser, closing);
+            Trace("approval dialog opened, verifying the pending request");
             var requestId = VerifyConsentWindow(prompt, client, target, callerId);
             chooser.Closing += (_, _) => Trace("launcher Closing raised");
             chooser.Closed += (_, _) => Trace("launcher Closed raised");

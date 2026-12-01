@@ -14,40 +14,68 @@ using Microsoft.Win32.SafeHandles;
 using Snoop.Bridge.Contracts;
 
 [SupportedOSPlatform("windows")]
-internal sealed class UiaFixture : IDisposable
+internal sealed class UiaTarget : IDisposable
 {
-    private readonly Process process;
+    private readonly Process? fixtureProcess;
+    private readonly WaitHandle? selectedProcess;
+    private readonly RegisteredWaitHandle? selectedProcessExit;
     private readonly string workerPath;
     private readonly SafeWaitHandle job;
     private readonly CancellationTokenSource lifetime = new();
     private int discovering;
     private int disposed;
 
-    private UiaFixture(Process process, string workerPath, SafeWaitHandle job)
+    private UiaTarget(string workerPath, SafeWaitHandle job, int processId, long creationTime, long? selectedWindow)
     {
-        this.process = process;
         this.workerPath = workerPath;
         this.job = job;
-        this.ProcessId = process.Id;
-        this.CreationTime = process.StartTime.ToUniversalTime().ToFileTimeUtc();
+        this.ProcessId = processId;
+        this.CreationTime = creationTime;
+        this.SelectedWindow = selectedWindow;
         this.Lifetime = this.lifetime.Token;
+    }
+
+    private UiaTarget(Process process, string workerPath, SafeWaitHandle job)
+        : this(workerPath, job, process.Id, process.StartTime.ToUniversalTime().ToFileTimeUtc(), selectedWindow: null)
+    {
+        this.fixtureProcess = process;
         process.Exited += this.OnExited;
         process.EnableRaisingEvents = true;
+    }
+
+    private UiaTarget(SafeProcessHandle process, string workerPath, SafeWaitHandle job, int processId, long creationTime, long selectedWindow)
+        : this(workerPath, job, processId, creationTime, selectedWindow)
+    {
+        this.selectedProcess = new ProcessWaitHandle(process);
+        try
+        {
+            this.selectedProcessExit = ThreadPool.RegisterWaitForSingleObject(this.selectedProcess,
+                (_, _) => this.CancelTargetLifetime(), null, Timeout.Infinite, executeOnlyOnce: true);
+        }
+        catch
+        {
+            this.selectedProcess.Dispose();
+            this.lifetime.Dispose();
+            throw;
+        }
     }
 
     public int ProcessId { get; }
 
     public long CreationTime { get; }
 
+    public long? SelectedWindow { get; }
+
+    public bool AllowsActions => this.SelectedWindow is null;
+
     public CancellationToken Lifetime { get; }
 
-    public static UiaFixture Start(string fixturePath, string workerPath, string runDirectory)
+    public static UiaTarget StartFixture(string fixturePath, string workerPath, string runDirectory)
     {
-        if (!Path.IsPathFullyQualified(fixturePath) || !Path.IsPathFullyQualified(workerPath)
+        if (!Path.IsPathFullyQualified(fixturePath) || !IsWorkerPath(workerPath)
             || !Path.IsPathFullyQualified(runDirectory)
             || !string.Equals(Path.GetFileName(fixturePath), "Snoop.Uia.Fixture.exe", StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(Path.GetFileName(workerPath), "Snoop.Uia.Worker.exe", StringComparison.OrdinalIgnoreCase)
-            || !File.Exists(fixturePath) || !File.Exists(workerPath) || !Directory.Exists(runDirectory))
+            || !File.Exists(fixturePath) || !Directory.Exists(runDirectory))
         {
             throw new ArgumentException("Expected absolute paths to the built prototype executables and run directory.");
         }
@@ -80,12 +108,35 @@ internal sealed class UiaFixture : IDisposable
                 startup.WriteLine("START1");
             }
 
-            return new UiaFixture(process, workerPath, job);
+            return new UiaTarget(process, workerPath, job);
         }
         catch
         {
             job.Dispose();
             process?.Dispose();
+            throw;
+        }
+    }
+
+    public static UiaTarget SelectWindow(long windowHandle, string workerPath)
+    {
+        if (windowHandle == 0 || (IntPtr.Size == 4 && windowHandle is < int.MinValue or > int.MaxValue)
+            || !IsWorkerPath(workerPath))
+        {
+            throw new ArgumentException("Expected a window handle and an absolute path to the UIA Worker executable.");
+        }
+
+        using var process = WindowsTargetDiscovery.OpenSelectedWindow(new IntPtr(windowHandle), out var processId, out var creationTime)
+                            ?? throw new ArgumentException("The selected window is unavailable on the current desktop.");
+        var job = UiaProcessJob.Create();
+        try
+        {
+            // The selected process is observed through its pinned handle. Only our Workers join this job.
+            return new UiaTarget(process, workerPath, job, processId, creationTime, windowHandle);
+        }
+        catch
+        {
+            job.Dispose();
             throw;
         }
     }
@@ -104,6 +155,11 @@ internal sealed class UiaFixture : IDisposable
         };
         info.ArgumentList.Add(this.ProcessId.ToString(CultureInfo.InvariantCulture));
         info.ArgumentList.Add(this.CreationTime.ToString(CultureInfo.InvariantCulture));
+        if (this.SelectedWindow is { } selectedWindow)
+        {
+            info.ArgumentList.Add(selectedWindow.ToString(CultureInfo.InvariantCulture));
+        }
+
         // The Worker waits for its first request, which is sent only after job assignment.
         return new UiaWorkerProcess(StartOwnedProcess(info, this.job));
     }
@@ -141,7 +197,12 @@ internal sealed class UiaFixture : IDisposable
     {
         if (Interlocked.Exchange(ref this.disposed, 1) == 0)
         {
-            this.process.Exited -= this.OnExited;
+            if (this.fixtureProcess is not null)
+            {
+                this.fixtureProcess.Exited -= this.OnExited;
+            }
+
+            this.selectedProcessExit?.Unregister(null);
             this.job.Dispose();
             try
             {
@@ -149,11 +210,16 @@ internal sealed class UiaFixture : IDisposable
             }
             finally
             {
-                this.process.Dispose();
+                this.fixtureProcess?.Dispose();
+                this.selectedProcess?.Dispose();
                 this.lifetime.Dispose();
             }
         }
     }
+
+    private static bool IsWorkerPath(string path) => Path.IsPathFullyQualified(path)
+        && string.Equals(Path.GetFileName(path), "Snoop.Uia.Worker.exe", StringComparison.OrdinalIgnoreCase)
+        && File.Exists(path);
 
     internal static void StopProcess(Process process)
     {
@@ -189,7 +255,9 @@ internal sealed class UiaFixture : IDisposable
         }
     }
 
-    private void OnExited(object? sender, EventArgs args)
+    private void OnExited(object? sender, EventArgs args) => this.CancelTargetLifetime();
+
+    private void CancelTargetLifetime()
     {
         if (Volatile.Read(ref this.disposed) == 0)
         {
@@ -201,6 +269,15 @@ internal sealed class UiaFixture : IDisposable
             {
                 // Host shutdown can race with the exit notification.
             }
+        }
+    }
+
+    private sealed class ProcessWaitHandle : WaitHandle
+    {
+        public ProcessWaitHandle(SafeProcessHandle process)
+        {
+            this.SafeWaitHandle = new SafeWaitHandle(process.DangerousGetHandle(), ownsHandle: true);
+            process.SetHandleAsInvalid();
         }
     }
 }
@@ -288,7 +365,7 @@ internal sealed class UiaWorkerProcess : IDisposable
     {
         if (Interlocked.Exchange(ref this.disposed, 1) == 0)
         {
-            UiaFixture.StopProcess(this.process);
+            UiaTarget.StopProcess(this.process);
             try
             {
                 // Close the accessed pipes explicitly. Do not flush a pending write to an exited worker.

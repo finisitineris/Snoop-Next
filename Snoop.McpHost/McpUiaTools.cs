@@ -28,7 +28,7 @@ internal sealed class McpUiaTools
 
     public static readonly Tool[] Definitions =
     {
-        Define(ListName, "List visible top-level windows belonging to the opted-in Snoop UIA fixture.",
+        Define(ListName, "List visible top-level windows allowed by this UI Automation Host.",
             @"{""type"":""object"",""additionalProperties"":false,""properties"":{}}", readOnly: true),
         Define(AttachName, "Request a UI Automation attachment to a window returned by list_uia_windows.",
             @"{""type"":""object"",""additionalProperties"":false,
@@ -37,7 +37,7 @@ internal sealed class McpUiaTools
                  ""processCreationTime"":{""type"":""string"",""pattern"":""^[1-9][0-9]{0,18}$"",""description"":""Exact FILETIME from discovery.""},
                  ""windowHandle"":{""type"":""string"",""pattern"":""^-?[1-9][0-9]{0,18}$"",""description"":""Exact HWND from discovery.""}
                }}", readOnly: false),
-        Define(TreeName, "Read a bounded page of the UI Automation tree in this client's fixture attachment.",
+        Define(TreeName, "Read a bounded page of the UI Automation tree in this client's attachment.",
             @"{""type"":""object"",""additionalProperties"":false,
                ""required"":[""attachmentId"",""depth"",""pageSize""],""properties"":{
                  ""attachmentId"":{""type"":""string"",""format"":""uuid""},
@@ -65,6 +65,8 @@ internal sealed class McpUiaTools
                  {""properties"":{""action"":{""enum"":[""invoke"",""toggle""]}},""not"":{""required"":[""value""]}}
                ]}", readOnly: false),
     };
+
+    public static readonly Tool[] ReadOnlyDefinitions = Array.FindAll(Definitions, tool => tool.Name != ActionName);
 
     private readonly McpAttachConsent consent;
     private readonly McpAuditWriter audit;

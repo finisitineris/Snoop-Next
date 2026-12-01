@@ -66,3 +66,11 @@ if ($LASTEXITCODE) { throw 'WPF fixture publish failed.' }
 - 每次 Worker 请求有 5 秒等待上限。发现请求持有临时 Worker。已附加会话单独持有一个 Worker，在目标退出或会话关闭时释放。Host 收到匹配本次准备令牌的动作回执后才报告已派发。通信开始后若超时，或回执缺失、不匹配、与错误状态矛盾，Host 终止对应 Worker，关联的元素句柄和游标随之失效。收到 `ACTION_OUTCOME_UNKNOWN` 时，先通过测试程序状态核对动作是否已生效。重复执行可能导致 Invoke 或 Toggle 再次产生副作用。
 - 原型 Host 持有一个私有的 Windows Job Object，包含它启动的测试程序和所有 UIA Worker。Host 确认测试程序已加入 Job 后才通知它创建窗口。Host 退出时 Windows 会终止 Job 中仍在运行的子进程，即使 Worker 无法处理管道关闭。
 - 审核通过代表允许调用目标控件的 Pattern。操作是否改变应用状态，由 Provider 行为和目标应用决定。
+
+## 单窗口只读模式
+
+本地控制进程以 `端口 --uia-readonly HWND Worker绝对路径` 启动 MCP Host，并使用前述重定向管道发送 `CONTROL1`。`HWND` 是由操作者选中的可见顶层窗口句柄，使用十进制。目标必须属于本地用户和当前交互会话。Host 记录窗口所属进程实例，配对客户端只能发现该窗口，附加仍需本地批准。
+
+该模式提供 `list_uia_windows`、`request_uia_attach`、`get_automation_tree` 和 `inspect_uia_element`。读取限于选中窗口的同进程 Control View 子树。元素详情包含可用 Pattern 和 Provider 提供的标签，省略控件的 Value 和 ToggleState。窗口标题和元素名称仍可能包含应用提供的文本。Host 退出时释放 Worker，目标应用继续运行。
+
+在 Windows 实机验收命令中加入 `-TestReadOnlyWindow`，可用两个在 Host 外独立启动的 WinForms 测试窗口重跑选窗隔离、附加审批、跨客户端读取、写入拒绝和退出清理。浏览器中由其他进程提供的节点需要单独验证和支持。

@@ -32,6 +32,7 @@ internal sealed partial class McpAttachConsent
     {
         lock (this.gate)
         {
+            enabled = enabled && this.uiaTarget is not { AllowsActions: false };
             // The launcher must receive the mode acknowledgement before any prompt in that mode.
             var outcome = this.stopped ? McpClientResult.Rejected
                 : enabled ? McpClientResult.WriteRequestsAllowed : McpClientResult.ReadOnly;

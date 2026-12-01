@@ -16,20 +16,20 @@ using Snoop.Bridge.Contracts;
 internal sealed partial class McpAttachConsent
 {
     private const int UiaReplayCapacity = 128;
-    private UiaFixture? uiaFixture;
+    private UiaTarget? uiaTarget;
     private UiaSession? activeUiaSession;
     private PendingUiaWrite? pendingUiaWrite;
 
-    public void EnableUiaFixture(UiaFixture fixture) => this.uiaFixture = fixture;
+    public void EnableUiaTarget(UiaTarget target) => this.uiaTarget = target;
 
     public async Task<McpProbeReadResult> ListUiaWindowsAsync(ClaimsPrincipal principal, CancellationToken cancellationToken)
     {
-        if (!this.clients.IsCurrent(principal) || this.uiaFixture is not { } fixture)
+        if (!this.clients.IsCurrent(principal) || this.uiaTarget is not { } target)
         {
             return WriteFailure(BridgeErrorCodes.TargetNotAttached);
         }
 
-        var reply = await fixture.DiscoverAsync(cancellationToken);
+        var reply = await target.DiscoverAsync(cancellationToken);
         if (!this.clients.IsCurrent(principal))
         {
             return WriteFailure(BridgeErrorCodes.TargetNotAttached);
@@ -43,10 +43,10 @@ internal sealed partial class McpAttachConsent
         return new McpProbeReadResult(new
         {
             backend = "uia",
-            windows = windows.Select(window => new
+            windows = windows.Where(window => target.SelectedWindow is null || target.SelectedWindow == window.WindowHandle).Select(window => new
             {
-                processId = fixture.ProcessId,
-                processCreationTime = Decimal(fixture.CreationTime),
+                processId = target.ProcessId,
+                processCreationTime = Decimal(target.CreationTime),
                 windowHandle = Decimal(window.WindowHandle),
                 window.Title,
                 window.ClassName,
@@ -57,21 +57,26 @@ internal sealed partial class McpAttachConsent
     public async Task<McpProbeReadResult> RequestUiaAttachAsync(Guid requestId, Guid clientId, ClaimsPrincipal principal,
         int processId, long creationTime, long windowHandle, CancellationToken cancellationToken)
     {
-        if (this.uiaFixture is not { } fixture || fixture.ProcessId != processId || fixture.CreationTime != creationTime)
+        if (this.uiaTarget is not { } target || target.ProcessId != processId || target.CreationTime != creationTime)
         {
             return WriteFailure(BridgeErrorCodes.TargetNotAttached);
         }
 
+        if (target.SelectedWindow is { } selected && selected != windowHandle)
+        {
+            return WriteFailure("WINDOW_NOT_FOUND");
+        }
+
         lock (this.gate)
         {
-            if (this.GetUiaAvailabilityError(principal, fixture, cancellationToken) is { } unavailable)
+            if (this.GetUiaAvailabilityError(principal, target, cancellationToken) is { } unavailable)
             {
                 return WriteFailure(unavailable);
             }
         }
 
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, fixture.Lifetime);
-        var discovery = await fixture.DiscoverAsync(lifetime.Token);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, target.Lifetime);
+        var discovery = await target.DiscoverAsync(lifetime.Token);
         if (discovery.Windows is not { } windows)
         {
             return UiaFailure(discovery);
@@ -86,7 +91,7 @@ internal sealed partial class McpAttachConsent
         var request = new McpAttachRequest(requestId, clientId, processId, creationTime);
         lock (this.gate)
         {
-            if (this.GetUiaAvailabilityError(principal, fixture, lifetime.Token) is { } unavailable)
+            if (this.GetUiaAvailabilityError(principal, target, lifetime.Token) is { } unavailable)
             {
                 return WriteFailure(unavailable);
             }
@@ -117,14 +122,14 @@ internal sealed partial class McpAttachConsent
             }
 
             lifetime.Token.ThrowIfCancellationRequested();
-            worker = fixture.StartWorker();
+            worker = target.StartWorker();
             var reply = await worker.ExchangeAsync(new("open", WindowHandle: windowHandle), lifetime.Token);
             McpProbeSession? retiredProbe;
             UiaSession? retiredUia;
             UiaSession session;
             lock (this.gate)
             {
-                if (this.GetUiaAvailabilityError(principal, fixture, lifetime.Token) is { } unavailable)
+                if (this.GetUiaAvailabilityError(principal, target, lifetime.Token) is { } unavailable)
                 {
                     return WriteFailure(unavailable);
                 }
@@ -134,7 +139,7 @@ internal sealed partial class McpAttachConsent
                     return UiaFailure(reply);
                 }
 
-                session = new UiaSession(principal, Guid.NewGuid(), fixture, windowHandle, worker);
+                session = new UiaSession(principal, Guid.NewGuid(), target, windowHandle, worker);
                 retiredProbe = this.activeSession;
                 retiredUia = this.activeUiaSession;
                 this.activeSession = null;
@@ -146,8 +151,11 @@ internal sealed partial class McpAttachConsent
 
             retiredProbe?.Dispose();
             retiredUia?.Dispose();
+            var capabilities = target.AllowsActions
+                ? new[] { McpUiaTools.TreeName, McpUiaTools.InspectName, McpUiaTools.ActionName }
+                : new[] { McpUiaTools.TreeName, McpUiaTools.InspectName };
             return new McpProbeReadResult(new McpUiaAttachmentData(session.AttachmentId, processId, Decimal(creationTime),
-                Decimal(windowHandle), reply.Element.ElementId, new[] { McpUiaTools.TreeName, McpUiaTools.InspectName, McpUiaTools.ActionName }),
+                Decimal(windowHandle), reply.Element.ElementId, capabilities),
                 ErrorCode: null);
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or Win32Exception
@@ -155,7 +163,7 @@ internal sealed partial class McpAttachConsent
         {
             lock (this.gate)
             {
-                return WriteFailure(this.GetUiaAvailabilityError(principal, fixture, lifetime.Token)
+                return WriteFailure(this.GetUiaAvailabilityError(principal, target, lifetime.Token)
                     ?? (exception is TimeoutException ? BridgeErrorCodes.Timeout : BridgeErrorCodes.InspectorError));
             }
         }
@@ -177,12 +185,12 @@ internal sealed partial class McpAttachConsent
     public async Task<McpProbeReadResult> ReadUiaAsync(ClaimsPrincipal principal, Guid attachmentId, UiaWorkerRequest request,
         CancellationToken cancellationToken)
     {
-        if (this.uiaFixture is not { } fixture)
+        if (this.uiaTarget is not { } target)
         {
             return WriteFailure(BridgeErrorCodes.TargetNotAttached);
         }
 
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, fixture.Lifetime);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, target.Lifetime);
         UiaSession session;
         Task<UiaWorkerReply> read;
         lock (this.gate)
@@ -210,7 +218,7 @@ internal sealed partial class McpAttachConsent
                 return WriteFailure(BridgeErrorCodes.TargetNotAttached);
             }
 
-            if (this.GetUiaAvailabilityError(principal, session.Fixture, lifetime.Token) is { } unavailable)
+            if (this.GetUiaAvailabilityError(principal, session.Target, lifetime.Token) is { } unavailable)
             {
                 return WriteFailure(unavailable);
             }
@@ -218,28 +226,33 @@ internal sealed partial class McpAttachConsent
 
         if (reply.Element is { } element)
         {
-            return new McpProbeReadResult(DescribeUiaElement(element), ErrorCode: null);
+            return new McpProbeReadResult(DescribeUiaElement(element, target.AllowsActions), ErrorCode: null);
         }
 
         return reply.Nodes is { } nodes
-            ? new McpProbeReadResult(new { nodes = nodes.Select(DescribeUiaElement).ToArray(), reply.NextCursor }, ErrorCode: null)
+            ? new McpProbeReadResult(new { nodes = nodes.Select(node => DescribeUiaElement(node, includeValues: false)).ToArray(), reply.NextCursor }, ErrorCode: null)
             : UiaFailure(reply);
     }
 
     public async Task<McpProbeReadResult> RequestUiaWriteAsync(Guid requestId, Guid clientId, ClaimsPrincipal principal, Guid attachmentId,
         string elementHandle, string action, string callerRequestId, string? value, CancellationToken cancellationToken)
     {
-        if (this.uiaFixture is not { } fixture)
+        if (this.uiaTarget is not { } target)
         {
             return WriteFailure(BridgeErrorCodes.TargetNotAttached);
         }
 
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, fixture.Lifetime);
+        if (!target.AllowsActions)
+        {
+            return WriteFailure("PERMISSION_DENIED");
+        }
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, target.Lifetime);
         var request = new UiaAction(elementHandle, action, callerRequestId, value);
         PendingUiaWrite current;
         lock (this.gate)
         {
-            if (this.GetUiaAvailabilityError(principal, fixture, cancellationToken) is { } unavailable)
+            if (this.GetUiaAvailabilityError(principal, target, cancellationToken) is { } unavailable)
             {
                 return WriteFailure(unavailable);
             }
@@ -298,7 +311,7 @@ internal sealed partial class McpAttachConsent
                     proposedValue = value,
                 }, JsonSerializerOptions.Web);
                 var prompt = string.Join("\t", "UIA_ACTION_PROMPT1", requestId.ToString("N"), clientId.ToString("N"),
-                    attachmentId.ToString("N"), Decimal(fixture.ProcessId), Decimal(fixture.CreationTime),
+                    attachmentId.ToString("N"), Decimal(target.ProcessId), Decimal(target.CreationTime),
                     Decimal(current.Session.WindowHandle), elementHandle, action, Convert.ToBase64String(preview));
                 if (!this.output.TryWrite(prompt))
                 {
@@ -361,7 +374,7 @@ internal sealed partial class McpAttachConsent
         }
     }
 
-    private static object DescribeUiaElement(UiaWorkerElement element) => new
+    private static object DescribeUiaElement(UiaWorkerElement element, bool includeValues) => new
     {
         elementHandle = element.ElementId,
         parentHandle = element.ParentId,
@@ -375,9 +388,9 @@ internal sealed partial class McpAttachConsent
         element.IsOffscreen,
         element.IsPassword,
         element.Patterns,
-        element.Value,
-        element.IsReadOnly,
-        element.ToggleState,
+        Value = includeValues ? element.Value : null,
+        IsReadOnly = includeValues ? element.IsReadOnly : null,
+        ToggleState = includeValues ? element.ToggleState : null,
     };
 
     private static string Decimal(long value) => value.ToString(CultureInfo.InvariantCulture);
@@ -401,8 +414,8 @@ internal sealed partial class McpAttachConsent
         _ => BridgeErrorCodes.InspectorError,
     };
 
-    private string? GetUiaAvailabilityError(ClaimsPrincipal principal, UiaFixture fixture, CancellationToken cancellationToken)
-        => fixture.Lifetime.IsCancellationRequested ? BridgeErrorCodes.TargetExited
+    private string? GetUiaAvailabilityError(ClaimsPrincipal principal, UiaTarget target, CancellationToken cancellationToken)
+        => target.Lifetime.IsCancellationRequested ? BridgeErrorCodes.TargetExited
             : this.GetWriteAvailabilityError(principal, cancellationToken);
 
     private UiaSession? FindUiaUnderGate(ClaimsPrincipal principal, Guid id)
@@ -410,7 +423,7 @@ internal sealed partial class McpAttachConsent
             && ReferenceEquals(session.Principal, principal) && !this.stopped && this.clients.IsCurrent(principal) ? session : null;
 
     private string? GetPendingUiaWriteError(PendingUiaWrite write)
-        => this.GetUiaAvailabilityError(write.Session.Principal, write.Session.Fixture, write.Lifetime.Token)
+        => this.GetUiaAvailabilityError(write.Session.Principal, write.Session.Target, write.Lifetime.Token)
             ?? (!ReferenceEquals(this.activeUiaSession, write.Session) ? BridgeErrorCodes.TargetNotAttached
                 : !this.writeRequestsEnabled ? BridgeErrorCodes.Cancelled : null);
 
@@ -422,21 +435,21 @@ internal sealed partial class McpAttachConsent
     {
         private readonly CancellationTokenRegistration targetExit;
 
-        public UiaSession(ClaimsPrincipal principal, Guid attachmentId, UiaFixture fixture, long windowHandle, UiaWorkerProcess worker)
+        public UiaSession(ClaimsPrincipal principal, Guid attachmentId, UiaTarget target, long windowHandle, UiaWorkerProcess worker)
         {
             this.Principal = principal;
             this.AttachmentId = attachmentId;
-            this.Fixture = fixture;
+            this.Target = target;
             this.WindowHandle = windowHandle;
             this.Worker = worker;
-            this.targetExit = fixture.Lifetime.Register(worker.Dispose);
+            this.targetExit = target.Lifetime.Register(worker.Dispose);
         }
 
         public ClaimsPrincipal Principal { get; }
 
         public Guid AttachmentId { get; }
 
-        public UiaFixture Fixture { get; }
+        public UiaTarget Target { get; }
 
         public long WindowHandle { get; }
 
