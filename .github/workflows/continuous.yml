@@ -27,9 +27,12 @@ env:
 jobs:
   windows-latest:
     name: windows-latest
-    if: ${{ github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/develop' }}
     runs-on: windows-latest
     steps:
+      - name: Require develop for a manual preview build
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/develop' }}
+        shell: pwsh
+        run: throw 'Select develop when running the portable preview workflow manually.'
       - uses: actions/checkout@v7
         with:
           # GitVersion/Nuke need history to determine version information.
