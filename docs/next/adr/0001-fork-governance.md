@@ -33,3 +33,7 @@ Configure a `develop` branch rule requiring PR review and successful status chec
 ## Status update (2026-11-20)
 
 An active Ruleset now protects `develop` against force pushes/deletion and requires a PR. This does **not** yet require `windows-latest` as a mandatory status check; an administrator still needs to configure that check after successful CI verification. The fork's current default branch remains `develop`.
+
+## Upstream synchronization exercise (2026-12-01)
+
+The integration baseline is fork `develop` at `9d093f3` and upstream `develop` at `fb5cc9a`, with shared ancestor `2bf48f6`. The upstream range contains five commits. The integration PR records the merge conflicts, checks the package and WPF behavior, and preserves the upstream commits in the merge ancestry.
