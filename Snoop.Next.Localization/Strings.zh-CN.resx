@@ -216,6 +216,22 @@
   <data name="Mcp.Audit.UnverifiedClient" xml:space="preserve"><value>未验证</value></data>
   <data name="Mcp.Audit.RequestId" xml:space="preserve"><value>请求 ID</value></data>
   <data name="Mcp.Audit.RowName" xml:space="preserve"><value>{0}，{1}，{2}。客户端 {4}。请求 ID {3}。</value></data>
+  <data name="UiaInspector.WorkbenchCommands" xml:space="preserve"><value>工作台命令</value></data>
+  <data name="UiaInspector.WorkbenchStatus" xml:space="preserve"><value>工作台状态</value></data>
+  <data name="UiaInspector.NoSelection" xml:space="preserve"><value>未选择元素</value></data>
+  <data name="UiaInspector.MenuFile" xml:space="preserve"><value>文件(_F)</value></data>
+  <data name="UiaInspector.MenuSettings" xml:space="preserve"><value>设置(_S)</value></data>
+  <data name="UiaInspector.Density" xml:space="preserve"><value>界面密度</value></data>
+  <data name="UiaInspector.DensityComfortable" xml:space="preserve"><value>舒适</value></data>
+  <data name="UiaInspector.DensityCompact" xml:space="preserve"><value>紧凑</value></data>
+  <data name="UiaInspector.Theme" xml:space="preserve"><value>主题：</value></data>
+  <data name="UiaInspector.ThemeSystem" xml:space="preserve"><value>跟随系统</value></data>
+  <data name="UiaInspector.ThemeLight" xml:space="preserve"><value>浅色</value></data>
+  <data name="UiaInspector.ThemeDark" xml:space="preserve"><value>深色</value></data>
+  <data name="UiaInspector.Properties" xml:space="preserve"><value>属性</value></data>
+  <data name="UiaInspector.StatusTarget" xml:space="preserve"><value>目标：</value></data>
+  <data name="UiaInspector.StatusSelected" xml:space="preserve"><value>选中：</value></data>
+  <data name="UiaInspector.ValueColumn" xml:space="preserve"><value>值</value></data>
   <data name="UiaInspector.WindowTitle" xml:space="preserve"><value>UI 自动化检查器 — {0}</value></data>
   <data name="UiaInspector.ControlView" xml:space="preserve"><value>控件视图</value></data>
   <data name="UiaInspector.SelectedElement" xml:space="preserve"><value>所选元素</value></data>

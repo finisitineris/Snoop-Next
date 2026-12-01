@@ -12,11 +12,14 @@ using System.Windows.Input;
 using Microsoft.Win32;
 using Snoop.Core;
 using Snoop.Next.Localization;
+using Snoop.Windows;
 
-internal sealed partial class UiaInspectorWindow : Window
+internal sealed partial class UiaInspectorWindow : SnoopBaseWindow
 {
     private readonly string targetTitle;
     private readonly UiaDesktopClient session;
+    private readonly Core.ThemeMode initialThemeMode;
+    private readonly string initialDensity;
     private readonly HashSet<CancellationTokenSource> treeReads = new();
     private CancellationTokenSource? selectionRead;
     private CancellationTokenSource? actionRequest;
@@ -30,11 +33,13 @@ internal sealed partial class UiaInspectorWindow : Window
     {
         this.targetTitle = targetTitle;
         this.session = session;
+        var settings = Core.Settings.Default;
+        this.initialThemeMode = settings.ThemeMode;
+        this.initialDensity = settings.WorkbenchDensity;
 
         this.InitializeComponent();
         this.ValueTextBox.MaxLength = UiaDesktopProtocol.MaximumActionValueLength;
         this.UpdateLocalizedContent();
-        ThemeManager.Current.ApplyTheme(Core.ThemeMode.Auto, this);
 
         this.session.Disconnected += this.HandleSessionDisconnected;
         SystemEvents.UserPreferenceChanged += this.HandleSystemPreferenceChanged;
@@ -48,6 +53,12 @@ internal sealed partial class UiaInspectorWindow : Window
         SystemEvents.UserPreferenceChanged -= this.HandleSystemPreferenceChanged;
         LocalizationManager.Default.PropertyChanged -= this.HandleLanguageChanged;
         base.OnClosed(e);
+
+        var settings = Core.Settings.Default;
+        if (settings.ThemeMode != this.initialThemeMode || settings.WorkbenchDensity != this.initialDensity)
+        {
+            settings.Save();
+        }
     }
 
     private void HandleLoaded(object sender, RoutedEventArgs e)
@@ -62,6 +73,29 @@ internal sealed partial class UiaInspectorWindow : Window
     private async void HandleRefresh(object sender, RoutedEventArgs e) => await this.RefreshAsync();
 
     private void HandleDisconnect(object sender, RoutedEventArgs e) => this.Close();
+
+    private void HandleNavigateTree(object sender, RoutedEventArgs e)
+    {
+        if (this.ControlViewTree.SelectedItem is TreeViewItem item)
+        {
+            item.BringIntoView();
+            item.Focus();
+        }
+        else
+        {
+            this.ControlViewTree.Focus();
+        }
+    }
+
+    private void HandleNavigateProperties(object sender, RoutedEventArgs e) => this.ElementDetails.Focus();
+
+    private void HandleSetDensity(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem { Tag: string density })
+        {
+            Core.Settings.Default.WorkbenchDensity = density;
+        }
+    }
 
     private async void HandlePreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -326,6 +360,12 @@ internal sealed partial class UiaInspectorWindow : Window
         var generation = this.treeGeneration;
         using var cancellation = new CancellationTokenSource();
         this.actionRequest = cancellation;
+        if (this.ActionPanel.IsKeyboardFocusWithin)
+        {
+            // The details pane remains focusable while the action controls are disabled and refreshed.
+            this.ElementDetails.Focus();
+        }
+
         this.UpdateActionControls();
         this.ShowActionMessage("ApplyingAction");
         UiaDesktopReply reply;
@@ -432,6 +472,8 @@ internal sealed partial class UiaInspectorWindow : Window
         var localization = LocalizationManager.Default;
         this.Title = localization.Format("UiaInspector.WindowTitle", this.targetTitle);
         this.TargetHeading.Text = this.targetTitle;
+        this.SelectionHeading.Text = this.ControlViewTree.SelectedItem is TreeViewItem { Header: string heading }
+            ? heading : localization["UiaInspector.NoSelection"];
         var element = this.selectedElement;
         this.ElementNameValue.Text = FormatValue(element?.Name);
         this.ElementAutomationIdValue.Text = FormatValue(element?.AutomationId);
@@ -480,7 +522,7 @@ internal sealed partial class UiaInspectorWindow : Window
         {
             this.Dispatcher.InvokeAsync(() =>
             {
-                if (!this.closed)
+                if (!this.closed && Core.Settings.Default.ThemeMode == Core.ThemeMode.Auto)
                 {
                     ThemeManager.Current.ApplyTheme(Core.ThemeMode.Auto, this);
                 }

@@ -42,54 +42,6 @@
                 <ResourceDictionary Source="pack://application:,,,/Snoop.Core;component/Styles.xaml" />
             </ResourceDictionary.MergedDictionaries>
 
-            <Style x:Key="SnoopNext.WorkbenchFocusVisual"
-                   TargetType="{x:Type Control}"
-                   BasedOn="{StaticResource SnoopNext.FocusVisual}" />
-
-            <Style x:Key="SnoopNext.WorkbenchNavigationButton" TargetType="{x:Type Button}">
-                <Setter Property="AutomationProperties.Name" Value="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="Foreground" Value="{DynamicResource SnoopNext.Brush.Text}" />
-                <Setter Property="FocusVisualStyle" Value="{StaticResource SnoopNext.WorkbenchFocusVisual}" />
-                <Setter Property="Margin" Value="0 0 0 3" />
-                <Setter Property="MinHeight" Value="36" />
-                <Setter Property="Template">
-                    <Setter.Value>
-                        <ControlTemplate TargetType="{x:Type Button}">
-                            <Border x:Name="ButtonSurface"
-                                    Background="{TemplateBinding Background}"
-                                    BorderBrush="Transparent"
-                                    BorderThickness="1"
-                                    CornerRadius="4"
-                                    SnapsToDevicePixels="True">
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource SnoopNext.Brush.Hover}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource SnoopNext.Brush.Accent}" />
-                                </Trigger>
-                                <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource SnoopNext.Brush.Accent}" />
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Setter.Value>
-                </Setter>
-            </Style>
-
-            <Style x:Key="SnoopNext.WorkbenchNavigationGlyph" TargetType="{x:Type Path}">
-                <Setter Property="Width" Value="18" />
-                <Setter Property="Height" Value="18" />
-                <Setter Property="Stretch" Value="Uniform" />
-                <Setter Property="IsHitTestVisible" Value="False" />
-                <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType={x:Type Button}}}" />
-                <Setter Property="StrokeThickness" Value="1.6" />
-                <Setter Property="StrokeLineJoin" Value="Round" />
-                <Setter Property="StrokeStartLineCap" Value="Round" />
-                <Setter Property="StrokeEndLineCap" Value="Round" />
-            </Style>
-
             <Style x:Key="SnoopNext.WorkbenchTab" TargetType="{x:Type TabItem}" BasedOn="{StaticResource {x:Type TabItem}}">
                 <Setter Property="MinHeight" Value="28" />
                 <Setter Property="Padding" Value="7 3" />
@@ -126,17 +78,6 @@
                 </Setter>
             </Style>
 
-            <Style x:Key="WorkbenchCommandIcon" TargetType="Path">
-                <Setter Property="Width" Value="14" />
-                <Setter Property="Height" Value="14" />
-                <Setter Property="Margin" Value="0 0 7 0" />
-                <Setter Property="Stretch" Value="Uniform" />
-                <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
-                <Setter Property="StrokeThickness" Value="1.4" />
-                <Setter Property="StrokeStartLineCap" Value="Round" />
-                <Setter Property="StrokeEndLineCap" Value="Round" />
-                <Setter Property="StrokeLineJoin" Value="Round" />
-            </Style>
             <DataTemplate x:Key="WorkbenchThemeOption">
                 <TextBlock x:Name="Caption" Text="{Binding}" />
                 <DataTemplate.Triggers>
@@ -150,12 +91,6 @@
                         <Setter TargetName="Caption" Property="Text" Value="{localization:InspectorLoc Theme.Light}" />
                     </DataTrigger>
                 </DataTemplate.Triggers>
-            </DataTemplate>
-            <DataTemplate x:Key="RefreshCommandContent">
-                <StackPanel Orientation="Horizontal">
-                    <Path Style="{StaticResource WorkbenchCommandIcon}" Data="M14,7 A6,6 0 1 0 14,11 M14,2 V7 H9" />
-                    <TextBlock VerticalAlignment="Center" Text="{Binding}" />
-                </StackPanel>
             </DataTemplate>
             <DataTemplate x:Key="PaletteCommandContent">
                 <StackPanel Orientation="Horizontal">
