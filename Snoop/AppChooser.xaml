@@ -14,7 +14,7 @@
         xmlns:snoop="clr-namespace:Snoop"
         xmlns:snoopwpf="urn:snoopwpf"
         x:Name="Root" Title="{local:Loc Shell.Title}" Icon="Snoop.ico"
-        Width="740" MinWidth="560" Height="48" MinHeight="48"
+        Width="740" MinWidth="680" Height="48" MinHeight="48"
         AllowsTransparency="True" Background="Transparent" Topmost="True"
         ResizeMode="NoResize" WindowStyle="None" UseLayoutRounding="True" SnapsToDevicePixels="True"
         Foreground="{DynamicResource SnoopNext.Brush.Text}" FontFamily="{DynamicResource SnoopNext.FontFamily.UI}" FontSize="13"
