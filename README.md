@@ -1,28 +1,16 @@
-# Snoop
+# Snoop Next
 
-Snoop is an open source WPF spying utility originally created by [Pete Blois](https://github.com/peteblois) and is currently maintained by [Bastian Schmidt](https://github.com/batzen).
+Snoop Next is an independent fork of [Snoop WPF](https://github.com/snoopwpf/snoopwpf), originally created by [Pete Blois](https://github.com/peteblois) and maintained upstream by [Bastian Schmidt](https://github.com/batzen).
 
-It allows you to spy/browse the visual, logical and automation tree of any running WPF application (without the need for a debugger).  
-You can change property values, view triggers, set breakpoints on property changes and many more things.
+Use it to inspect the visual, logical and automation trees of WPF applications, inspect bindings and property values, and edit properties on an attached target.
 
-[![Build status for master branch](https://img.shields.io/appveyor/ci/batzen/snoopwpf/master?style=flat-square&&label=master)](https://ci.appveyor.com/project/batzen/snoopwpf/branch/master)
-[![Build status for develop branch](https://img.shields.io/appveyor/ci/batzen/snoopwpf/develop?style=flat-square&&label=develop)](https://ci.appveyor.com/project/batzen/snoopwpf/branch/develop)
-[![Chocolatey version](http://img.shields.io/chocolatey/v/snoop.svg?style=flat-square)](https://chocolatey.org/packages/snoop)
-[![Chocolatey download count](http://img.shields.io/chocolatey/dt/snoop.svg?style=flat-square)](https://chocolatey.org/packages/snoop)
+[Windows builds](https://github.com/finisitineris/Snoop-Next/actions/workflows/continuous.yml) · [Report a Snoop Next issue](https://github.com/finisitineris/Snoop-Next/issues)
 
-## Contact
+## Portable preview
 
-- [![Join the chat at https://gitter.im/snoopwpf/Lobby](https://img.shields.io/badge/GITTER-join%20chat-green.svg?style=flat-square)](https://gitter.im/snoopwpf/Lobby?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge)
-- [![Twitter](https://img.shields.io/badge/twitter-%40batzendev-blue.svg?style=flat-square)](https://twitter.com/batzendev)
+Get the portable ZIP and its SHA-256 file from [Snoop Next Releases](https://github.com/finisitineris/Snoop-Next/releases). Compare the ZIP hash with the SHA-256 file, extract the full archive into its own folder, and run `Snoop.exe`. Run `Snoop.com --help` from the extracted folder for the CLI commands.
 
-## Where can i download Snoop?/How can i install Snoop?
-
-- [Chocolatey](https://chocolatey.org/packages/snoop) for stable and some preview versions
-- [GitHub releases](https://github.com/snoopwpf/snoopwpf/releases) for stable versions
-- [AppVeyor](https://ci.appveyor.com/project/batzen/snoopwpf/build/artifacts) for the latest preview versions (built on every code change)
-- You need at least .NET Framework 4.6.2 to run Snoop
-
-Use `Snoop.exe` to open the graphical launcher. The package also includes `Snoop.com`, a Windows console executable that uses the same command parser and writes its help and errors to the terminal. Run `.\Snoop.com --help` from the installation directory to see the available commands.
+The portable launcher uses the inherited Snoop settings and log locations. Use a separate Windows user profile when evaluating Snoop Next alongside upstream Snoop. See the [portable preview guide](docs/next/portable-preview.md) for the acceptance scope and release assets.
 
 ## Optional MCP dashboard
 
@@ -34,25 +22,24 @@ Windows user and session.
 The MCP dashboard keeps the latest 128 activity records for the current launcher run. Each row shows the UTC
 time, operation, outcome and request ID. Stopping the service keeps the rows available until the next start.
 
-## Supported .NET versions
+## Preview validation scope
 
-- .NET Framework >= 4.6.2
-- .NET >= 6
-  - Tested with 6, 7, 8, 9 and 10. Future versions might just work.
-  - **Restrictions:** Self-Contained single file applications are not supported as there is no reliable way to get a handle to the .NET runtime
+- Windows x64 CI checks the extracted package against a 32-bit CLR4 WPF fixture and a 64-bit .NET 10 WPF fixture, including native attachment and the authenticated MCP Probe.
+- See the [desktop compatibility matrix](docs/next/p0/SMOKE-MATRIX.md) for the recorded CLR4 and .NET 6, 8, 10 and 11 WPF tests. Attaching to a self-contained single-file WPF target is outside the preview scope.
+- The standalone `--uia-snapshot` command requires a matching UIA Worker. Build it using the [UIA prototype instructions](docs/next/uia-backend-prototype.md).
 
-## Versions
+## Upstream versions
 
 You can read the [changelog](Changelog.md) for details on what changed in which version.
 
-### [6.0.0](../../releases/tag/v6.0.0)
+### [6.0.0](https://github.com/snoopwpf/snoopwpf/releases/tag/v6.0.0)
 
 Breaking:
 
 - Dropped support for all .NET Framework versions prior to .NET 4.6.2
 - Dropped support for .NET 3.1 and NET 5
 
-### [5.0.0](../../releases/tag/v5.0.0)
+### [5.0.0](https://github.com/snoopwpf/snoopwpf/releases/tag/v5.0.0)
 
 Highlights:
 
@@ -71,7 +58,7 @@ Breaking:
 - Dropped support for .NET 3.0
 - Added support for .NET versions >= 6.0 (by not explicitly blocking versions greater than 6.0)
 
-### [4.0.0](../../releases/tag/v4.0.0)
+### [4.0.0](https://github.com/snoopwpf/snoopwpf/releases/tag/v4.0.0)
 
 Highlights:
 
@@ -85,7 +72,7 @@ Breaking:
 
 - Dropped support for all .NET versions prior to .NET 4.5.1
 
-### [3.0.0](../../releases/tag/v3.0.0)
+### [3.0.0](https://github.com/snoopwpf/snoopwpf/releases/tag/v3.0.0)
 
 Highlights:
 
@@ -109,7 +96,7 @@ Known issues:
 
 - Trying to snoop a trimmed single file application might not work as trimming might have removed things Snoop relies on
 
-### [2.11.0](../../releases/tag/2.11.0)
+### [2.11.0](https://github.com/snoopwpf/snoopwpf/releases/tag/2.11.0)
 
 Highlights:
 
@@ -119,13 +106,13 @@ Highlights:
 - Improved error dialog and issue reporting
 - Rewritten window finder
 
-### [2.10.0](../../releases/tag/2.10.0)
+### [2.10.0](https://github.com/snoopwpf/snoopwpf/releases/tag/2.10.0)
 
 Was released on September 19th, 2018.
 In this version we finally got rid of support for snooping WPF 3.5 applications.
 This allowed us to move the Snoop projects forward to Visual Studio 2017 which should make it much easier to work with Snoop's source code.
 
-### [2.9.0](../../releases/tag/2.9.0)
+### [2.9.0](https://github.com/snoopwpf/snoopwpf/releases/tag/2.9.0)
 
 Was released on July 27th, 2018.
 The big addition in this version was the inclusion of the triggers tab which was a useful feature of another WPF spying utility called WPF Inspector (written by [Christan Moser](https://github.com/ChristianMoser)).
@@ -177,4 +164,4 @@ Over time contributions have been added by several people, most notably:
 
 ## Code Signing
 
-Snoop uses free code signing provided by [SignPath.io](https://signpath.io?utm_source=foundation&utm_medium=github&utm_campaign=snoopwpf) and a free code signing certificate by the [SignPath Foundation](https://signpath.org?utm_source=foundation&utm_medium=github&utm_campaign=snoopwpf)
+Upstream Snoop uses free code signing provided by [SignPath.io](https://signpath.io?utm_source=foundation&utm_medium=github&utm_campaign=snoopwpf) and a certificate from the [SignPath Foundation](https://signpath.org?utm_source=foundation&utm_medium=github&utm_campaign=snoopwpf). Snoop Next records the signature status of its portable preview on the release page.

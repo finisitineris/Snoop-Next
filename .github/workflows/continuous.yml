@@ -123,6 +123,20 @@ jobs:
               }
             }
           }
+          "portable-zip-path=$($portable[0].FullName)" >> $env:GITHUB_OUTPUT
+      - name: Stage verified portable preview assets
+        shell: pwsh
+        env:
+          PORTABLE_ZIP_PATH: ${{ steps.verify-msi.outputs.portable-zip-path }}
+        run: |
+          ./scripts/Stage-PortablePreview.ps1 -PortableZipPath $env:PORTABLE_ZIP_PATH -DestinationDirectory (Join-Path $env:RUNNER_TEMP 'snoop-portable-preview')
+      - name: Upload portable preview assets
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: portable-preview
+          path: ${{ runner.temp }}/snoop-portable-preview/*
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: test-results
