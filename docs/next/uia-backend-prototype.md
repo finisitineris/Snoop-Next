@@ -101,8 +101,12 @@ Chromium 浏览器的文档可能位于窗口树的较深位置。从本地命�
 
 使用同一次发布的 Host 和 Worker。运行验收脚本前，将 `$browserExecutable` 设为已安装的 Chrome 或 Microsoft Edge 可执行文件路径。脚本启动带临时配置目录的浏览器并加载合成页面，验证文档及命名控件、输入值省略、窗口身份和浏览器存活。
 
-## 资源管理器本地快照验收目标
+## 资源管理器本地快照
 
-- 为合成目录打开一个新的资源管理器窗口。选定该窗口的 HWND 后，快照应返回合成文件和子目录的控件。
-- 资源管理器提供的部分控件属性缺失时，Worker 应继续返回有效快照。保留相同的窗口、进程、树深度和节点预算限制。
-- 快照结束后，测试窗口继续运行。验收只关闭自己打开的窗口。
+资源管理器窗口可以用同一个 `--uia-snapshot` 命令读取。输出可包含当前目录中可见的文件和子目录控件。当 UIA Provider 未提供可识别的控件类型时，该节点的 `controlType` 是空字符串，其余元数据仍可读取。
+
+```powershell
+./scripts/Test-UiaExplorerSnapshot.ps1 -HostPath "$out/host/Snoop.McpHost.exe" -WorkerPath "$out/worker/Snoop.Uia.Worker.exe"
+```
+
+在启用资源管理器的交互式 Windows 桌面运行验收。脚本新建只含合成文件的目录，验证新窗口的身份、目录项和快照结束后的窗口存活。清理只针对本次测试打开的窗口和创建的目录。
