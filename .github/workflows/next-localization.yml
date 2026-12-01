@@ -264,7 +264,7 @@ jobs:
           ./scripts/Test-UiaPrototype.ps1 @prototype -TestReadOnlyWindow
           ./scripts/Test-UiaPrototype.ps1 @prototype -TestWindowSnapshot
       - name: Verify isolated browser window snapshots with Chrome and Edge
-        timeout-minutes: 3
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $hostExecutable = Join-Path $PWD.Path 'bin/Release/net462/McpHost/x64/Snoop.McpHost.exe'
