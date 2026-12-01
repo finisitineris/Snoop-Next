@@ -244,35 +244,6 @@ jobs:
           $fixture = 'bin/Release/net462/fixtures/net10.0-windows/Snoop.Host.SettingsSmoke.Fixture.exe'
           ./scripts/Test-McpHost.ps1 -HostPath (Join-Path $output 'Snoop.McpHost.exe') -WpfFixturePath $fixture
           Write-Host 'MCP Host contract checks and cleanup completed.'
-      - name: Verify MCP Dashboard lifecycle
-        timeout-minutes: 3
-        shell: pwsh
-        run: |
-          $smoke = (Resolve-Path 'bin/Release/net462/Snoop.Host.SettingsSmoke.exe').Path
-          $stdout = Join-Path $env:RUNNER_TEMP 'mcp-dashboard.stdout.log'
-          $stderr = Join-Path $env:RUNNER_TEMP 'mcp-dashboard.stderr.log'
-          Write-Host 'Starting MCP Dashboard smoke.'
-          $process = Start-Process -FilePath $smoke -WorkingDirectory (Split-Path -Parent $smoke) `
-            -ArgumentList '--mcp-dashboard-smoke' -NoNewWindow -PassThru `
-            -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          try {
-            $completed = $process.WaitForExit(90000)
-            if (-not $completed -and -not $process.HasExited) {
-              try {
-                $process.Kill($true)
-              }
-              catch [System.InvalidOperationException] {
-                if (-not $process.HasExited) { throw }
-              }
-              [void]$process.WaitForExit(5000)
-            }
-            Get-Content -LiteralPath $stdout, $stderr
-            if (-not $completed) { throw 'MCP Dashboard smoke timed out after 90 seconds' }
-            if ($process.ExitCode -ne 0) { throw "MCP Dashboard smoke exited with code $($process.ExitCode)" }
-          }
-          finally {
-            $process.Dispose()
-          }
       - name: Verify the standalone UI Automation prototype
         timeout-minutes: 5
         shell: pwsh
@@ -326,3 +297,52 @@ jobs:
           name: next-localization-test-results
           path: output/next-localization-tests
           if-no-files-found: warn
+
+  dashboard-lifecycle:
+    name: mcp-dashboard-lifecycle
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # GitVersion.MsBuild requires full history
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Build the Dashboard smoke and its MCP Host
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          dotnet build Snoop.Host.SettingsSmoke/Snoop.Host.SettingsSmoke.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Dashboard smoke compilation failed' }
+          $output = Join-Path $PWD.Path 'bin/Release/net462/McpHost/x64'
+          dotnet publish Snoop.McpHost/Snoop.McpHost.csproj -c Release --nologo -r win-x64 --self-contained false -o $output
+          if ($LASTEXITCODE -ne 0) { throw 'Dashboard MCP Host compilation failed' }
+      - name: Verify MCP Dashboard lifecycle
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $smoke = (Resolve-Path 'bin/Release/net462/Snoop.Host.SettingsSmoke.exe').Path
+          $stdout = Join-Path $env:RUNNER_TEMP 'mcp-dashboard.stdout.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'mcp-dashboard.stderr.log'
+          Write-Host 'Starting MCP Dashboard smoke.'
+          $process = Start-Process -FilePath $smoke -WorkingDirectory (Split-Path -Parent $smoke) `
+            -ArgumentList '--mcp-dashboard-smoke' -NoNewWindow -PassThru `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          try {
+            $completed = $process.WaitForExit(90000)
+            if (-not $completed -and -not $process.HasExited) {
+              try {
+                $process.Kill($true)
+              }
+              catch [System.InvalidOperationException] {
+                if (-not $process.HasExited) { throw }
+              }
+              [void]$process.WaitForExit(5000)
+            }
+            Get-Content -LiteralPath $stdout, $stderr
+            if (-not $completed) { throw 'MCP Dashboard smoke timed out after 90 seconds' }
+            if ($process.ExitCode -ne 0) { throw "MCP Dashboard smoke exited with code $($process.ExitCode)" }
+          }
+          finally {
+            $process.Dispose()
+          }
