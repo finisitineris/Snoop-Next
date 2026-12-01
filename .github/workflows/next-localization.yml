@@ -261,6 +261,7 @@ jobs:
           ./scripts/Test-UiaPrototype.ps1 @prototype
           ./scripts/Test-UiaPrototype.ps1 @prototype -TestHostCrashCleanup
           ./scripts/Test-UiaPrototype.ps1 @prototype -TestReadOnlyWindow
+          ./scripts/Test-UiaPrototype.ps1 @prototype -TestWindowSnapshot
       - name: Check host-side DLL and explicit install manifests
         shell: pwsh
         run: |

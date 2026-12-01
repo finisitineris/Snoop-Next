@@ -7,7 +7,8 @@ param(
     [Parameter(Mandatory)][string]$WorkerPath,
     [Parameter(ParameterSetName = 'InvalidReceipt')][switch]$ExpectInvalidActionReceipt,
     [Parameter(ParameterSetName = 'CrashCleanup')][switch]$TestHostCrashCleanup,
-    [Parameter(ParameterSetName = 'ReadOnlyWindow')][switch]$TestReadOnlyWindow
+    [Parameter(ParameterSetName = 'ReadOnlyWindow')][switch]$TestReadOnlyWindow,
+    [Parameter(ParameterSetName = 'WindowSnapshot')][switch]$TestWindowSnapshot
 )
 
 Set-StrictMode -Version Latest
@@ -148,7 +149,7 @@ function Wait-FixtureFile([string]$Name, [scriptblock]$Accept, [string]$Director
     throw "The fixture did not publish the expected $Name state."
 }
 
-function Start-IndependentFixture([string]$Directory) {
+function Start-IndependentFixture([string]$Directory, [string]$SnapshotMarker) {
     [void][IO.Directory]::CreateDirectory($Directory)
     $info = [Diagnostics.ProcessStartInfo]::new($fixtureExecutable)
     $info.UseShellExecute = $false
@@ -156,6 +157,10 @@ function Start-IndependentFixture([string]$Directory) {
     $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
     foreach ($argument in @('--ready-file', (Join-Path $Directory 'ready.json'), '--state-file', (Join-Path $Directory 'state.json'))) {
         $info.ArgumentList.Add($argument)
+    }
+    if ($SnapshotMarker) {
+        $info.ArgumentList.Add('--snapshot-marker')
+        $info.ArgumentList.Add($SnapshotMarker)
     }
     $process = [Diagnostics.Process]::Start($info)
     try {
@@ -170,6 +175,102 @@ function Start-IndependentFixture([string]$Directory) {
         } finally { $process.Dispose() }
         throw
     }
+}
+
+function Invoke-WindowSnapshot([string[]]$Arguments, [int]$ExpectedExitCode = 0) {
+    $info = [Diagnostics.ProcessStartInfo]::new($hostExecutable)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.ArgumentList.Add('--uia-snapshot')
+    foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        Assert-Condition ($process.WaitForExit(30000) -and $stdout.Wait(5000) -and $stderr.Wait(5000)) 'Window snapshot did not finish in time.'
+        Assert-Condition ($process.ExitCode -eq $ExpectedExitCode) (
+            "Window snapshot exited with code $($process.ExitCode), expected $ExpectedExitCode. stdout: $($stdout.Result) stderr: $($stderr.Result)")
+        $json = $stdout.Result.Trim()
+        Assert-Condition ([string]::IsNullOrWhiteSpace($stderr.Result) -and ($json -split '\r?\n').Count -eq 1) 'Window snapshot did not write exactly one JSON line and no diagnostic output.'
+        $reply = ConvertFrom-Json -AsHashtable $json
+        Assert-Condition ($null -ne $reply -and $reply['schemaVersion'] -ceq '1.0') 'Window snapshot did not return the versioned JSON envelope.'
+        return $reply
+    } finally {
+        if (!$process.HasExited) { $process.Kill($true); [void]$process.WaitForExit(5000) }
+        $process.Dispose()
+    }
+}
+
+function Assert-WindowSnapshot([hashtable]$Selected, [hashtable]$Unselected) {
+    Assert-Condition ($Selected.ready.title -ceq 'Snoop-Next UIA WinForms Fixture (Selected)' -and
+        $Unselected.ready.title -ceq 'Snoop-Next UIA WinForms Fixture (Unselected)') 'Snapshot fixtures did not advertise distinct titles.'
+    $invariant = [Globalization.CultureInfo]::InvariantCulture
+    $windowHandle = ([long]$Selected.ready.windowHandle).ToString($invariant)
+    $created = $Selected.process.StartTime.ToUniversalTime().ToFileTimeUtc().ToString($invariant)
+    $reply = Invoke-WindowSnapshot -Arguments @($windowHandle, $workerExecutable)
+    Assert-Condition ($reply['ok'] -eq $true -and $null -eq $reply['error']) 'Default snapshot did not succeed.'
+    $data = $reply['data']
+    Assert-Condition ($data['windowHandle'] -ceq $windowHandle -and $data['processId'] -eq $Selected.process.Id -and
+        $data['processCreationTime'] -ceq $created -and $data['title'] -ceq $Selected.ready.title -and
+        $data['className'] -clike 'WindowsForms10.*') 'Snapshot did not identify the exact selected fixture window and process instance.'
+    $nodes = @($data['nodes'])
+    Assert-Condition ($data['depth'] -eq 2 -and $data['truncated'] -eq $false -and $nodes.Count -gt 51 -and $nodes.Count -le 200 -and
+        $nodes[0]['name'] -ceq $Selected.ready.title) 'Default snapshot did not return the complete selected window tree across multiple pages.'
+    $depths = [Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+    for ($index = 0; $index -lt $nodes.Count; $index++) {
+        $node = $nodes[$index]
+        $parentId = $node['parentId']
+        $nodeDepth = $node['depth']
+        Assert-Condition ($null -ne $nodeDepth -and $nodeDepth -ge 0 -and $nodeDepth -le $data['depth']) 'Snapshot node depth exceeded the requested bounds.'
+        if ($index -eq 0) {
+            Assert-Condition ($null -eq $parentId -and $nodeDepth -eq 0) 'Snapshot did not start with a root node.'
+        } else {
+            Assert-Condition ($parentId -and $depths.ContainsKey($parentId) -and $nodeDepth -eq ($depths[$parentId] + 1)) 'Snapshot omitted a parent, returned it after its child, or assigned the child an incorrect depth.'
+        }
+        Assert-Condition ($node['elementId'] -and $depths.TryAdd($node['elementId'], $nodeDepth)) 'Snapshot omitted a node ID or returned it more than once.'
+        Assert-Condition ($null -eq $node['value'] -and $null -eq $node['toggleState']) 'Read-only snapshot exposed live control state.'
+    }
+    $valueNodes = @($nodes | Where-Object { $_['name'] -ceq 'Snoop UIA Value' })
+    Assert-Condition ($valueNodes.Count -eq 1 -and $valueNodes[0]['patterns'] -ccontains 'Value') 'Snapshot did not preserve the read-only Value pattern metadata.'
+
+    $capped = Invoke-WindowSnapshot -Arguments @($windowHandle, $workerExecutable, '2', '1')
+    Assert-Condition ($capped['ok'] -eq $true -and $capped['data']['depth'] -eq 2 -and
+        @($capped['data']['nodes']).Count -eq 1 -and $capped['data']['truncated'] -eq $true) 'Snapshot did not mark a node-limited tree as truncated.'
+    $paged = Invoke-WindowSnapshot -Arguments @($windowHandle, $workerExecutable, '2', '51')
+    Assert-Condition ($paged['ok'] -eq $true -and $paged['data']['depth'] -eq 2 -and
+        @($paged['data']['nodes']).Count -eq 51 -and $paged['data']['truncated'] -eq $true) 'Snapshot did not enforce the node limit on the next page.'
+    $root = Invoke-WindowSnapshot -Arguments @($windowHandle, $workerExecutable, '0', '1')
+    Assert-Condition ($root['ok'] -eq $true -and $root['data']['depth'] -eq 0 -and
+        @($root['data']['nodes']).Count -eq 1 -and $root['data']['truncated'] -eq $false) 'A complete root-only snapshot was incorrectly marked as truncated.'
+
+    $invalidArguments = @(
+        @{ operands = @('0', $workerExecutable); reason = 'zero window handle' }
+        @{ operands = @($windowHandle, $workerExecutable, '7'); reason = 'out-of-range depth' }
+        @{ operands = @($windowHandle, $workerExecutable, '2', '201'); reason = 'out-of-range node limit' }
+        @{ operands = @($windowHandle, (Join-Path $stateDirectory 'missing/Snoop.Uia.Worker.exe')); reason = 'missing Worker executable' }
+    )
+    foreach ($invalid in $invalidArguments) {
+        $failure = Invoke-WindowSnapshot -Arguments $invalid.operands -ExpectedExitCode 2
+        Assert-Condition ($failure['ok'] -eq $false -and $null -eq $failure['data'] -and $failure['error']['code'] -ceq 'INVALID_VALUE') `
+            "Snapshot did not return INVALID_VALUE for $($invalid.reason) without exposing partial data."
+    }
+
+    $invalidWorkerDirectory = Join-Path $stateDirectory 'invalid-worker'
+    [void][IO.Directory]::CreateDirectory($invalidWorkerDirectory)
+    $invalidWorker = Join-Path $invalidWorkerDirectory 'Snoop.Uia.Worker.exe'
+    [IO.File]::WriteAllText($invalidWorker, 'Invalid executable for the window snapshot smoke test.')
+    $failure = Invoke-WindowSnapshot -Arguments @($windowHandle, $invalidWorker) -ExpectedExitCode 1
+    Assert-Condition ($failure['ok'] -eq $false -and $null -eq $failure['data'] -and
+        $failure['error']['code'] -ceq 'INSPECTOR_ERROR') 'Snapshot did not return INSPECTOR_ERROR for a Worker that failed to start without exposing partial data.'
+
+    Assert-Condition (!$Selected.process.HasExited -and !$Unselected.process.HasExited) 'The snapshot process shut down an independent fixture.'
+    $unchanged = { param($state) $state.invokeCount -eq 0 -and $state.value -ceq 'initial' -and !$state.toggleState }
+    [void](Wait-FixtureFile 'state.json' $unchanged)
+    [void](Wait-FixtureFile 'state.json' $unchanged (Join-Path $stateDirectory 'unselected'))
+    Write-Host 'PASS local window snapshot selects the exact fixture, preserves tree order across pages, enforces limits and reports failures'
 }
 
 function Request-UiAttach([string]$Decision, [string]$ExpectedError) {
@@ -253,6 +354,7 @@ function Get-SessionWorker {
 }
 
 $stateDirectory = Join-Path ([IO.Path]::GetTempPath()) ('snoop-uia-' + [Guid]::NewGuid().ToString('N'))
+$hostExecutable = (Resolve-Path -LiteralPath $HostPath).ProviderPath
 $fixtureExecutable = (Resolve-Path -LiteralPath $FixturePath).ProviderPath
 $workerExecutable = (Resolve-Path -LiteralPath $WorkerPath).ProviderPath
 $hostProcess = [Diagnostics.Process]::new()
@@ -260,23 +362,31 @@ $fixtureProcess = $null
 $unselectedProcess = $null
 $workerProcess = $null
 $hostStarted = $false
-$http = [Net.Http.HttpClient]::new()
-$http.Timeout = [TimeSpan]::FromSeconds(18)
+$http = $null
 try {
+    [void][IO.Directory]::CreateDirectory($stateDirectory)
+    if ($TestReadOnlyWindow -or $TestWindowSnapshot) {
+        $selected = Start-IndependentFixture $stateDirectory $(if ($TestWindowSnapshot) { 'Selected' })
+        $fixtureProcess = $selected.process
+        $ready = $selected.ready
+        $unselected = Start-IndependentFixture (Join-Path $stateDirectory 'unselected') $(if ($TestWindowSnapshot) { 'Unselected' })
+        $unselectedProcess = $unselected.process
+    }
+    if ($TestWindowSnapshot) {
+        Assert-WindowSnapshot $selected $unselected
+        return
+    }
+
+    $http = [Net.Http.HttpClient]::new()
+    $http.Timeout = [TimeSpan]::FromSeconds(18)
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     try {
         $listener.Start()
         $port = $listener.LocalEndpoint.Port
     } finally { $listener.Stop() }
 
-    [void][IO.Directory]::CreateDirectory($stateDirectory)
-    $hostProcess.StartInfo.FileName = (Resolve-Path -LiteralPath $HostPath).ProviderPath
+    $hostProcess.StartInfo.FileName = $hostExecutable
     if ($TestReadOnlyWindow) {
-        $selected = Start-IndependentFixture $stateDirectory
-        $fixtureProcess = $selected.process
-        $ready = $selected.ready
-        $unselected = Start-IndependentFixture (Join-Path $stateDirectory 'unselected')
-        $unselectedProcess = $unselected.process
         $hostArguments = @([string]$port, '--uia-readonly', [string]$ready.windowHandle, $workerExecutable)
     } else {
         $hostArguments = @([string]$port, '--uia-fixture', $fixtureExecutable, $workerExecutable, $stateDirectory)
@@ -466,7 +576,7 @@ try {
 
     Assert-PrototypeShutdown
 } finally {
-    $http.Dispose()
+    if ($null -ne $http) { $http.Dispose() }
     if ($hostStarted -and !$hostProcess.HasExited) {
         $hostProcess.Kill($true)
         [void]$hostProcess.WaitForExit(5000)

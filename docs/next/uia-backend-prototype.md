@@ -74,3 +74,18 @@ if ($LASTEXITCODE) { throw 'WPF fixture publish failed.' }
 该模式提供 `list_uia_windows`、`request_uia_attach`、`get_automation_tree` 和 `inspect_uia_element`。读取限于选中窗口的同进程 Control View 子树。元素详情包含可用 Pattern 和 Provider 提供的标签，省略控件的 Value 和 ToggleState。窗口标题和元素名称仍可能包含应用提供的文本。Host 退出时释放 Worker，目标应用继续运行。
 
 在 Windows 实机验收命令中加入 `-TestReadOnlyWindow`，可用两个在 Host 外独立启动的 WinForms 测试窗口重跑选窗隔离、附加审批、跨客户端读取、写入拒绝和退出清理。浏览器中由其他进程提供的节点需要单独验证和支持。
+
+## 本地窗口快照
+
+发布上述 Host 和 Worker 后，将 `$targetProcessId` 设为交互式 Windows 桌面上目标应用的进程 ID。以下示例对应用的可见主窗口生成一次 JSON 快照。
+
+```powershell
+$hwnd = (Get-Process -Id $targetProcessId).MainWindowHandle.ToInt64()
+& "$out/host/Snoop.McpHost.exe" --uia-snapshot "$hwnd" "$out/worker/Snoop.Uia.Worker.exe" 2 200
+```
+
+最后两个参数可省略。树深度默认为 2，可设为 0 至 6。最多输出 200 个节点，可指定更小的上限。`depth=0` 只读取根节点。节点上限导致剩余节点未返回时，`data.truncated` 为 `true`。读取请求的总期限为 20 秒。输出包含窗口句柄、进程实例、窗口标题、类名和同进程 Control View 元素元数据。元素 ID 仅在该快照内用于描述树关系。输出省略控件即时值和开关状态。
+
+命令写出一条 JSON。成功时退出码为 0。参数错误为 2，窗口不可用或读取失败为 1，原因见 `error.code`。Host 结束后目标应用继续运行。
+
+在 Windows 实机验收命令中加入 `-TestWindowSnapshot`，使用两个独立 WinForms 测试窗口验证目标范围、分页、父子关系、截断、错误和目标生命周期。

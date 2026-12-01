@@ -13,7 +13,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length != 4 || args[0] != "--ready-file" || args[2] != "--state-file")
+        if (args.Length is not (4 or 6) || args[0] != "--ready-file" || args[2] != "--state-file"
+            || (args.Length == 6 && (args[4] != "--snapshot-marker" || string.IsNullOrWhiteSpace(args[5]))))
         {
             return 2;
         }
@@ -25,18 +26,19 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        using var window = CreateWindow(args[1], args[3]);
+        using var window = CreateWindow(args[1], args[3], args.Length == 6 ? args[5] : null);
         Application.Run(window);
         return 0;
     }
 
-    private static Form CreateWindow(string readyFile, string stateFile)
+    private static Form CreateWindow(string readyFile, string stateFile, string? snapshotMarker)
     {
+        var title = snapshotMarker is null ? WindowTitle : $"{WindowTitle} ({snapshotMarker})";
         var window = new Form
         {
-            Text = WindowTitle,
-            AccessibleName = WindowTitle,
-            ClientSize = new Size(580, 300),
+            Text = title,
+            AccessibleName = title,
+            ClientSize = new Size(580, snapshotMarker is null ? 300 : 500),
             StartPosition = FormStartPosition.CenterScreen,
         };
         var invoke = MakeButton("Invoke", "Snoop UIA Invoke", 16, 16);
@@ -63,6 +65,17 @@ internal static class Program
         {
             var name = FormattableString.Invariant($"Page item {index + 1:D2}");
             window.Controls.Add(MakeButton(name, name, 16 + ((index % 3) * 192), 104 + ((index / 3) * 44)));
+        }
+
+        if (snapshotMarker is not null)
+        {
+            for (var index = 0; index < 60; index++)
+            {
+                var name = FormattableString.Invariant($"Snapshot {index + 1:D2}");
+                var button = MakeButton(name, name, 16 + ((index % 6) * 92), 284 + ((index / 6) * 20));
+                button.Size = new Size(84, 20);
+                window.Controls.Add(button);
+            }
         }
 
         var invokeCount = 0;
@@ -93,7 +106,7 @@ internal static class Program
         window.Shown += (_, _) =>
         {
             PublishState();
-            WriteJson(readyFile, new { processId = Environment.ProcessId, windowHandle = window.Handle.ToInt64(), title = WindowTitle });
+            WriteJson(readyFile, new { processId = Environment.ProcessId, windowHandle = window.Handle.ToInt64(), title });
         };
         return window;
     }
