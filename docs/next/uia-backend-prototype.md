@@ -74,3 +74,9 @@ if ($LASTEXITCODE) { throw 'WPF fixture publish failed.' }
 该模式提供 `list_uia_windows`、`request_uia_attach`、`get_automation_tree` 和 `inspect_uia_element`。读取限于选中窗口的同进程 Control View 子树。元素详情包含可用 Pattern 和 Provider 提供的标签，省略控件的 Value 和 ToggleState。窗口标题和元素名称仍可能包含应用提供的文本。Host 退出时释放 Worker，目标应用继续运行。
 
 在 Windows 实机验收命令中加入 `-TestReadOnlyWindow`，可用两个在 Host 外独立启动的 WinForms 测试窗口重跑选窗隔离、附加审批、跨客户端读取、写入拒绝和退出清理。浏览器中由其他进程提供的节点需要单独验证和支持。
+
+## 本地窗口快照验收目标
+
+- 操作者从本地命令行指定一个十进制 HWND，使用现有只读 Worker 获取一次 JSON 快照。命令无需启动 MCP 监听或配对。
+- 快照记录目标窗口和进程实例，按深度和节点预算读取所选窗口的同进程 Control View。达到节点预算时报告截断，省略控件实时值。
+- 用两个独立测试窗口核对选窗、预算、错误退出码和进程回收。命令结束后，外部窗口继续运行。
